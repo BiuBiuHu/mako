@@ -158,7 +158,7 @@ class Terminal:
         clean=bytes(self.raw)
         for key in [KEY_A,KEY_B,KEY_UPDATED]: clean=clean.replace(key.encode(),b"[REDACTED]")
         (OUT / f"{label}.ansi").write_bytes(clean)
-        (OUT / f"{label}.txt").write_text(self.text)
+        (OUT / f"{label}.txt").write_text(self.text.rstrip()+"\n")
         cells = [[{"text": cell.data, "fg": cell.fg, "bg": cell.bg, "bold": cell.bold} for _, cell in sorted(row.items())] for _, row in sorted(self.screen.buffer.items())]
         (OUT / f"{label}.cells.json").write_text(json.dumps(cells, ensure_ascii=False))
 
