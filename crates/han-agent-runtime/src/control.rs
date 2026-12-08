@@ -2,8 +2,9 @@ use crate::{
     Agent, Cancelled, EventEnvelope, RuntimeCommand, RuntimeEvent, RuntimeReply, RuntimeSnapshot,
     RuntimeStatus,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use futures_util::FutureExt;
+use han_agent_sdk::ModelProvider;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
@@ -52,13 +53,18 @@ pub struct RuntimeHandle {
 
 impl RuntimeHandle {
     pub fn new(agent: Agent) -> Self {
+        let initial = RuntimeSnapshot {
+            provider: agent.session.provider.clone(),
+            model: agent.session.model.clone(),
+            ..RuntimeSnapshot::default()
+        };
         let (events, _) = broadcast::channel(256);
-        let (snapshots, _) = watch::channel(RuntimeSnapshot::default());
+        let (snapshots, _) = watch::channel(initial.clone());
         Self {
             inner: Arc::new(Inner {
                 agent: tokio::sync::Mutex::new(agent),
                 state: Mutex::new(State {
-                    snapshot: RuntimeSnapshot::default(),
+                    snapshot: initial,
                     active: None,
                     closed: false,
                 }),
@@ -77,6 +83,39 @@ impl RuntimeHandle {
     }
     pub fn snapshot(&self) -> RuntimeSnapshot {
         self.inner.snapshots.borrow().clone()
+    }
+
+    pub fn switch_model(
+        &self,
+        provider: Box<dyn ModelProvider>,
+        name: &str,
+        model: &str,
+    ) -> Result<()> {
+        let mut agent = self
+            .inner
+            .agent
+            .try_lock()
+            .context("任务执行中，请先完成或取消任务再切换模型")?;
+        let mut state = self.inner.state.lock().unwrap();
+        ensure!(!state.closed, "Runtime 已关闭");
+        ensure!(
+            state.active.is_none(),
+            "任务执行中，请先完成或取消任务再切换模型"
+        );
+        agent.switch_model(provider, name, model)?;
+        state.snapshot.provider = name.into();
+        state.snapshot.model = model.into();
+        state.snapshot.status = RuntimeStatus::Idle;
+        state.snapshot.last_result = None;
+        state.snapshot.last_error = None;
+        self.inner.emit(
+            &mut state,
+            RuntimeEvent::ModelChanged {
+                provider: name.into(),
+                model: model.into(),
+            },
+        );
+        Ok(())
     }
 
     pub fn submit(&self, prompt: impl Into<String>) -> Result<u64> {

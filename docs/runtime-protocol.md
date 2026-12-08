@@ -1,6 +1,6 @@
 # Runtime 子进程 JSONL 协议 v1
 
-`han-agent serve` 是供 MyGo 等本机宿主使用的无界面执行入口。每个子进程有一个 Runtime 和一份会话，API Key 通过环境变量传入。命令与事件使用 UTF-8 JSON，一行一个对象。stdout 仅输出协议，诊断信息使用 stderr。
+`han-agent serve` 是供 MyGo 等本机宿主使用的无界面执行入口。每个子进程有一个 Runtime 和一份会话，API Key 优先通过环境变量传入，也可读取 TUI 在系统凭证库保存的同厂商、同 endpoint 条目。命令与事件使用 UTF-8 JSON，一行一个对象。stdout 仅输出协议，诊断信息使用 stderr。
 
 ```sh
 han-agent serve --workspace /absolute/path/to/repo --allow-write \
@@ -94,3 +94,7 @@ han-agent serve --workspace /absolute/path/to/repo --allow-write \
 7. 退出时发送 shutdown，持续读取两条输出流直到进程退出；异常情况下可关闭 stdin，必要时最后终止子进程。重新启动后使用原工作区和 `--session ... --resume` 恢复。
 
 `RuntimeCommand`、`RuntimeReply`、`EventEnvelope` 的 Rust 类型位于 `crates/han-agent-runtime/src/events.rs`，这是协议的代码依据。协议有新增字段时宿主应允许不认识的输出字段；遇到不支持的 protocol_version 应明确拒绝连接。
+
+## 模型身份兼容性
+
+快照新增 `provider`、`model`，事件新增 `model_changed`。宿主应容忍新增字段/事件。Rust 原生宿主可调用 `RuntimeHandle::switch_model`；当前 JSONL v1 未增加接收明文 Key 的动态切换命令，MyGo 的模型切换桥接留待 GUI 阶段实现。

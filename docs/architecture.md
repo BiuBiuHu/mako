@@ -46,6 +46,7 @@ SDK 和 Runtime 不依赖 TUI、Clap、MyGo，不向 stdout/stderr 打印业务�
 | `submit(prompt)` | 启动任务，返回 `run_id`；同一 Runtime 同时只执行一个任务，忙时明确拒绝 |
 | `subscribe()` | 订阅有序事件，多个前端可以分别读取 |
 | `watch()` / `snapshot()` | 获取当前状态、序列号、最终结果与最近错误 |
+| `switch_model(provider, name, model)` | 空闲时替换 provider，保存会话身份、保留通用历史并清除 opaque 扩展 |
 | `cancel(run_id)` | 取消对应任务；旧 run_id 不会取消新任务 |
 | `shutdown().await` | 禁止新任务，取消进行中的执行，等待会话和进程清理 |
 | `dispatch(RuntimeCommand)` | 可序列化的命令入口，复用于 JSONL 或其他未来传输 |
@@ -60,7 +61,13 @@ SDK 和 Runtime 不依赖 TUI、Clap、MyGo，不向 stdout/stderr 打印业务�
 
 ### TUI
 
-`han-agent-tui` 是独立库，只依赖 Runtime 的控制与事件契约。提供会话级 API Key 设置页（缺少环境变量时显示，`--configure-key` 可强制重设）、对话区、工具记录区、输入区、状态展示、滚动、Unicode 输入和取消/退出。设置页使用遮罩显示，通过内存参数将凭证传给启动入口，不写入会话/配置/环境变量；CLI 与 serve 的环境变量方式保持可用。进入和退出时管理终端 raw mode 与 alternate screen；测试使用 Ratatui TestBackend。
+`han-agent-tui` 是独立库，依赖 Runtime 控制/事件契约和终端渲染组件。通过宿主提供的设置回调处理 F2/`/model` 与 F3/`/key`；UI 不读取环境变量或 OS 凭证库，也不直接构造 SDK provider。CLI 宿主负责读取/保存系统凭证和创建 provider，再调用 Runtime 的空闲切换方法。
+
+对话使用 tui-markdown（Ratatui 0.29 兼容版本），在 adapter 中调整代码块外框；样式在 CJK 换行时保留。渲染结果按内容/宽度缓存，支持鼠标滚轮、键盘翻页、独立工具滚动和历史阅读锚点；输入区固定。当前未实现完整 GFM 表格/图片或语言级语法着色。系统凭证保存失败在面板内重试，用户可显式选择仅本次使用。终端用单一非阻塞轮询入口读取事件，避免多 EventStream 切页后输入失效。进入/退出/返回设置页时清屏并恢复鼠标/raw/alternate-screen 状态。
+
+凭证通过 keyring 原生后端存入 macOS Keychain、Windows Credential Manager 或 Linux Secret Service，按 provider+endpoint 隔离；SDK/Runtime 不拥有凭证存储，消息与会话不写 Key。命令行环境变量优先，当前进程的显式手动更新可覆盖它。
+
+日常入口 `./han-agent` 只 exec `dist/han-agent`，不会运行 Cargo；`scripts/build.sh` 单独构建并原子替换本机可执行文件。
 
 `han-agent` 默认开启 `tui` feature。只需要无界面执行或 MyGo sidecar 时，可以：
 

@@ -22,6 +22,7 @@ pub enum ProgressEvent {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RuntimeEvent {
+    ModelChanged { provider: String, model: String },
     Started { prompt: String },
     Progress { event: ProgressEvent },
     Completed { result: RunResult },
@@ -50,6 +51,10 @@ pub enum RuntimeStatus {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RuntimeSnapshot {
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub model: String,
     pub status: RuntimeStatus,
     pub run_id: u64,
     pub sequence: u64,
@@ -60,6 +65,8 @@ pub struct RuntimeSnapshot {
 impl Default for RuntimeSnapshot {
     fn default() -> Self {
         Self {
+            provider: String::new(),
+            model: String::new(),
             status: RuntimeStatus::Idle,
             run_id: 0,
             sequence: 0,

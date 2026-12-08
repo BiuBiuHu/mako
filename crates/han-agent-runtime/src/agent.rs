@@ -28,6 +28,34 @@ pub struct RunResult {
 }
 
 impl Agent {
+    /// Preserve portable conversation messages; provider-specific thinking cannot
+    /// be replayed to another model. Persist the new identity before committing it.
+    pub fn switch_model(
+        &mut self,
+        provider: Box<dyn ModelProvider>,
+        name: &str,
+        model: &str,
+    ) -> Result<()> {
+        ensure!(
+            !name.trim().is_empty() && !model.trim().is_empty(),
+            "厂商和模型不能为空"
+        );
+        let mut session = self.session.clone();
+        // Credentials may also rotate when the model ID stays the same.
+        for message in &mut session.messages {
+            message.extra.clear();
+        }
+        session.provider = name.into();
+        session.model = model.into();
+        session.validate()?;
+        if let Some(path) = &self.session_path {
+            session.save(path)?;
+        }
+        self.provider = provider;
+        self.session = session;
+        Ok(())
+    }
+
     pub fn new(
         provider: Box<dyn ModelProvider>,
         tools: impl ToolExecutor + 'static,

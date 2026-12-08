@@ -6,9 +6,17 @@
 
 ## 快速开始
 
-需要 Rust 1.85+，已在 macOS 上验证。Linux 配置了 CI。命令执行工具使用系统 shell。
+日常启动使用已经构建的程序，不调用 Cargo，也不需要每次编译：
 
-在项目目录安装：
+```sh
+./han-agent
+# 指定工作区并允许编码和测试
+./han-agent tui --workspace /absolute/path/to/repo --allow-write --allow-shell
+```
+
+本机 `dist/han-agent` 是可直接运行的 macOS 程序（构建产物不入 Git）。首次从源码克隆、更换机器或更新源码后，执行一次 `./scripts/build.sh`；之后直接启动。只有构建/开发需要 Rust 1.85+ 和 Python 3，日常启动不需要 Rust/Python。已在 macOS 验证，Linux 配置了 CI。命令工具使用系统 shell。
+
+也可以选择安装到 Cargo 的全局 bin 目录（安装一次，之后直接运行）：
 
 ```sh
 cargo install --path apps/han-agent --locked
@@ -55,13 +63,27 @@ han-agent tui --workspace /absolute/path/to/repo --allow-write --allow-shell
 # MyGo 等宿主通过 stdin/stdout JSONL 控制，不启动终端界面
 han-agent serve --workspace /absolute/path/to/repo --allow-write
 
-# workspace 默认入口仍是 CLI，无需安装也可以直接运行
+# 开发命令，仅调试源码时使用；日常使用上面的 ./han-agent
 cargo run -- tui --workspace /absolute/path/to/repo
 ```
 
-TUI 缺少 API Key 环境变量时会自动显示设置页，支持键盘输入和粘贴，使用星号遮罩。输入先做格式检查，实际鉴权结果在发送任务后显示；Key 仅用于本次运行，不写入配置、会话或环境变量。已有环境变量但需要更换 Key 时，可使用 `han-agent tui --configure-key`。当前未实现 Key 的持久保存。
+TUI 启动时优先读取环境变量，其次读取系统凭证库；都没有时显示遮罩输入页。按 Enter 将 Key 保存到系统凭证库，下次启动自动读取。macOS 使用 Keychain，Windows 使用 Credential Manager，Linux 使用桌面 Secret Service。凭证按厂商与 API base URL 分开保存，不写入项目、配置、会话或环境变量。保存失败会留在设置页并提示；Ctrl+R 可明确选择仅本次使用。输入仅做格式检查，实际鉴权结果在发送任务后显示。
 
-TUI 使用 Ratatui + Crossterm，Enter 发送、Shift+Enter 换行、Esc 取消、PageUp/PageDown 滚动、Ctrl+Q 退出。部分终端不能区分 Shift+Enter，可用粘贴输入多行任务。运行过程中输入保持可编辑，重复提交会被 Runtime 拒绝。TUI 需要真实交互终端，脚本请使用 `run` 或 `serve`。退出时等待任务取消与清理，并恢复终端状态。
+| 操作 | 入口 |
+| --- | --- |
+| 切换厂商 / 模型 ID | F2 或 `/model`；↑↓ 选厂商，直接编辑模型 ID，Ctrl+U 清空 |
+| 更新并保存 API Key | F3 或 `/key`；启动时也可用 `--configure-key` |
+| 启动时选择模型 | `./han-agent tui --select-model` |
+| 滚动对话 / 工具记录 | 鼠标滚轮；或 Tab 切换区域后 PgUp / PgDn |
+| 回到最新消息 | End |
+| 查看帮助 | `/help`（本地命令，不调用模型） |
+| 多行、发送、取消、退出 | Shift+Enter / 粘贴、Enter、Esc、Ctrl+Q |
+
+切换模型或更新 Key 只允许在任务空闲时进行，已有对话和工具结果保留；旧 provider 的推理/密文扩展会清除，避免跨模型误用。取消面板保持原配置。手动更新的 Key 立即用于本次运行；下一次启动若有环境变量，它仍优先于已保存值。恢复会话需要选择最后保存的 provider/model，再用 F2 切换。
+
+对话区渲染 Markdown 标题、粗体、列表、行内代码和有背景区分的代码块；长内容按终端宽度换行。阅读历史时新答案不会把视口拉走，End 返回最新。输入区固定，终端大小变化时重新排版。目前未提供完整 GFM 表格/图片渲染或代码语言级着色。部分终端无法区分 Shift+Enter，可粘贴多行任务。
+
+TUI 需要真实交互终端；脚本使用 `run` 或 `serve`。退出会等待任务取消和清理，并恢复终端状态。
 
 `serve` 与 TUI 使用同一 Rust Runtime；MyGo GUI 尚未实现窗口。本轮已实现跨语言接入需要的命令、事件和传输接口，详见 [多包架构](docs/architecture.md) 和 [JSONL 协议](docs/runtime-protocol.md)。
 
@@ -90,7 +112,7 @@ han-agent --config han-agent.toml run --provider deepseek \
   --workspace /absolute/path/to/repo '检查错误处理逻辑'
 ```
 
-CLI 的 API Key 从配置指定的环境变量读取；TUI 还支持在设置页临时输入。Key 不写入配置文件。配置必须用 `--config` 显式加载，不自动信任待分析仓库中的配置。
+CLI 优先读取配置指定的环境变量，也可复用 TUI 保存的系统凭证。TUI 支持设置页输入、保存和更新。Key 不写入配置文件。配置必须用 `--config` 显式加载，不自动信任待分析仓库中的配置。
 
 | provider | 内置模型示例 | API Key 环境变量 |
 | --- | --- | --- |
@@ -195,6 +217,19 @@ cargo build --workspace --release --locked
 ```
 
 自动化测试使用本地模拟 HTTP 服务和临时目录，不需要真实 API Key。包含真实 CLI 到 HTTP 到文件修改的集成测试、思考密文回传、多工具结果配对、429 重试/401 脱敏、权限拒绝、路径越界、符号链接/硬链接、唯一替换、忽略规则、进程超时清理和会话恢复。
+
+## TUI 场景验收
+
+本轮记录见 [tui-usability](docs/tui-usability/04-engineering/evidence-manifest.md)。可复现实测脚本（macOS，使用专用原生 Keychain 假凭证，结束时删除）：
+
+```sh
+uv venv work/qa-venv
+uv pip install --python work/qa-venv/bin/python pyte
+./scripts/build.sh
+work/qa-venv/bin/python scripts/acceptance_tui.py --binary ./han-agent
+```
+
+脚本会在 `work/tui-acceptance/workspace/index.html` 创建页面，保留终端快照与脱敏请求证据。模型响应由本地 fixture 提供，不请求真实厂商 API；Rust 任务循环、文件工具、shell、鼠标/键盘、系统 Keychain 和进程重启均使用真实实现。
 
 ## 官方接口依据
 
