@@ -605,7 +605,7 @@ async fn tui_refuses_piped_io_without_printing_terminal_escape_sequences() {
     let temp = tempfile::tempdir().unwrap();
     let result = tokio::process::Command::new(env!("CARGO_BIN_EXE_han-agent"))
         .args(["tui", "--workspace", temp.path().to_str().unwrap()])
-        .env("DASHSCOPE_API_KEY", "test-key")
+        .env_remove("DASHSCOPE_API_KEY")
         .output()
         .await
         .unwrap();

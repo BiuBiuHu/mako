@@ -1,4 +1,4 @@
-# API Key 只从环境变量读取；base_url/model 请按实际服务修改。
+# API Key 使用环境变量或 TUI 临时输入；配置文件不保存 Key。base_url/model 请按实际服务修改。
 default_provider = "qwen"
 max_steps = 30
 timeout_secs = 180

@@ -1,5 +1,7 @@
 //! Terminal frontend. All execution is delegated to han-agent-runtime.
+mod credentials;
 use anyhow::{Result, ensure};
+pub use credentials::prompt_api_key;
 use crossterm::{
     event::{
         DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyCode, KeyEventKind,

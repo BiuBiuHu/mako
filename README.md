@@ -49,7 +49,7 @@ python3 examples/offline_demo.py
 ## TUI 与无界面 Runtime
 
 ```sh
-# 全屏 TUI：对话、工具执行记录、任务取消
+# 全屏 TUI：无环境变量时，先在界面输入 API Key
 han-agent tui --workspace /absolute/path/to/repo --allow-write --allow-shell
 
 # MyGo 等宿主通过 stdin/stdout JSONL 控制，不启动终端界面
@@ -58,6 +58,8 @@ han-agent serve --workspace /absolute/path/to/repo --allow-write
 # workspace 默认入口仍是 CLI，无需安装也可以直接运行
 cargo run -- tui --workspace /absolute/path/to/repo
 ```
+
+TUI 缺少 API Key 环境变量时会自动显示设置页，支持键盘输入和粘贴，使用星号遮罩。输入先做格式检查，实际鉴权结果在发送任务后显示；Key 仅用于本次运行，不写入配置、会话或环境变量。已有环境变量但需要更换 Key 时，可使用 `han-agent tui --configure-key`。当前未实现 Key 的持久保存。
 
 TUI 使用 Ratatui + Crossterm，Enter 发送、Shift+Enter 换行、Esc 取消、PageUp/PageDown 滚动、Ctrl+Q 退出。部分终端不能区分 Shift+Enter，可用粘贴输入多行任务。运行过程中输入保持可编辑，重复提交会被 Runtime 拒绝。TUI 需要真实交互终端，脚本请使用 `run` 或 `serve`。退出时等待任务取消与清理，并恢复终端状态。
 
@@ -88,7 +90,7 @@ han-agent --config han-agent.toml run --provider deepseek \
   --workspace /absolute/path/to/repo '检查错误处理逻辑'
 ```
 
-API Key 只通过配置指定的环境变量读取，不写入配置文件。配置必须用 `--config` 显式加载，不自动信任待分析仓库中的配置。
+CLI 的 API Key 从配置指定的环境变量读取；TUI 还支持在设置页临时输入。Key 不写入配置文件。配置必须用 `--config` 显式加载，不自动信任待分析仓库中的配置。
 
 | provider | 内置模型示例 | API Key 环境变量 |
 | --- | --- | --- |

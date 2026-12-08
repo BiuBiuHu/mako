@@ -60,7 +60,7 @@ SDK 和 Runtime 不依赖 TUI、Clap、MyGo，不向 stdout/stderr 打印业务�
 
 ### TUI
 
-`han-agent-tui` 是独立库，只依赖 Runtime 的控制与事件契约。提供对话区、工具记录区、输入区、状态展示、滚动、Unicode 输入和取消/退出。进入和退出时管理终端 raw mode 与 alternate screen；测试使用 Ratatui TestBackend。
+`han-agent-tui` 是独立库，只依赖 Runtime 的控制与事件契约。提供会话级 API Key 设置页（缺少环境变量时显示，`--configure-key` 可强制重设）、对话区、工具记录区、输入区、状态展示、滚动、Unicode 输入和取消/退出。设置页使用遮罩显示，通过内存参数将凭证传给启动入口，不写入会话/配置/环境变量；CLI 与 serve 的环境变量方式保持可用。进入和退出时管理终端 raw mode 与 alternate screen；测试使用 Ratatui TestBackend。
 
 `han-agent` 默认开启 `tui` feature。只需要无界面执行或 MyGo sidecar 时，可以：
 
