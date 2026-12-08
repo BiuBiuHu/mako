@@ -1,0 +1,209 @@
+# Han Agent
+
+用 Rust 编写的 coding agent，采用单仓库 Cargo workspace，提供 SDK、无界面 Runtime、TUI 和 CLI。默认模型是 **Qwen4-Max**，通过配置接入其他支持 OpenAI Chat Completions 和 Function Calling 的国产模型。
+
+已实现模型 → 工具执行 → 结果回传 → 再次决策的任务循环，支持单次任务、多轮聊天、全屏终端界面、JSONL 子进程接口和会话恢复。项目面向本地开发者，当前版本为 0.2.0。未来 GUI 使用 Go + MyGo，通过子进程接口复用 Rust Runtime。
+
+## 快速开始
+
+需要 Rust 1.85+，已在 macOS 上验证。Linux 配置了 CI。命令执行工具使用系统 shell。
+
+在项目目录安装：
+
+```sh
+cargo install --path apps/han-agent --locked
+export DASHSCOPE_API_KEY='你的百炼 API Key'
+
+# 默认只读，可先用于理解项目
+han-agent run --workspace /absolute/path/to/repo '分析项目结构，找出测试入口'
+
+# 允许实际修改文件
+han-agent run --workspace /absolute/path/to/repo --allow-write \
+  '修复 README 中的示例与实际函数签名不一致的问题'
+
+# 允许修改文件并运行测试
+han-agent run --workspace /absolute/path/to/repo --allow-write --allow-shell \
+  --session /absolute/path/to/task.session.json \
+  '定位并修复单元测试失败的问题，运行相关测试并说明修改'
+```
+
+`--allow-write` 开启写文件和精确编辑。`--allow-shell` 单独授予完整用户级命令执行能力，命令本身也可以修改文件。**shell 没有操作系统沙箱，工作目录不限制命令的文件访问范围。** 默认不开放这两项能力。
+
+百炼的业务空间、地域、按量计费和套餐可能使用不同入口。内置默认入口为 `https://dashscope.aliyuncs.com/compatible-mode/v1`；如控制台要求业务空间专属入口，使用：
+
+```sh
+han-agent run --base-url 'https://你的WorkspaceId.cn-beijing.maas.aliyuncs.com/compatible-mode/v1' \
+  --workspace /absolute/path/to/repo '说明这个项目如何启动'
+```
+
+这里填写 API 的 base URL，程序会追加 `/chat/completions`，不要填写完整请求地址。API Key 必须属于对应的地域和计费入口。
+
+没有 API Key 时，可运行完全本地的演示：
+
+```sh
+python3 examples/offline_demo.py
+```
+
+演示启动本机模拟模型服务，让真实 Rust CLI 读取一个有错误的 Python 文件、修改它、执行断言并输出结果。临时项目在演示结束时清理，不调用外部模型。
+
+## TUI 与无界面 Runtime
+
+```sh
+# 全屏 TUI：对话、工具执行记录、任务取消
+han-agent tui --workspace /absolute/path/to/repo --allow-write --allow-shell
+
+# MyGo 等宿主通过 stdin/stdout JSONL 控制，不启动终端界面
+han-agent serve --workspace /absolute/path/to/repo --allow-write
+
+# workspace 默认入口仍是 CLI，无需安装也可以直接运行
+cargo run -- tui --workspace /absolute/path/to/repo
+```
+
+TUI 使用 Ratatui + Crossterm，Enter 发送、Shift+Enter 换行、Esc 取消、PageUp/PageDown 滚动、Ctrl+Q 退出。部分终端不能区分 Shift+Enter，可用粘贴输入多行任务。运行过程中输入保持可编辑，重复提交会被 Runtime 拒绝。TUI 需要真实交互终端，脚本请使用 `run` 或 `serve`。退出时等待任务取消与清理，并恢复终端状态。
+
+`serve` 与 TUI 使用同一 Rust Runtime；MyGo GUI 尚未实现窗口。本轮已实现跨语言接入需要的命令、事件和传输接口，详见 [多包架构](docs/architecture.md) 和 [JSONL 协议](docs/runtime-protocol.md)。
+
+## 多轮对话与恢复
+
+```sh
+han-agent chat --workspace /absolute/path/to/repo --allow-write \
+  --session /absolute/path/to/chat.session.json
+
+han-agent chat --workspace /absolute/path/to/repo --allow-write \
+  --session /absolute/path/to/chat.session.json --resume
+```
+
+输入 `/exit` 退出，`/help` 查看帮助。单次任务也可以使用 `--resume --session ...`，附加“继续”等任务说明。
+
+会话以 JSON 原子保存，校验 provider、模型、工作目录和工具调用配对。每个完整工具批次后保存一次，最终回答后再保存一次。恢复时使用本次启动的权限，不沿用旧权限。文件包含任务、工具输出、读取的代码及模型扩展字段，请保存在合适的位置。
+
+通过 Runtime 取消任务时，会为已返回工具批次中的中止项和未执行项补齐取消结果后保存会话。强制杀进程、断电或崩溃时，已完成的修改仍可能未记录到检查点。恢复前应检查实际文件状态；程序不提供事务回滚或“恰好一次”执行。多个进程不要共用一个会话文件。
+
+## 厂商与配置
+
+```sh
+han-agent providers
+han-agent init --path han-agent.toml
+han-agent --config han-agent.toml run --provider deepseek \
+  --workspace /absolute/path/to/repo '检查错误处理逻辑'
+```
+
+API Key 只通过配置指定的环境变量读取，不写入配置文件。配置必须用 `--config` 显式加载，不自动信任待分析仓库中的配置。
+
+| provider | 内置模型示例 | API Key 环境变量 |
+| --- | --- | --- |
+| `qwen`（默认） | `qwen4-max` | `DASHSCOPE_API_KEY` |
+| `deepseek` | `deepseek-flash` | `DEEPSEEK_API_KEY` |
+| `glm` | `glm-4.7` | `ZAI_API_KEY` |
+| `kimi` | `kimi-k2.5` | `MOONSHOT_API_KEY` |
+| `minimax` | `MiniMax-M2.5` | `MINIMAX_API_KEY` |
+
+其他厂商条目是可修改的兼容接口预设，模型示例不表示其为厂商最新型号。已用本地协议测试验证五组预设；**尚未用真实厂商凭证完成线上联调**。可使用 `--model`、`--base-url` 覆盖入口或模型，也可在 TOML 中添加任意新 provider：
+
+```toml
+default_provider = "my-provider"
+max_steps = 30
+timeout_secs = 180
+max_context_bytes = 2000000
+
+[providers.my-provider]
+base_url = "https://your-gateway.example/v1"
+model = "your-tool-capable-model"
+api_key_env = "MY_MODEL_API_KEY"
+
+[providers.my-provider.extra_body]
+max_tokens = 8192
+```
+
+加载配置时，提供的 `providers` 表替换内置 provider 列表。完整示例见 `examples/han-agent.example.toml`。
+
+### Qwen4-Max 专项适配
+
+默认请求带有：
+
+```toml
+[providers.qwen.extra_body]
+enable_thinking = true
+preserve_thinking = true
+thinking_display = "summarized"
+thinking_budget = 8192
+max_completion_tokens = 32768
+```
+
+默认预算在推理和输出之间保留空间。需要更长推理可调整这两个预算及 `timeout_secs`，两者不是 token 费用上限。若关闭思考，设置 `enable_thinking = false`，并移除 `thinking_display`、`thinking_budget`、`preserve_thinking`，按实际模型支持配置。
+
+`reasoning_content`、`encrypted_content`、`reasoning_details` 等消息扩展字段会在后续请求与会话文件中保留，不混入最终回答。对 Qwen4-Max，摘要模式的历史密文需要原样回传。
+
+`extra_body` 支持厂商特有的思考参数和采样参数，但不能覆盖 agent 管理的 `messages`、`tools`、`model`、`tool_choice`、`stream`、`n`。首版使用非流式调用，不自动设置 temperature，以便让厂商使用适合该模型的默认值。
+
+## 工具
+
+| 工具 | 行为 |
+| --- | --- |
+| `list_files` | 列出文件，默认深度 8，最多 500 个；遵循 `.gitignore`，跳过隐藏文件和常见构建目录 |
+| `read_file` | UTF-8 文本读取，带行号，支持起始行和最多 400 行分页 |
+| `search` | 字面量搜索，带文件路径与行号，最多 100 条，支持目录或单个文件 |
+| `write_file` | 原子创建/覆盖文件，自动创建父目录 |
+| `edit_file` | 旧文本必须唯一匹配后才写入，避免误改多处 |
+| `run_command` | 工作目录中运行 shell，返回退出码/stdout/stderr，超时 1–120 秒 |
+
+文件工具拒绝绝对路径、`..`、符号链接路径；写入拒绝 `.git` 路径和硬链接目标，保留已有文件权限。文本文件上限 2 MiB，读取与命令输出有截断上限。搜索有文件数量和累计字节预算。目录扫描跳过隐藏文件，显式 `read_file` 仍可读取工作区内的隐藏文本文件。
+
+路径校验适用于可信、没有并发恶意文件替换的本地工作区，不是 OS 安全隔离。Unix 下 shell 超时或取消会清理专用进程组；主动脱离进程组的程序不在该保证范围内。
+
+## 脚本使用与错误处理
+
+```sh
+han-agent run --workspace /absolute/path/to/repo --json '找出测试入口'
+
+# stdin 输入多行任务
+cat task.txt | han-agent run --workspace /absolute/path/to/repo -
+```
+
+`--json` 将结果 `{text, steps, usage}` 写入 stdout，状态和工具日志写入 stderr。失败返回退出码 1，Ctrl-C 返回 130。模型工具参数错误会作为失败工具结果回传，让模型修正。
+
+HTTP 429 与 5xx 最多请求三次，使用有上限的 Retry-After/退避；鉴权错误和格式错误直接失败。错误响应会遮蔽当前 API Key。截断输出、内容过滤和非正常结束不会执行该轮工具调用。工具 ID 必须非空、唯一，单轮最多 32 个，按返回顺序串行执行以保持读写依赖。
+
+`max_steps` 限制模型调用轮数（默认 30），`max_context_bytes` 是本地序列化字节预算，不是 token 数。达到上限明确报错，不静默丢弃历史。当前不包含自动上下文压缩、流式 UI、MCP、沙箱或自动 Git 回滚。
+
+## 结构与扩展
+
+```text
+Cargo.toml                     workspace、版本与公共依赖
+crates/han-agent-sdk/           模型协议、配置、厂商适配、工具接口和实现
+crates/han-agent-runtime/       任务循环、会话、取消控制、命令和事件契约
+crates/han-agent-tui/           Ratatui 终端前端
+apps/han-agent/                 CLI 启动和 JSONL sidecar
+apps/han-agent-gui/             MyGo 接入规划，GUI 窗口尚未实现
+```
+
+SDK 和 Runtime 不依赖终端 UI。自定义工具实现 `ToolExecutor`，自定义前端通过 `RuntimeHandle` 提交任务和订阅事件。Runtime 同时只执行一个任务，使用 run_id 防止过期取消。事件有 sequence，可通过快照恢复当前状态；这是任务事件流，模型 token 级流式输出尚未实现。
+
+不需要 TUI 时，可运行 `cargo build -p han-agent --no-default-features --release --locked`。各包可独立构建和测试，详见架构文档。
+
+新增 OpenAI 兼容厂商只需添加配置；不同协议可实现 `ModelProvider::complete`，转为公共 `Message/Completion` 类型后复用任务循环。原生 Anthropic/Responses 协议尚未实现。
+
+## 开发验证
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked
+cargo build --workspace --release --locked
+```
+
+自动化测试使用本地模拟 HTTP 服务和临时目录，不需要真实 API Key。包含真实 CLI 到 HTTP 到文件修改的集成测试、思考密文回传、多工具结果配对、429 重试/401 脱敏、权限拒绝、路径越界、符号链接/硬链接、唯一替换、忽略规则、进程超时清理和会话恢复。
+
+## 官方接口依据
+
+接口核实日期：2026-12-08。具体模型可用性、计费与配额以各自控制台为准。
+
+- [Qwen4-Max 模型与参数](https://help.aliyun.cn/zh/model-studio/qwen4-max)
+- [百炼 Chat Completions 兼容接口](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)
+- [Qwen4 推理摘要与加密回传](https://help.aliyun.com/en/model-studio/cot-summary)
+- [DeepSeek 工具调用](https://api-docs.deepseek.com/guides/tool_calls/)
+- [智谱 OpenAI 兼容接口](https://docs.bigmodel.cn/cn/guide/develop/openai/introduction)
+- [Kimi 官方 API 排障与国内外入口](https://www.kimi.com/help/kimi-api/api-troubleshooting)
+- [MiniMax 官方 Agent 配置与 OpenAI 入口](https://github.com/MiniMax-AI/Mini-Agent/blob/main/mini_agent/config/config-example.yaml)
+
+MIT License。

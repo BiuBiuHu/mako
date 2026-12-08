@@ -1,0 +1,326 @@
+use std::{io::Write, path::PathBuf};
+
+use anyhow::{Context, Result, ensure};
+use clap::{Args, Parser, Subcommand};
+use han_agent_runtime::{
+    Agent, CancellationToken, Cancelled, ProgressEvent, RunResult, RuntimeEvent, RuntimeHandle,
+    RuntimeStatus,
+};
+use han_agent_sdk::{
+    config::Config,
+    provider::OpenAiCompatible,
+    tools::{Permissions, WorkspaceTools},
+};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+mod bridge;
+
+#[derive(Parser)]
+#[command(version, about = "Rust coding agent，默认使用 Qwen4-Max")]
+struct Cli {
+    /// 配置路径；不指定时使用内置配置，不自动加载工作区配置
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// 生成 TOML 配置模板（不会覆盖已有文件）
+    Init {
+        #[arg(long, default_value = "han-agent.toml")]
+        path: PathBuf,
+    },
+    /// 列出 provider、模型及所需环境变量（不会显示密钥）
+    Providers,
+    /// 执行一次编码任务；prompt 使用 - 时从 stdin 读取
+    Run {
+        #[command(flatten)]
+        options: RunOptions,
+        prompt: String,
+    },
+    /// 全屏终端界面（聊天、工具记录、任务取消）
+    #[cfg(feature = "tui")]
+    Tui {
+        #[command(flatten)]
+        options: RunOptions,
+    },
+    /// JSONL 本地子进程接口，供 MyGo GUI 等客户端连接
+    Serve {
+        #[command(flatten)]
+        options: RunOptions,
+    },
+    /// 多轮交互；/exit 退出，/help 查看帮助
+    Chat {
+        #[command(flatten)]
+        options: RunOptions,
+    },
+}
+
+#[derive(Args)]
+struct RunOptions {
+    #[arg(long)]
+    provider: Option<String>,
+    #[arg(long)]
+    model: Option<String>,
+    /// API base URL，可用百炼工作空间专属地址
+    #[arg(long)]
+    base_url: Option<String>,
+    #[arg(long, default_value = ".")]
+    workspace: PathBuf,
+    /// 允许写入和编辑工作区文件
+    #[arg(long)]
+    allow_write: bool,
+    /// 允许执行 shell（完整用户权限，可修改工作区以外文件）
+    #[arg(long)]
+    allow_shell: bool,
+    #[arg(long)]
+    max_steps: Option<usize>,
+    /// 保存会话；文件含提示词、文件内容和模型扩展字段
+    #[arg(long)]
+    session: Option<PathBuf>,
+    /// 从 --session 指定的会话恢复
+    #[arg(long, requires = "session")]
+    resume: bool,
+    /// run 模式输出 JSON，便于脚本处理
+    #[arg(long)]
+    json: bool,
+}
+
+fn build_agent(config: &Config, options: &RunOptions) -> Result<Agent> {
+    let name = options
+        .provider
+        .as_deref()
+        .unwrap_or(&config.default_provider);
+    let mut provider_config = config.select(name)?;
+    if let Some(model) = &options.model {
+        provider_config.model = model.clone();
+    }
+    if let Some(base_url) = &options.base_url {
+        provider_config.base_url = base_url.clone();
+    }
+    provider_config.validate()?;
+    let key = std::env::var(&provider_config.api_key_env)
+        .with_context(|| format!("请先设置环境变量 {}", provider_config.api_key_env))?;
+    let model = provider_config.model.clone();
+    let provider = OpenAiCompatible::new(provider_config, key, config.timeout_secs)?;
+    let tools = WorkspaceTools::new(
+        &options.workspace,
+        Permissions {
+            write: options.allow_write,
+            shell: options.allow_shell,
+        },
+    )?;
+    let steps = options.max_steps.unwrap_or(config.max_steps);
+    ensure!((1..=1000).contains(&steps), "max_steps 应为 1..=1000");
+    let mut agent = Agent::new(
+        Box::new(provider),
+        tools,
+        name,
+        &model,
+        steps,
+        config.max_context_bytes,
+    );
+    if let Some(path) = &options.session {
+        agent.set_session(path, options.resume)?;
+    }
+    Ok(agent)
+}
+
+fn print_result(result: RunResult, json: bool) -> Result<()> {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(
+                &serde_json::json!({"text":result.text,"steps":result.steps,"usage":result.usage})
+            )?
+        );
+    } else {
+        println!("{}", result.text);
+        eprintln!("[完成] {} 轮模型调用", result.steps);
+    }
+    Ok(())
+}
+
+async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
+    match cli.command {
+        Commands::Init { path } => {
+            let text = format!(
+                "# API Key 只从环境变量读取；base_url/model 请按实际服务修改。\n{}",
+                toml::to_string_pretty(&Config::default())?
+            );
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .context("无法创建配置（可能已存在）")?;
+            file.write_all(text.as_bytes())?;
+            println!("配置已生成：{}", path.display());
+        }
+        Commands::Providers => {
+            let config = Config::load(cli.config.as_deref())?;
+            for (name, p) in &config.providers {
+                println!(
+                    "{name:10} {:20} {}  [{}]",
+                    p.model, p.base_url, p.api_key_env
+                );
+            }
+        }
+        Commands::Run {
+            options,
+            mut prompt,
+        } => {
+            let config = Config::load(cli.config.as_deref())?;
+            let agent = build_agent(&config, &options)?;
+            if prompt == "-" {
+                prompt.clear();
+                let mut stdin = tokio::io::stdin().take(1_000_001);
+                tokio::select! {
+                    _ = shutdown.cancelled() => return Err(Cancelled.into()),
+                    read = stdin.read_to_string(&mut prompt) => { read?; },
+                }
+                ensure!(prompt.len() <= 1_000_000, "stdin 任务超过 1 MB");
+            }
+            let runtime = RuntimeHandle::new(agent);
+            let result = run_once(&runtime, &prompt, shutdown).await;
+            runtime.shutdown().await;
+            print_result(result?, options.json)?;
+        }
+        Commands::Chat { options } => {
+            let config = Config::load(cli.config.as_deref())?;
+            let agent = build_agent(&config, &options)?;
+            let runtime = RuntimeHandle::new(agent);
+            eprintln!("输入任务；/exit 退出，/help 查看帮助。");
+            let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+            let result: Result<()> = async { loop {
+                eprint!("han> ");
+                std::io::stderr().flush()?;
+                let line = tokio::select! {
+                    _ = shutdown.cancelled() => return Err(Cancelled.into()),
+                    line = lines.next_line() => line?,
+                };
+                let Some(line) = line else { break; };
+                match line.trim() {
+                    "/exit" | "/quit" => break,
+                    "/help" => {
+                        eprintln!(
+                            "输入任务开始执行。权限由启动参数决定；/exit 退出。多行任务请用 run - 从 stdin 读取。"
+                        );
+                        continue;
+                    }
+                    "" => continue,
+                    _ => {}
+                }
+                match run_once(&runtime, &line, shutdown).await {
+                    Ok(result) => print_result(result, options.json)?,
+                    Err(error) => return Err(error.context("请检查配置/预算后重启并恢复会话")),
+                }
+            }
+            Ok(()) }.await;
+            runtime.shutdown().await;
+            result?;
+        }
+        #[cfg(feature = "tui")]
+        Commands::Tui { options } => {
+            ensure!(!options.json, "TUI 不使用 --json，请使用 serve");
+            let config = Config::load(cli.config.as_deref())?;
+            let agent = build_agent(&config, &options)?;
+            let title = format!(
+                "{}/{} | 写入={} shell={}",
+                agent.session.provider,
+                agent.session.model,
+                options.allow_write,
+                options.allow_shell
+            );
+            let runtime = RuntimeHandle::new(agent);
+            let result = tokio::select! {
+                result = han_agent_tui::run(runtime.clone(), &title) => result,
+                _ = shutdown.cancelled() => Err(Cancelled.into()),
+            };
+            runtime.shutdown().await;
+            result?;
+        }
+        Commands::Serve { options } => {
+            ensure!(!options.json, "serve 已使用 JSONL 协议，不需要 --json");
+            let config = Config::load(cli.config.as_deref())?;
+            let runtime = RuntimeHandle::new(build_agent(&config, &options)?);
+            let result = bridge::serve(&runtime, shutdown).await;
+            runtime.shutdown().await;
+            result?;
+        }
+    }
+    Ok(())
+}
+
+async fn run_once(
+    runtime: &RuntimeHandle,
+    prompt: &str,
+    shutdown: &CancellationToken,
+) -> Result<RunResult> {
+    let mut events = runtime.subscribe();
+    let run_id = runtime.submit(prompt)?;
+    loop {
+        let event = tokio::select! {
+            _ = shutdown.cancelled() => { runtime.cancel(run_id); runtime.shutdown().await; return Err(Cancelled.into()); },
+            event = events.recv() => event,
+        };
+        match event {
+            Ok(event) => match event.event {
+                RuntimeEvent::Progress {
+                    event: ProgressEvent::ToolStarted { name, .. },
+                } => eprintln!("[工具] {name}"),
+                RuntimeEvent::Progress {
+                    event: ProgressEvent::ToolFinished { result, .. },
+                } if result["ok"] == false => eprintln!(
+                    "[工具失败] {}",
+                    result["error"].as_str().unwrap_or("unknown")
+                ),
+                RuntimeEvent::Completed { result } => return Ok(result),
+                RuntimeEvent::Failed { error } => anyhow::bail!("{error}"),
+                RuntimeEvent::Cancelled => return Err(Cancelled.into()),
+                _ => {}
+            },
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                let snapshot = runtime.snapshot();
+                match snapshot.status {
+                    RuntimeStatus::Completed => {
+                        return snapshot.last_result.context("Runtime 缺少最终结果");
+                    }
+                    RuntimeStatus::Failed => {
+                        anyhow::bail!("{}", snapshot.last_error.unwrap_or_default())
+                    }
+                    RuntimeStatus::Cancelled => return Err(Cancelled.into()),
+                    RuntimeStatus::Closed => {
+                        anyhow::bail!("{}", snapshot.last_error.unwrap_or("Runtime 已关闭".into()))
+                    }
+                    _ => {}
+                }
+            }
+            Err(_) => anyhow::bail!("Runtime 事件通道已关闭"),
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let cli = Cli::parse();
+    let shutdown = CancellationToken::new();
+    let execution = execute(cli, &shutdown);
+    tokio::pin!(execution);
+    let result = tokio::select! {
+        result = &mut execution => result,
+        _ = tokio::signal::ctrl_c() => {
+            shutdown.cancel();
+            let _ = execution.await;
+            std::process::exit(130);
+        },
+    };
+    if let Err(error) = result {
+        eprintln!("错误：{error:#}");
+        std::process::exit(if error.downcast_ref::<Cancelled>().is_some() {
+            130
+        } else {
+            1
+        });
+    }
+}

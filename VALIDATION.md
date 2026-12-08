@@ -1,0 +1,23 @@
+# 0.2.0 多包架构验收记录
+
+日期：2026-12-08（Asia/Shanghai）。工具链：rustc/cargo 1.92.0；执行平台：macOS。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all --check` | 通过 |
+| `cargo clippy --workspace --locked --all-targets -- -D warnings` | 通过，无警告 |
+| `cargo test --workspace --locked` | 33 项测试通过（CLI/协议 14、Runtime 6、SDK 工具 10、TUI 3） |
+| `cargo build --workspace --release --locked` | 通过 |
+| `cargo check -p han-agent --no-default-features --locked` | 通过，无界面 CLI 不引入 TUI/Ratatui/Crossterm |
+| Runtime 依赖树检查 | 不引入 Clap/Ratatui/Crossterm/TUI |
+| 实际 PTY 终端检查 | TUI 正常绘制，Ctrl+Q 退出，终端属性恢复 |
+| 加载生成的示例配置，运行 `providers` | 通过，输出五家厂商预设 |
+| 离线演示（真实 Rust CLI → 本地 HTTP 服务 → 文件读取/编辑 → shell 断言） | 通过，4 轮模型调用，断言退出码 0 |
+
+新增验证：多包独立依赖边界；JSONL ready、submit、错误请求、事件、snapshot、shutdown；通过 JSONL 取消真实 shell 并清理子进程；取消后工具配对完整、会话可恢复；重复提交拒绝、过期 run_id 取消拒绝；多订阅者事件顺序；最后一个客户端释放后取消；自定义执行器 panic 后关闭 Runtime；TUI Unicode 输入、小终端绘制与快照恢复后忽略旧事件。
+
+保留全部原有模型与工具验证：Qwen 密文和推理扩展字段回传、多工具结果配对、真实 CLI JSON 输出、所有厂商预设的公共协议、429 重试、401 脱敏、截断响应拒绝、重复工具 ID、会话恢复及权限刷新、上下文字节预算、文件读写、唯一替换、路径越界、链接写入拒绝、忽略规则、输出截断、Unix 超时与取消时的进程组清理。
+
+所有模型响应来自本机模拟服务；未使用真实厂商 API Key，尚未验证在线模型质量、账户权限、配额或实际费用。Linux CI 已配置但本次未在远程执行。Rust 1.85 是声明的最低版本，锁定依赖没有声明高于 1.85 的最低版本；本次实际编译验证使用 1.92.0。
+
+GUI 方向为 Go + MyGo，本次交付跨语言 JSONL 接口与接入文档，尚未实现 MyGo 桌面窗口或安装包。模型继续通过 OpenAI 兼容 Chat Completions 接口工作，支持非流式文本任务；不含 MCP、自动上下文压缩或 OS 沙箱。完整运行方法与限制见 README。

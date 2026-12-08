@@ -1,0 +1,35 @@
+[workspace]
+members = ["crates/han-agent-sdk", "crates/han-agent-runtime", "crates/han-agent-tui", "apps/han-agent"]
+default-members = ["apps/han-agent"]
+resolver = "2"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+
+[workspace.dependencies]
+han-agent-sdk = { path = "crates/han-agent-sdk", version = "0.2.0" }
+han-agent-runtime = { path = "crates/han-agent-runtime", version = "0.2.0" }
+han-agent-tui = { path = "crates/han-agent-tui", version = "0.2.0" }
+anyhow = "1"
+async-trait = "0.1"
+clap = { version = "4", features = ["derive"] }
+ignore = "0.4"
+libc = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "time", "io-util", "net", "sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+toml = "0.9"
+ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
+crossterm = { version = "0.28", features = ["event-stream"] }
+futures-util = "0.3"
+unicode-width = "0.2"
+
+[profile.release]
+lto = "thin"
+strip = true

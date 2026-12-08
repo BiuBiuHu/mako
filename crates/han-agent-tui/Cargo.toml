@@ -1,0 +1,18 @@
+[package]
+name = "han-agent-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Ratatui terminal frontend for Han Agent Runtime"
+
+[dependencies]
+han-agent-runtime.workspace = true
+anyhow.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+futures-util.workspace = true
+tokio.workspace = true
+unicode-width.workspace = true
+# Ratatui's transitive macro dependency otherwise selects releases requiring Rust 1.88.
+instability = "=0.3.10"
