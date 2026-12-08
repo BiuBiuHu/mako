@@ -27,3 +27,7 @@ GUI 方向为 Go + MyGo，本次交付跨语言 JSONL 接口与接入文档，�
 新增无环境变量时自动进入 Key 设置页，`--configure-key` 覆盖本次启动的环境变量凭证。Key 支持遮罩输入、粘贴、清空和格式校验，只供本次进程使用；未实现持久化和启动时线上鉴权。
 
 35 项自动化测试与 Clippy 通过。另用真实 PTY 和本机模拟 HTTP 服务验证：无 Key 环境变量启动 → 设置页输入 Key → 进入聊天 → 模型请求携带正确 Authorization → Key 未出现在终端输出和会话文件 → Ctrl+Q 退出并恢复终端。真实厂商鉴权仍需用户提供有效凭证验证。
+
+## 2026-12-09：tui-usability 完整修复
+
+当前 Key 设置已升级为系统凭证库保存与更新（取代上节“仅本次”的默认行为），支持显式 Ctrl+R 临时使用。新增无需 Cargo 的 ./han-agent 启动、F2 /model 模型切换、F3 /key、Markdown 样式、鼠标/键盘/独立工具滚动及历史锚点。43 项自动测试通过，原生 macOS Keychain 测试与真实 Release/PTY/HTML 工作区场景通过。完整范围、平台限制、失败复验及快照见 docs/tui-usability/04-engineering/evidence-manifest.md。

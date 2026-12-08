@@ -13,6 +13,9 @@ use han_agent_sdk::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 mod bridge;
+mod secrets;
+#[cfg(feature = "tui")]
+mod ui;
 
 #[derive(Parser)]
 #[command(version, about = "Rust coding agent，默认使用 Qwen4-Max")]
@@ -47,6 +50,9 @@ enum Commands {
         /// 在终端界面重新输入 API Key，覆盖本次启动的环境变量值
         #[arg(long)]
         configure_key: bool,
+        /// 启动时打开厂商/模型选择面板；聊天中也可按 F2
+        #[arg(long)]
+        select_model: bool,
     },
     /// JSONL 本地子进程接口，供 MyGo GUI 等客户端连接
     Serve {
@@ -114,8 +120,18 @@ fn build_agent(
     let (name, provider_config) = select_provider(config, options)?;
     let key = match supplied_key {
         Some(key) => key,
-        None => std::env::var(&provider_config.api_key_env)
-            .with_context(|| format!("请先设置环境变量 {}", provider_config.api_key_env))?,
+        None => secrets::resolve_key(
+            &secrets::NativeStore,
+            &name,
+            &provider_config.base_url,
+            std::env::var(&provider_config.api_key_env).ok(),
+        )?
+        .with_context(|| {
+            format!(
+                "请设置 {} 或运行 TUI 保存 API Key",
+                provider_config.api_key_env
+            )
+        })?,
     };
     let model = provider_config.model.clone();
     let provider = OpenAiCompatible::new(provider_config, key, config.timeout_secs)?;
@@ -161,7 +177,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
     match cli.command {
         Commands::Init { path } => {
             let text = format!(
-                "# API Key 使用环境变量或 TUI 临时输入；配置文件不保存 Key。base_url/model 请按实际服务修改。\n{}",
+                "# API Key 使用环境变量或 TUI 保存的系统凭证；配置文件不保存 Key。base_url/model 请按实际服务修改。\n{}",
                 toml::to_string_pretty(&Config::default())?
             );
             let mut file = std::fs::OpenOptions::new()
@@ -239,40 +255,11 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
         Commands::Tui {
             options,
             configure_key,
+            select_model,
         } => {
             ensure!(!options.json, "TUI 不使用 --json，请使用 serve");
             let config = Config::load(cli.config.as_deref())?;
-            let (name, provider) = select_provider(&config, &options)?;
-            let missing =
-                std::env::var(&provider.api_key_env).map_or(true, |key| key.trim().is_empty());
-            let supplied_key = if configure_key || missing {
-                let title = format!("{name}/{}", provider.model);
-                let key = tokio::select! {
-                    result = han_agent_tui::prompt_api_key(&title, &provider.api_key_env) => result?,
-                    _ = shutdown.cancelled() => return Err(Cancelled.into()),
-                };
-                let Some(key) = key else {
-                    return Ok(());
-                };
-                Some(key)
-            } else {
-                None
-            };
-            let agent = build_agent(&config, &options, supplied_key)?;
-            let title = format!(
-                "{}/{} | 写入={} shell={}",
-                agent.session.provider,
-                agent.session.model,
-                options.allow_write,
-                options.allow_shell
-            );
-            let runtime = RuntimeHandle::new(agent);
-            let result = tokio::select! {
-                result = han_agent_tui::run(runtime.clone(), &title) => result,
-                _ = shutdown.cancelled() => Err(Cancelled.into()),
-            };
-            runtime.shutdown().await;
-            result?;
+            ui::launch(config, options, configure_key, select_model, shutdown).await?;
         }
         Commands::Serve { options } => {
             ensure!(!options.json, "serve 已使用 JSONL 协议，不需要 --json");

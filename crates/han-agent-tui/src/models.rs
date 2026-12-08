@@ -1,0 +1,182 @@
+use anyhow::{Result, ensure};
+use crossterm::{
+    event::{Event, KeyCode, KeyEventKind, KeyModifiers},
+    execute,
+};
+use ratatui::{
+    layout::{Constraint, Layout},
+    style::{Color, Style},
+    widgets::{Block, Paragraph},
+};
+use std::io::{self, IsTerminal};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelPreset {
+    pub provider: String,
+    pub model: String,
+}
+
+struct Selection {
+    presets: Vec<ModelPreset>,
+    index: usize,
+    model: String,
+    error: bool,
+}
+impl Selection {
+    fn new(presets: &[ModelPreset], provider: &str, model: &str) -> Self {
+        let index = presets
+            .iter()
+            .position(|p| p.provider == provider)
+            .unwrap_or(0);
+        Self {
+            presets: presets.to_vec(),
+            index,
+            model: model.into(),
+            error: false,
+        }
+    }
+    fn move_provider(&mut self, delta: isize) {
+        self.index = (self.index as isize + delta).rem_euclid(self.presets.len() as isize) as usize;
+        self.model = self.presets[self.index].model.clone();
+        self.error = false;
+    }
+    fn selected(&mut self) -> Option<ModelPreset> {
+        if self.model.trim().is_empty() || !self.model.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+            self.error = true;
+            return None;
+        }
+        Some(ModelPreset {
+            provider: self.presets[self.index].provider.clone(),
+            model: self.model.clone(),
+        })
+    }
+}
+
+pub async fn select_model(
+    presets: &[ModelPreset],
+    provider: &str,
+    model: &str,
+) -> Result<Option<ModelPreset>> {
+    ensure!(
+        io::stdin().is_terminal() && io::stdout().is_terminal(),
+        "TUI 需要交互终端；脚本请使用 run 或 serve"
+    );
+    ensure!(!presets.is_empty(), "没有可用的模型厂商配置");
+    let mut terminal = ratatui::try_init()?;
+    terminal.clear()?;
+    let _restore = super::Restore;
+    execute!(io::stdout(), crossterm::event::EnableBracketedPaste)?;
+    let mut selection = Selection::new(presets, provider, model);
+    loop {
+        terminal.draw(|frame| {
+            let parts = Layout::vertical([
+                Constraint::Length(3),
+                Constraint::Length(selection.presets.len() as u16 + 2),
+                Constraint::Length(3),
+                Constraint::Min(1),
+            ])
+            .split(frame.area());
+            frame.render_widget(
+                Paragraph::new("选择模型 · 保留对话和工具结果，移除旧模型的专用推理字段")
+                    .style(Style::default().fg(Color::Cyan))
+                    .block(Block::bordered().title(" 模型设置 ")),
+                parts[0],
+            );
+            let rows = selection
+                .presets
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    format!(
+                        "{} {} · {}",
+                        if i == selection.index { "▶" } else { " " },
+                        p.provider,
+                        p.model
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            frame.render_widget(
+                Paragraph::new(rows).block(Block::bordered().title(" ↑ / ↓ 选择厂商 ")),
+                parts[1],
+            );
+            frame.render_widget(
+                Paragraph::new(format!("{}▏", selection.model))
+                    .block(Block::bordered().title(" 模型 ID · 可编辑；Ctrl+U 清空 ")),
+                parts[2],
+            );
+            frame.render_widget(
+                Paragraph::new(if selection.error {
+                    "模型 ID 不能为空，不能包含空格或非 ASCII 字符"
+                } else {
+                    "输入或粘贴模型 ID · Enter 确认 · Esc 取消 · Ctrl+Q 退出面板"
+                }),
+                parts[3],
+            );
+        })?;
+        match super::read_terminal_event().await? {
+            Event::Paste(text) => {
+                if text.len() <= 256 {
+                    selection.model = text.trim().into();
+                    selection.error = false;
+                }
+            }
+            Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
+                KeyCode::Esc => return Ok(None),
+                KeyCode::Char('q' | 'c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    return Ok(None);
+                }
+                KeyCode::Up => selection.move_provider(-1),
+                KeyCode::Down | KeyCode::Tab => selection.move_provider(1),
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    selection.model.clear()
+                }
+                KeyCode::Backspace => {
+                    selection.model.pop();
+                }
+                KeyCode::Char(c)
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    if selection.model.len() < 256 {
+                        selection.model.push(c);
+                    }
+                }
+                KeyCode::Enter => {
+                    if let Some(value) = selection.selected() {
+                        return Ok(Some(value));
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn provider_navigation_and_custom_model_are_independent() {
+        let presets = vec![
+            ModelPreset {
+                provider: "qwen".into(),
+                model: "qwen4-max".into(),
+            },
+            ModelPreset {
+                provider: "glm".into(),
+                model: "glm-4.7".into(),
+            },
+        ];
+        let mut s = Selection::new(&presets, "qwen", "custom");
+        assert_eq!(s.selected().unwrap().model, "custom");
+        s.move_provider(1);
+        assert_eq!(s.selected().unwrap(), presets[1]);
+        s.model = "another-model".into();
+        assert_eq!(s.selected().unwrap().model, "another-model");
+        s.model = "bad id".into();
+        assert!(s.selected().is_none());
+    }
+}

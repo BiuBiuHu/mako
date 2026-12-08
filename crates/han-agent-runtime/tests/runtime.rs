@@ -252,3 +252,114 @@ fn protocol_rejects_unknown_commands_and_extra_fields() {
         assert!(serde_json::from_value::<RuntimeCommand>(command).is_err());
     }
 }
+
+struct Recording(Arc<Mutex<Vec<Message>>>);
+#[async_trait]
+impl ModelProvider for Recording {
+    async fn complete(&self, messages: &[Message], _: &[Value]) -> Result<Completion> {
+        *self.0.lock().unwrap() = messages.to_vec();
+        Ok(Completion {
+            message: Message::text("assistant", "new model answer"),
+            usage: Value::Null,
+        })
+    }
+}
+
+#[tokio::test]
+async fn model_switch_preserves_conversation_and_removes_old_thinking_and_updates_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let path = root.join("session.json");
+    let tools = WorkspaceTools::new(&root, Permissions::default()).unwrap();
+    let mut agent = Agent::new(
+        scripted(vec![
+            json!({"role":"assistant","content":"old answer","reasoning_content":"old thought","encrypted_content":"opaque"}),
+        ]),
+        tools,
+        "qwen",
+        "old-model",
+        3,
+        100_000,
+    );
+    agent.set_session(&path, false).unwrap();
+    let runtime = RuntimeHandle::new(agent);
+    runtime.submit("first question").unwrap();
+    finished(&runtime).await;
+    let captured = Arc::new(Mutex::new(vec![]));
+    runtime
+        .switch_model(Box::new(Recording(captured.clone())), "glm", "new-model")
+        .unwrap();
+    assert_eq!(runtime.snapshot().provider, "glm");
+    assert_eq!(runtime.snapshot().model, "new-model");
+    runtime.submit("second question").unwrap();
+    assert_eq!(finished(&runtime).await.status, RuntimeStatus::Completed);
+    let messages = captured.lock().unwrap().clone();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.content.as_deref() == Some("old answer"))
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.content.as_deref() == Some("first question"))
+    );
+    assert!(messages.iter().all(|m| m.extra.is_empty()));
+    drop(messages);
+    Session::load(&path, "glm", "new-model", &root).unwrap();
+    runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn model_switch_cannot_mutate_a_busy_runtime() {
+    let temp = tempfile::tempdir().unwrap();
+    let tools = WorkspaceTools::new(temp.path(), Permissions::default()).unwrap();
+    let runtime = RuntimeHandle::new(Agent::new(
+        Box::new(WaitingProvider),
+        tools,
+        "qwen",
+        "old",
+        2,
+        100_000,
+    ));
+    runtime.submit("wait").unwrap();
+    assert!(
+        runtime
+            .switch_model(scripted(vec![]), "glm", "new")
+            .is_err()
+    );
+    assert_eq!(runtime.snapshot().provider, "qwen");
+    assert_eq!(runtime.snapshot().model, "old");
+    runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn failed_session_save_does_not_commit_model_replacement() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("session.json");
+    let tools = WorkspaceTools::new(temp.path(), Permissions::default()).unwrap();
+    let mut agent = Agent::new(
+        scripted(vec![
+            json!({"role":"assistant","content":"old one"}),
+            json!({"role":"assistant","content":"old two"}),
+        ]),
+        tools,
+        "qwen",
+        "old-model",
+        2,
+        100_000,
+    );
+    agent.set_session(&path, false).unwrap();
+    agent.run("first").await.unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(
+        agent
+            .switch_model(scripted(vec![]), "glm", "new-model")
+            .is_err()
+    );
+    assert_eq!(agent.session.provider, "qwen");
+    assert_eq!(agent.session.model, "old-model");
+    std::fs::remove_dir(&path).unwrap();
+    assert_eq!(agent.run("second").await.unwrap().text, "old two");
+}

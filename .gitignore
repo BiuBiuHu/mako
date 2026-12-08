@@ -2,3 +2,5 @@
 .env
 han-agent.toml
 *.session.json
+/work/
+/dist/
