@@ -68,3 +68,5 @@
 ## 7. GitHub CI 基线排查
 
 旧基线 25bcb2e 的 Actions run 48103789989：Ubuntu 检查全部 success；macOS 作业无步骤运行即取消，annotation 为 “The job was not acquired by Runner of type hosted even after multiple attempts”，同时提示 ARM runner 容量。它不是代码测试失败。当前 workflow 改用标准 `macos-15-intel`，本机仍提供 ARM 实测；标签依据 https://docs.github.com/en/actions/reference/runners/github-hosted-runners ，未采用 larger runner。当前 Code PR 的远端结果另行回填，未拿旧结论替代本轮验证。
+
+Code PR #1：https://github.com/BiuBiuHu/codingAgent/pull/1 。为避免 feature push 与 PR 同候选重复执行，CI 仅保留 main push 和 pull_request 触发；本轮 superseded 的重复运行取消，保留最新 PR 候选验证，不取消其它任务。
