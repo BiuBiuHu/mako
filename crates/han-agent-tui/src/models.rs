@@ -41,7 +41,10 @@ impl Selection {
         self.error = false;
     }
     fn selected(&mut self) -> Option<ModelPreset> {
-        if self.model.trim().is_empty() || !self.model.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+        if self.model.len() > 256
+            || self.model.trim().is_empty()
+            || !self.model.bytes().all(|b| (0x21..=0x7e).contains(&b))
+        {
             self.error = true;
             return None;
         }
@@ -67,7 +70,10 @@ pub async fn select_model(
     let _restore = super::Restore;
     execute!(io::stdout(), crossterm::event::EnableBracketedPaste)?;
     let mut selection = Selection::new(presets, provider, model);
+    let mut editor = tui_textarea::TextArea::new(vec![selection.model.clone()]);
     loop {
+        editor.set_block(Block::bordered().title(" 模型 ID · 可编辑；Ctrl+U 清空 "));
+        editor.set_cursor_line_style(Style::default());
         terminal.draw(|frame| {
             let parts = Layout::vertical([
                 Constraint::Length(3),
@@ -100,14 +106,10 @@ pub async fn select_model(
                 Paragraph::new(rows).block(Block::bordered().title(" ↑ / ↓ 选择厂商 ")),
                 parts[1],
             );
-            frame.render_widget(
-                Paragraph::new(format!("{}▏", selection.model))
-                    .block(Block::bordered().title(" 模型 ID · 可编辑；Ctrl+U 清空 ")),
-                parts[2],
-            );
+            frame.render_widget(&editor, parts[2]);
             frame.render_widget(
                 Paragraph::new(if selection.error {
-                    "模型 ID 不能为空，不能包含空格或非 ASCII 字符"
+                    "模型 ID 必须为 1..256 字节 ASCII，不能包含空格"
                 } else {
                     "输入或粘贴模型 ID · Enter 确认 · Esc 取消 · Ctrl+Q 退出面板"
                 }),
@@ -118,7 +120,10 @@ pub async fn select_model(
             Event::Paste(text) => {
                 if text.len() <= 256 {
                     selection.model = text.trim().into();
+                    editor = tui_textarea::TextArea::new(vec![selection.model.clone()]);
                     selection.error = false;
+                } else {
+                    selection.error = true;
                 }
             }
             Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
@@ -126,13 +131,21 @@ pub async fn select_model(
                 KeyCode::Char('q' | 'c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     return Ok(None);
                 }
-                KeyCode::Up => selection.move_provider(-1),
-                KeyCode::Down | KeyCode::Tab => selection.move_provider(1),
+                KeyCode::Up => {
+                    selection.move_provider(-1);
+                    editor = tui_textarea::TextArea::new(vec![selection.model.clone()]);
+                }
+                KeyCode::Down | KeyCode::Tab => {
+                    selection.move_provider(1);
+                    editor = tui_textarea::TextArea::new(vec![selection.model.clone()]);
+                }
                 KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    selection.model.clear()
+                    selection.model.clear();
+                    editor = tui_textarea::TextArea::default();
                 }
                 KeyCode::Backspace => {
-                    selection.model.pop();
+                    editor.input(key);
+                    selection.model = editor.lines().join("\n");
                 }
                 KeyCode::Char(c)
                     if !key
@@ -140,7 +153,8 @@ pub async fn select_model(
                         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
                 {
                     if selection.model.len() < 256 {
-                        selection.model.push(c);
+                        editor.insert_char(c);
+                        selection.model = editor.lines().join("\n");
                     }
                 }
                 KeyCode::Enter => {
@@ -148,7 +162,10 @@ pub async fn select_model(
                         return Ok(Some(value));
                     }
                 }
-                _ => {}
+                _ => {
+                    editor.input(key);
+                    selection.model = editor.lines().join("\n");
+                }
             },
             _ => {}
         }

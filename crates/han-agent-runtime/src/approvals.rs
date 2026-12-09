@@ -23,6 +23,8 @@ pub struct ApprovalRequest {
     pub approval_id: u64,
     pub run_id: u64,
     pub call_id: String,
+    #[serde(default)]
+    pub actor: Option<String>,
     pub workspace: PathBuf,
     pub tool_name: String,
     pub permission: PermissionKind,
@@ -59,6 +61,9 @@ impl Approvals {
         state.run_id = run_id;
         state.denied.clear();
         state.pending = None;
+    }
+    pub fn revoke(&self) {
+        self.0.lock().unwrap().permissions = Permissions::default();
     }
     pub fn permissions(&self) -> Permissions {
         self.0.lock().unwrap().permissions
@@ -97,6 +102,7 @@ impl Approvals {
         permission: PermissionKind,
         cancellation: &CancellationToken,
         emit: &(dyn Fn(ProgressEvent) + Send + Sync),
+        actor: Option<&str>,
     ) -> bool {
         let name = call.function.name.as_str();
         let arguments = call.function.arguments.as_str();
@@ -113,6 +119,7 @@ impl Approvals {
                 approval_id: state.next_id,
                 run_id: state.run_id,
                 call_id: call.id.clone(),
+                actor: actor.map(str::to_owned),
                 workspace: workspace.to_owned(),
                 tool_name: name.into(),
                 permission,

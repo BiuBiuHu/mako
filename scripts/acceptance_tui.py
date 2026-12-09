@@ -227,6 +227,7 @@ api_key_env = "HAN_ACCEPTANCE_B"
         terminal.snapshot("04-keyboard-scroll")
         terminal.send(b"\x1b[F")
         terminal.wait(lambda: "MARKDOWN_END" in terminal.text)
+        terminal.send(b"\x1bOS")  # F4: expand the optional tool sidebar.
         # Independent tool history scrolling must not move the conversation.
         conversation = [[terminal.screen.buffer[y][x].data for x in range(90)] for y in range(3,26)]
         for _ in range(5):
@@ -272,8 +273,9 @@ api_key_env = "HAN_ACCEPTANCE_B"
         before_help=len(REQUESTS)
         terminal.paste("/help")
         terminal.send(b"\r")
-        terminal.wait(lambda: "帮助" in terminal.text)
+        terminal.wait(lambda: "命令与快捷键" in terminal.text)
         assert len(REQUESTS)==before_help
+        terminal.send(b"\x1b")  # Close local help overlay.
         terminal.paste("cold-check")
         terminal.send(b"\r")
         terminal.wait(lambda: "RESTORED_KEY_OK" in terminal.text)

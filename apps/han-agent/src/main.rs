@@ -13,6 +13,8 @@ use han_agent_sdk::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 mod bridge;
+#[cfg(feature = "tui")]
+mod preferences;
 mod secrets;
 #[cfg(feature = "tui")]
 mod ui;

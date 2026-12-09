@@ -139,6 +139,13 @@ impl WorkspaceTools {
         &self.root
     }
 
+    pub fn validate_config_path(&self, path: &str) -> Result<PathBuf> {
+        self.resolve(path, true)
+    }
+    pub fn read_config_text(&self, path: &str) -> Result<String> {
+        self.read_text(&self.resolve(path, false)?)
+    }
+
     pub fn definitions(&self) -> Vec<Value> {
         let mut tools = vec![
             schema(

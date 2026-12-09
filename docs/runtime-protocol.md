@@ -112,3 +112,14 @@ han-agent serve --workspace /absolute/path/to/repo --allow-write \
 ## 模型身份兼容性
 
 快照新增 `provider`、`model`，事件新增 `model_changed`。宿主应容忍新增字段/事件。Rust 原生宿主可调用 `RuntimeHandle::switch_model`；当前 JSONL v1 未增加接收明文 Key 的动态切换命令，MyGo 的模型切换桥接留待 GUI 阶段实现。
+
+
+## 0.3 加法扩展
+
+新增命令：`history`（result: history/messages，role=tool:NAME 表示工具结果 JSON）、`project`（result: project/context，含路径/元数据/诊断，不含技能正文）、`reload_project`、`new_session`、`revoke_permissions`（后三者 result: updated）。状态修改要求 Runtime 空闲。旧命令保持不变，客户端应忽略未知新增事件类型/字段。
+
+新增进度事件 `model_text_delta {text}`、`subagent_started {name}`、`subagent_finished {name,success}`；`tool_started` 新增 arguments。RuntimeEvent 新增 notice {message} 与 session_reset。snapshot 新增 workspace、phase、session_path、credential_source、endpoint、notice。CLI sidecar 的凭证元数据为空；TUI 宿主填充这些字段。审批 request 新增可空 actor 标识子代理。
+
+提交 `prompt:"/agent NAME TASK"` 会直接运行项目子代理；`prompt:"$NAME TASK"` 显式加载技能，普通模型可调用 activate_skill/run_subagent。history 只用于 UI 还原，不含 system 或 provider 推理/签名；完整 Session 原文件仍由宿主保管。默认 CLI 不启用审批时，子代理也不能增加已有启动权限。
+
+成功委派的子任务模型轮次和 usage 合并到主任务 RunResult，避免只统计父模型调用。父任务和子任务预算分别受限。

@@ -47,7 +47,7 @@ impl KeyInput {
     fn draw(&self, frame: &mut Frame, provider: &str, environment: &str) {
         let areas = Layout::vertical([
             Constraint::Length(3),
-            Constraint::Length(5),
+            Constraint::Length(6),
             Constraint::Length(3),
             Constraint::Min(1),
         ])
@@ -58,7 +58,7 @@ impl KeyInput {
                 .block(Block::bordered().title(" Han Agent ")),
             areas[0],
         );
-        frame.render_widget(Paragraph::new(format!("在界面输入或粘贴 API Key，即可开始使用。\nEnter 会保存到系统凭证库，重启后自动读取；不写入项目或会话。\n也可在终端设置 {environment} 供后续启动读取。")).wrap(Wrap{trim:false}).block(Block::bordered().title(" 凭证设置 ")),areas[1]);
+        frame.render_widget(Paragraph::new(format!("在界面输入或粘贴 API Key，即可开始使用。\nEnter 会保存到系统凭证库，重启后自动读取；不写入项目或会话。\n系统钥匙串访问弹窗使用 Mac 登录密码。\n也可设置 {environment} 供后续启动读取。")).wrap(Wrap{trim:false}).block(Block::bordered().title(" 凭证设置 ")),areas[1]);
         // Never give raw secret characters to the renderer, even temporarily.
         let mask = "*".repeat(self.characters.len().min(64));
         frame.render_widget(

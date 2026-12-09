@@ -79,6 +79,7 @@ fn tool(id: &str, name: &str, args: Value) -> Value {
 }
 fn provider_config(url: String) -> ProviderConfig {
     ProviderConfig {
+        streaming: true,
         base_url: url,
         model: "qwen4-max".into(),
         api_key_env: "UNUSED".into(),
@@ -722,4 +723,104 @@ async fn jsonl_interactive_approval_gates_write_and_rejects_stale_replies() {
             .iter()
             .any(|t| t["function"]["name"] == "write_file")
     );
+}
+
+async fn sse_server(done: bool) -> (String, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        let end = loop {
+            let mut b = [0; 4096];
+            let n = socket.read(&mut b).await.unwrap();
+            assert!(n > 0);
+            request.extend_from_slice(&b[..n]);
+            if let Some(i) = request.windows(4).position(|s| s == b"\r\n\r\n") {
+                break i + 4;
+            }
+        };
+        let header = String::from_utf8_lossy(&request[..end]);
+        let len = header
+            .lines()
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("content-length:")
+                    .map(|v| v.trim().parse::<usize>().unwrap())
+            })
+            .unwrap();
+        while request.len() < end + len {
+            let mut b = [0; 4096];
+            let n = socket.read(&mut b).await.unwrap();
+            assert!(n > 0);
+            request.extend_from_slice(&b[..n]);
+        }
+        let body: Value = serde_json::from_slice(&request[end..end + len]).unwrap();
+        assert_eq!(body["stream"], true);
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let fragments = [
+            json!({"choices":[{"delta":{"role":"assistant","content":"开始","reasoning_content":"summary","tool_calls":[{"index":0,"id":"sse-write","type":"function","function":{"name":"write_file","arguments":"{\"path\":"}}]}}]}),
+            json!({"choices":[{"delta":{"content":"完成","encrypted_content":"cipher","tool_calls":[{"index":0,"function":{"arguments":"\"stream.txt\",\"content\":\"new\"}"}}]},"finish_reason":"tool_calls"}]}),
+        ];
+        for value in fragments {
+            let event = format!("data: {value}\r\n\r\n");
+            for chunk in event.as_bytes().chunks(3) {
+                socket.write_all(chunk).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        if done {
+            socket.write_all(b"data: [DONE]\r\n\r\n").await.unwrap();
+        }
+        socket.shutdown().await.unwrap();
+    });
+    (address, task)
+}
+#[tokio::test]
+async fn streamed_http_fragments_emit_only_visible_text_and_preserve_tools_and_cipher() {
+    let (url, task) = sse_server(true).await;
+    let model = OpenAiCompatible::new(provider_config(url), "test-key".into(), 5).unwrap();
+    let visible = std::sync::Mutex::new(String::new());
+    let callback = |text: &str| visible.lock().unwrap().push_str(text);
+    let output = model
+        .complete_with_progress(&[Message::text("user", "write")], &[], &callback)
+        .await
+        .unwrap();
+    assert_eq!(*visible.lock().unwrap(), "开始完成");
+    assert_eq!(output.message.extra["reasoning_content"], "summary");
+    assert_eq!(output.message.extra["encrypted_content"], "cipher");
+    let args: Value =
+        serde_json::from_str(&output.message.tool_calls[0].function.arguments).unwrap();
+    assert_eq!(args["path"], "stream.txt");
+    task.await.unwrap();
+}
+#[tokio::test]
+async fn disconnected_stream_does_not_execute_partially_received_tool() {
+    let temp = tempfile::tempdir().unwrap();
+    let (url, task) = sse_server(false).await;
+    let model = OpenAiCompatible::new(provider_config(url), "test-key".into(), 5).unwrap();
+    let mut agent = Agent::new(
+        Box::new(model),
+        WorkspaceTools::new(
+            temp.path(),
+            Permissions {
+                write: true,
+                shell: false,
+            },
+        )
+        .unwrap(),
+        "test",
+        "test",
+        4,
+        100_000,
+    );
+    let error = agent.run("write").await.unwrap_err();
+    assert!(error.to_string().contains("[DONE]"));
+    assert!(!temp.path().join("stream.txt").exists());
+    task.await.unwrap();
 }

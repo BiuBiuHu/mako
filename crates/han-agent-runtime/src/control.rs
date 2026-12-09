@@ -25,6 +25,24 @@ struct Inner {
 
 impl Inner {
     fn emit(&self, state: &mut State, event: RuntimeEvent) {
+        if let RuntimeEvent::Notice { message } = &event {
+            state.snapshot.notice = Some(message.clone());
+        }
+        state.snapshot.phase = match &event {
+            RuntimeEvent::Progress {
+                event: ProgressEvent::StepStarted { .. },
+            } => "等待模型".into(),
+            RuntimeEvent::Progress {
+                event: ProgressEvent::ToolStarted { name, .. },
+            } => format!("执行 {name}"),
+            RuntimeEvent::Progress {
+                event: ProgressEvent::ApprovalRequested { .. },
+            } => "等待审批".into(),
+            RuntimeEvent::Completed { .. } => "完成".into(),
+            RuntimeEvent::Cancelled => "已取消".into(),
+            RuntimeEvent::Failed { .. } => "失败".into(),
+            _ => state.snapshot.phase.clone(),
+        };
         match &event {
             RuntimeEvent::Progress {
                 event: ProgressEvent::ApprovalRequested { request },
@@ -88,6 +106,8 @@ impl RuntimeHandle {
             agent.enable_approvals(approvals.clone());
         }
         let initial = RuntimeSnapshot {
+            workspace: agent.session.workspace.clone(),
+            session_path: agent.session_path(),
             approvals_enabled: interactive,
             permissions: agent.permissions(),
             provider: agent.session.provider.clone(),
@@ -120,6 +140,162 @@ impl RuntimeHandle {
     }
     pub fn snapshot(&self) -> RuntimeSnapshot {
         self.inner.snapshots.borrow().clone()
+    }
+
+    pub fn transcript(&self) -> anyhow::Result<Vec<crate::TranscriptEntry>> {
+        let agent = self
+            .inner
+            .agent
+            .try_lock()
+            .context("任务执行中，历史将在任务结束后可用")?;
+        let mut entries = Vec::new();
+        let names: std::collections::HashMap<_, _> = agent
+            .session
+            .messages
+            .iter()
+            .flat_map(|m| {
+                m.tool_calls
+                    .iter()
+                    .map(|c| (c.id.as_str(), c.function.name.as_str()))
+            })
+            .collect();
+        for message in &agent.session.messages {
+            if let Some(content) = &message.content {
+                if matches!(message.role.as_str(), "user" | "assistant") && !content.is_empty() {
+                    entries.push(crate::TranscriptEntry {
+                        role: message.role.clone(),
+                        content: content.clone(),
+                    });
+                } else if message.role == "tool" {
+                    let name = message
+                        .tool_call_id
+                        .as_deref()
+                        .and_then(|id| names.get(id))
+                        .copied()
+                        .unwrap_or("tool");
+                    entries.push(crate::TranscriptEntry {
+                        role: format!("tool:{name}"),
+                        content: content.clone(),
+                    });
+                }
+            }
+        }
+        Ok(entries)
+    }
+
+    pub fn connection_info(&self, source: &str, endpoint: &str) {
+        let mut state = self.inner.state.lock().unwrap();
+        state.snapshot.credential_source = source.into();
+        state.snapshot.endpoint = endpoint.into();
+        self.inner.emit(
+            &mut state,
+            RuntimeEvent::Notice {
+                message: format!("凭证来源：{source} · API：{endpoint}"),
+            },
+        );
+    }
+    pub fn notice(&self, message: impl Into<String>) {
+        let mut state = self.inner.state.lock().unwrap();
+        self.inner.emit(
+            &mut state,
+            RuntimeEvent::Notice {
+                message: message.into(),
+            },
+        );
+    }
+    pub fn project(&self) -> Result<han_agent_sdk::ProjectContext> {
+        Ok(self
+            .inner
+            .agent
+            .try_lock()
+            .context("请在当前任务结束后查看或重载项目配置")?
+            .project
+            .clone())
+    }
+    pub fn reload_project(&self) -> Result<()> {
+        let mut agent = self
+            .inner
+            .agent
+            .try_lock()
+            .context("请先完成或取消当前任务")?;
+        let mut state = self.inner.state.lock().unwrap();
+        ensure!(
+            !state.closed && state.active.is_none(),
+            "请先完成或取消当前任务"
+        );
+        agent.reload_project()?;
+        self.inner.emit(
+            &mut state,
+            RuntimeEvent::Notice {
+                message: "项目 skills / rules / agents / 指令文件已重新加载".into(),
+            },
+        );
+        Ok(())
+    }
+    pub fn new_session(&self) -> Result<()> {
+        let mut agent = self
+            .inner
+            .agent
+            .try_lock()
+            .context("请先完成或取消当前任务")?;
+        let mut state = self.inner.state.lock().unwrap();
+        ensure!(
+            !state.closed && state.active.is_none(),
+            "请先完成或取消当前任务"
+        );
+        agent.new_conversation()?;
+        state.snapshot.session_path = agent.session_path();
+        state.snapshot.status = RuntimeStatus::Idle;
+        state.snapshot.last_result = None;
+        state.snapshot.last_error = None;
+        state.snapshot.phase.clear();
+        self.inner.emit(&mut state, RuntimeEvent::SessionReset);
+        Ok(())
+    }
+    pub fn revoke_permissions(&self) -> Result<()> {
+        let mut state = self.inner.state.lock().unwrap();
+        ensure!(
+            !state.closed && state.active.is_none(),
+            "请先完成或取消当前任务"
+        );
+        let approvals = self
+            .inner
+            .approvals
+            .as_ref()
+            .context("此宿主未启用交互审批，不能在本会话调整权限")?;
+        approvals.revoke();
+        self.inner.emit(
+            &mut state,
+            RuntimeEvent::Notice {
+                message: "写入和 Shell 会话权限已撤销，下次操作会重新询问".into(),
+            },
+        );
+        Ok(())
+    }
+    pub async fn export_history(&self, path: &str) -> Result<()> {
+        let history = self.transcript()?;
+        let root = self.snapshot().workspace;
+        ensure!(!root.join(path).exists(), "导出文件已存在，请更换文件名");
+        let text = history
+            .iter()
+            .map(|e| format!("## {}\n\n{}", e.role, e.content))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let tools = han_agent_sdk::WorkspaceTools::new(
+            &root,
+            han_agent_sdk::Permissions {
+                write: true,
+                shell: false,
+            },
+        )?;
+        let result = tools
+            .execute(
+                "write_file",
+                &serde_json::json!({"path":path,"content":text}).to_string(),
+            )
+            .await;
+        ensure!(result["ok"] == true, "导出失败：{}", result["error"]);
+        Ok(())
     }
 
     pub fn switch_model(
@@ -279,6 +455,24 @@ impl RuntimeHandle {
 
     pub async fn dispatch(&self, command: RuntimeCommand) -> Result<RuntimeReply> {
         Ok(match command {
+            RuntimeCommand::History => RuntimeReply::History {
+                messages: self.transcript()?,
+            },
+            RuntimeCommand::Project => RuntimeReply::Project {
+                context: self.project()?,
+            },
+            RuntimeCommand::ReloadProject => {
+                self.reload_project()?;
+                RuntimeReply::Updated
+            }
+            RuntimeCommand::NewSession => {
+                self.new_session()?;
+                RuntimeReply::Updated
+            }
+            RuntimeCommand::RevokePermissions => {
+                self.revoke_permissions()?;
+                RuntimeReply::Updated
+            }
             RuntimeCommand::Approve {
                 run_id,
                 approval_id,

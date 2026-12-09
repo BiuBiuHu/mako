@@ -8,6 +8,16 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProgressEvent {
+    ModelTextDelta {
+        text: String,
+    },
+    SubagentStarted {
+        name: String,
+    },
+    SubagentFinished {
+        name: String,
+        success: bool,
+    },
     ApprovalRequested {
         request: Arc<ApprovalRequest>,
     },
@@ -19,6 +29,8 @@ pub enum ProgressEvent {
         step: usize,
     },
     ToolStarted {
+        #[serde(default)]
+        arguments: String,
         call_id: String,
         name: String,
     },
@@ -32,6 +44,8 @@ pub enum ProgressEvent {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RuntimeEvent {
+    Notice { message: String },
+    SessionReset,
     ModelChanged { provider: String, model: String },
     Started { prompt: String },
     Progress { event: ProgressEvent },
@@ -62,6 +76,18 @@ pub enum RuntimeStatus {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RuntimeSnapshot {
     #[serde(default)]
+    pub session_path: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub credential_source: String,
+    #[serde(default)]
+    pub endpoint: String,
+    #[serde(default)]
+    pub notice: Option<String>,
+    #[serde(default)]
+    pub workspace: std::path::PathBuf,
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
     pub approvals_enabled: bool,
     #[serde(default)]
     pub permissions: Permissions,
@@ -81,6 +107,12 @@ pub struct RuntimeSnapshot {
 impl Default for RuntimeSnapshot {
     fn default() -> Self {
         Self {
+            session_path: None,
+            credential_source: String::new(),
+            endpoint: String::new(),
+            notice: None,
+            workspace: Default::default(),
+            phase: String::new(),
             approvals_enabled: false,
             permissions: Permissions::default(),
             pending_approval: None,
@@ -100,6 +132,11 @@ impl Default for RuntimeSnapshot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RuntimeCommand {
+    History,
+    Project,
+    ReloadProject,
+    RevokePermissions,
+    NewSession,
     Approve {
         run_id: u64,
         approval_id: u64,
@@ -118,9 +155,31 @@ pub enum RuntimeCommand {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RuntimeReply {
-    ApprovalSubmitted { accepted: bool },
-    Started { run_id: u64 },
-    CancellationRequested { accepted: bool },
-    Snapshot { snapshot: RuntimeSnapshot },
+    History {
+        messages: Vec<TranscriptEntry>,
+    },
+    Project {
+        context: han_agent_sdk::ProjectContext,
+    },
+    Updated,
+    ApprovalSubmitted {
+        accepted: bool,
+    },
+    Started {
+        run_id: u64,
+    },
+    CancellationRequested {
+        accepted: bool,
+    },
+    Snapshot {
+        snapshot: RuntimeSnapshot,
+    },
     Stopped,
+}
+
+/// Portable UI history; excludes system instructions and provider reasoning fields.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TranscriptEntry {
+    pub role: String,
+    pub content: String,
 }

@@ -1,0 +1,225 @@
+use super::*;
+use std::collections::BTreeMap;
+#[derive(Default)]
+struct Accumulator {
+    content: String,
+    extra: Map<String, Value>,
+    calls: BTreeMap<usize, ToolCall>,
+    finish: Option<String>,
+    usage: Value,
+    done: bool,
+}
+impl Accumulator {
+    fn event(
+        &mut self,
+        data: &str,
+        emit: &(dyn for<'text> Fn(&'text str) + Send + Sync),
+    ) -> Result<()> {
+        if data.trim() == "[DONE]" {
+            self.done = true;
+            return Ok(());
+        }
+        let value: Value = serde_json::from_str(data).context("无效的流式 JSON")?;
+        ensure!(value.get("error").is_none(), "流式响应包含 API 错误");
+        if !value["usage"].is_null() {
+            self.usage = value["usage"].clone();
+        }
+        let Some(choice) = value["choices"].as_array().and_then(|a| a.first()) else {
+            return Ok(());
+        };
+        if let Some(finish) = choice["finish_reason"].as_str() {
+            self.finish = Some(finish.into());
+        }
+        let delta = &choice["delta"];
+        if let Some(role) = delta["role"].as_str() {
+            ensure!(role == "assistant", "流式消息不是 assistant");
+        }
+        if let Some(text) = delta["content"].as_str() {
+            self.content.push_str(text);
+            emit(text);
+        }
+        if let Some(calls) = delta["tool_calls"].as_array() {
+            for part in calls {
+                let index = part["index"].as_u64().context("流式工具缺少 index")? as usize;
+                ensure!(index < 32, "流式工具超过 32 个");
+                let call = self.calls.entry(index).or_insert_with(|| ToolCall {
+                    id: String::new(),
+                    kind: "function".into(),
+                    function: FunctionCall {
+                        name: String::new(),
+                        arguments: String::new(),
+                    },
+                });
+                if let Some(id) = part["id"].as_str() {
+                    call.id.push_str(id);
+                }
+                if let Some(kind) = part["type"].as_str() {
+                    ensure!(kind == "function", "不支持的流式工具类型");
+                }
+                if let Some(name) = part["function"]["name"].as_str() {
+                    call.function.name.push_str(name);
+                }
+                if let Some(args) = part["function"]["arguments"].as_str() {
+                    call.function.arguments.push_str(args);
+                }
+            }
+        }
+        if let Some(fields) = delta.as_object() {
+            for (key, value) in fields {
+                if matches!(key.as_str(), "role" | "content" | "tool_calls") || value.is_null() {
+                    continue;
+                }
+                if let (Some(Value::String(previous)), Some(text)) =
+                    (self.extra.get_mut(key), value.as_str())
+                {
+                    previous.push_str(text);
+                } else {
+                    self.extra.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+    fn complete(self) -> Result<Completion> {
+        ensure!(self.done, "模型流在 [DONE] 前中断，未执行本轮工具");
+        let finish = self.finish.context("模型流缺少 finish_reason")?;
+        ensure!(
+            matches!(finish.as_str(), "stop" | "tool_calls"),
+            "模型流未正常完成（{finish}），未执行本轮工具"
+        );
+        ensure!(
+            finish != "tool_calls" || !self.calls.is_empty(),
+            "流式工具结果为空"
+        );
+        Ok(Completion {
+            message: Message {
+                role: "assistant".into(),
+                content: if self.content.is_empty() {
+                    None
+                } else {
+                    Some(self.content)
+                },
+                tool_calls: self.calls.into_values().collect(),
+                tool_call_id: None,
+                extra: self.extra,
+            },
+            usage: self.usage,
+        })
+    }
+}
+impl OpenAiCompatible {
+    pub(super) async fn complete_stream(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        emit: &(dyn for<'text> Fn(&'text str) + Send + Sync),
+    ) -> Result<Completion> {
+        if !self.config.streaming {
+            return self.complete(messages, tools).await;
+        }
+        let endpoint = format!(
+            "{}/chat/completions",
+            self.config.base_url.trim_end_matches('/')
+        );
+        let mut body = self.request_body(messages, tools);
+        body["stream"] = json!(true);
+        for attempt in 0..3u32 {
+            let mut response = self
+                .client
+                .post(&endpoint)
+                .bearer_auth(&self.api_key)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| {
+                    anyhow::anyhow!(
+                        "模型连接失败：{}",
+                        self.redact(&e.without_url().to_string())
+                    )
+                })?;
+            let status = response.status();
+            if (status.as_u16() == 429 || status.is_server_error()) && attempt < 2 {
+                let delay = response
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(1 << attempt)
+                    .min(30);
+                tokio::time::sleep(Duration::from_secs(delay)).await;
+                continue;
+            }
+            let sse = status.is_success()
+                && response
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|s| s.contains("text/event-stream"));
+            let mut all = Vec::new();
+            let mut pending = Vec::new();
+            let mut event = String::new();
+            let mut acc = Accumulator::default();
+            let mut count = 0usize;
+            while let Some(chunk) = response.chunk().await.context("读取模型流失败")? {
+                count += chunk.len();
+                ensure!(count <= 16 * 1024 * 1024, "模型响应超过 16 MiB");
+                if !sse {
+                    all.extend_from_slice(&chunk);
+                    continue;
+                }
+                pending.extend_from_slice(&chunk);
+                while let Some(index) = pending.iter().position(|b| *b == b'\n') {
+                    let bytes = pending.drain(..=index).collect::<Vec<_>>();
+                    let line = std::str::from_utf8(&bytes)?.trim_end_matches(['\n', '\r']);
+                    if line.is_empty() {
+                        if !event.is_empty() {
+                            acc.event(event.trim_end(), emit)?;
+                            event.clear();
+                        }
+                    } else if let Some(data) = line.strip_prefix("data:") {
+                        event.push_str(data.strip_prefix(' ').unwrap_or(data));
+                        event.push('\n');
+                    }
+                }
+                if acc.done {
+                    break;
+                }
+            }
+            if !status.is_success() {
+                bail!(
+                    "模型 API HTTP {}: {}",
+                    status.as_u16(),
+                    crate::tools::truncate(&self.redact(&String::from_utf8_lossy(&all)), 2000)
+                );
+            }
+            if sse {
+                return acc.complete();
+            }
+            // Some compatible services ignore stream:true and send ordinary JSON.
+            return parse_completion(serde_json::from_slice(&all).context("模型未返回有效 JSON")?);
+        }
+        unreachable!()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fragments_preserve_tools_and_thinking_but_incomplete_stream_cannot_execute() {
+        let mut a = Accumulator::default();
+        a.event(r#"{"choices":[{"delta":{"role":"assistant","reasoning_content":"opaque","tool_calls":[{"index":0,"id":"a","function":{"name":"write_file","arguments":"{\"path\":"}}]}}]}"#,&|_|{}).unwrap();
+        a.event(r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"x\"}"}}]},"finish_reason":"tool_calls"}]}"#,&|_|{}).unwrap();
+        assert!(a.complete().is_err());
+        let mut a = Accumulator::default();
+        a.event(
+            r#"{"choices":[{"delta":{"content":"你好"},"finish_reason":"stop"}]}"#,
+            &|_| {},
+        )
+        .unwrap();
+        a.event("[DONE]", &|_| {}).unwrap();
+        assert_eq!(
+            a.complete().unwrap().message.content.as_deref(),
+            Some("你好")
+        );
+    }
+}
