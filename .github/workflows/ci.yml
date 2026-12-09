@@ -18,5 +18,18 @@ jobs:
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --release --locked
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Interactive approval PTY acceptance
+        run: |
+          python3 -m venv work/qa-venv
+          work/qa-venv/bin/pip install pyte==0.8.2 wcwidth==0.9.6
+          work/qa-venv/bin/python scripts/acceptance_approvals.py --binary target/release/han-agent
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: approval-evidence-${{ matrix.os }}
+          path: work/approval-acceptance
       - run: cargo check -p han-agent --no-default-features --locked
       - run: cargo check -p han-agent-runtime --locked

@@ -5,4 +5,4 @@ pub mod tools;
 
 pub use config::{Config, ProviderConfig};
 pub use provider::{Completion, Message, ModelProvider, OpenAiCompatible};
-pub use tools::{Permissions, ToolExecutor, WorkspaceTools};
+pub use tools::{PermissionKind, Permissions, ToolExecutor, WorkspaceTools};

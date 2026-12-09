@@ -58,6 +58,9 @@ enum Commands {
     Serve {
         #[command(flatten)]
         options: RunOptions,
+        /// 通过 Runtime 协议请求权限，客户端必须响应 approve 命令
+        #[arg(long)]
+        ask_permissions: bool,
     },
     /// 多轮交互；/exit 退出，/help 查看帮助
     Chat {
@@ -261,10 +264,18 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             let config = Config::load(cli.config.as_deref())?;
             ui::launch(config, options, configure_key, select_model, shutdown).await?;
         }
-        Commands::Serve { options } => {
+        Commands::Serve {
+            options,
+            ask_permissions,
+        } => {
             ensure!(!options.json, "serve 已使用 JSONL 协议，不需要 --json");
             let config = Config::load(cli.config.as_deref())?;
-            let runtime = RuntimeHandle::new(build_agent(&config, &options, None)?);
+            let agent = build_agent(&config, &options, None)?;
+            let runtime = if ask_permissions {
+                RuntimeHandle::new_interactive(agent)
+            } else {
+                RuntimeHandle::new(agent)
+            };
             let result = bridge::serve(&runtime, shutdown).await;
             runtime.shutdown().await;
             result?;

@@ -10,8 +10,8 @@
 
 ```sh
 ./han-agent
-# 指定工作区并允许编码和测试
-./han-agent tui --workspace /absolute/path/to/repo --allow-write --allow-shell
+# 指定工作区；编码和测试所需权限在界面中批准
+./han-agent tui --workspace /absolute/path/to/repo
 ```
 
 本机 `dist/han-agent` 是可直接运行的 macOS 程序（构建产物不入 Git）。首次从源码克隆、更换机器或更新源码后，执行一次 `./scripts/build.sh`；之后直接启动。只有构建/开发需要 Rust 1.85+ 和 Python 3，日常启动不需要 Rust/Python。已在 macOS 验证，Linux 配置了 CI。命令工具使用系统 shell。
@@ -35,7 +35,7 @@ han-agent run --workspace /absolute/path/to/repo --allow-write --allow-shell \
   '定位并修复单元测试失败的问题，运行相关测试并说明修改'
 ```
 
-`--allow-write` 开启写文件和精确编辑。`--allow-shell` 单独授予完整用户级命令执行能力，命令本身也可以修改文件。**shell 没有操作系统沙箱，工作目录不限制命令的文件访问范围。** 默认不开放这两项能力。
+`--allow-write` 开启写文件和精确编辑。`--allow-shell` 单独授予完整用户级命令执行能力，命令本身也可以修改文件。**shell 没有操作系统沙箱，工作目录不限制命令的文件访问范围。** `run` / `chat` 和默认 `serve` 不开放这两项能力；TUI 默认在操作前询问。
 
 百炼的业务空间、地域、按量计费和套餐可能使用不同入口。内置默认入口为 `https://dashscope.aliyuncs.com/compatible-mode/v1`；如控制台要求业务空间专属入口，使用：
 
@@ -58,10 +58,10 @@ python3 examples/offline_demo.py
 
 ```sh
 # 全屏 TUI：无环境变量时，先在界面输入 API Key
-han-agent tui --workspace /absolute/path/to/repo --allow-write --allow-shell
+han-agent tui --workspace /absolute/path/to/repo
 
-# MyGo 等宿主通过 stdin/stdout JSONL 控制，不启动终端界面
-han-agent serve --workspace /absolute/path/to/repo --allow-write
+# MyGo 等宿主通过 stdin/stdout JSONL 控制并响应权限审批，不启动终端界面
+han-agent serve --workspace /absolute/path/to/repo --ask-permissions
 
 # 开发命令，仅调试源码时使用；日常使用上面的 ./han-agent
 cargo run -- tui --workspace /absolute/path/to/repo
@@ -72,12 +72,15 @@ TUI 启动时优先读取环境变量，其次读取系统凭证库；都没有�
 | 操作 | 入口 |
 | --- | --- |
 | 切换厂商 / 模型 ID | F2 或 `/model`；↑↓ 选厂商，直接编辑模型 ID，Ctrl+U 清空 |
+| 操作前权限审批 | 写文件 / 执行命令前自动弹出；1/2/3 选择，Enter 确认；Esc 拒绝 |
 | 更新并保存 API Key | F3 或 `/key`；启动时也可用 `--configure-key` |
 | 启动时选择模型 | `./han-agent tui --select-model` |
 | 滚动对话 / 工具记录 | 鼠标滚轮；或 Tab 切换区域后 PgUp / PgDn |
 | 回到最新消息 | End |
 | 查看帮助 | `/help`（本地命令，不调用模型） |
 | 多行、发送、取消、退出 | Shift+Enter / 粘贴、Enter、Esc、Ctrl+Q |
+
+TUI 默认提供交互式权限审批，无需退出或重启。弹窗显示实际工具名、工作区和完整参数（可滚动），支持仅本次允许、本次会话允许同类操作、拒绝，默认选中拒绝。会话允许只保存在当前进程内，写文件与 Shell 分开授权；重启或恢复会话后重新询问。审批期间 Ctrl+C 取消任务，Ctrl+Q 清理后退出。已有 `--allow-write` / `--allow-shell` 参数仍可预授权并跳过对应询问。
 
 切换模型或更新 Key 只允许在任务空闲时进行，已有对话和工具结果保留；旧 provider 的推理/密文扩展会清除，避免跨模型误用。取消面板保持原配置。手动更新的 Key 立即用于本次运行；下一次启动若有环境变量，它仍优先于已保存值。恢复会话需要选择最后保存的 provider/model，再用 F2 切换。
 
