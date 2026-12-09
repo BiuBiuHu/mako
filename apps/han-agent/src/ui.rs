@@ -92,21 +92,14 @@ pub async fn launch(
     options.model = Some(provider.model.clone());
     options.base_url = Some(provider.base_url.clone());
     let agent = build_agent(&config, &options, Some(key))?;
-    let runtime = RuntimeHandle::new(agent);
-    let label = |name: &str, model: &str| {
-        format!(
-            "{name}/{model} | 写入={} shell={}",
-            options.allow_write, options.allow_shell
-        )
-    };
+    let runtime = RuntimeHandle::new_interactive(agent);
+    let label = |name: &str, model: &str| format!("{name}/{model}");
     let title = label(&name, &provider.model);
     let providers = Arc::new(Mutex::new(providers));
     let settings = |runtime: RuntimeHandle, kind: SettingsKind| {
         let providers = providers.clone();
         let keys = keys.clone();
         let config = config.clone();
-        let write = options.allow_write;
-        let shell = options.allow_shell;
         async move {
             let current = runtime.snapshot();
             let available = providers.lock().unwrap().clone();
@@ -148,10 +141,7 @@ pub async fn launch(
                 .lock()
                 .unwrap()
                 .insert(choice.provider.clone(), provider);
-            Ok(Some(format!(
-                "{}/{model} | 写入={write} shell={shell}",
-                choice.provider
-            )))
+            Ok(Some(format!("{}/{model}", choice.provider)))
         }
     };
     let result = tokio::select! {

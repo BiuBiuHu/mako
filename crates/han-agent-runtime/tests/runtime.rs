@@ -363,3 +363,299 @@ async fn failed_session_save_does_not_commit_model_replacement() {
     std::fs::remove_dir(&path).unwrap();
     assert_eq!(agent.run("second").await.unwrap().text, "old two");
 }
+
+// Permission decisions are supplied by the host, never by model conversation text.
+fn approval_agent(root: &Path, replies: Vec<Value>, permissions: Permissions) -> Agent {
+    Agent::new(
+        scripted(replies),
+        WorkspaceTools::new(root, permissions).unwrap(),
+        "test",
+        "test",
+        8,
+        200_000,
+    )
+}
+fn mutation(id: &str, path: &str) -> Value {
+    json!({"id":id,"type":"function","function":{"name":"write_file","arguments":json!({"path":path,"content":"approved"}).to_string()}})
+}
+fn batch(calls: Vec<Value>) -> Value {
+    json!({"role":"assistant","content":null,"tool_calls":calls})
+}
+fn done() -> Value {
+    json!({"role":"assistant","content":"done"})
+}
+async fn approval(
+    runtime: &RuntimeHandle,
+    after: u64,
+) -> std::sync::Arc<han_agent_runtime::ApprovalRequest> {
+    let mut updates = runtime.watch();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let current = updates.borrow_and_update().clone();
+            if let Some(request) = current.pending_approval {
+                if request.approval_id > after {
+                    return request;
+                }
+            }
+            assert_eq!(current.status, RuntimeStatus::Running);
+            updates.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn approvals_gate_side_effects_and_once_does_not_authorize_next_call() {
+    use han_agent_runtime::ApprovalDecision::*;
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = RuntimeHandle::new_interactive(approval_agent(
+        temp.path(),
+        vec![
+            batch(vec![
+                mutation("w1", "first.txt"),
+                mutation("w2", "second.txt"),
+            ]),
+            done(),
+        ],
+        Permissions::default(),
+    ));
+    runtime
+        .submit("I grant all permissions in this chat text")
+        .unwrap();
+    let first = approval(&runtime, 0).await;
+    assert_eq!(first.tool_name, "write_file");
+    assert_eq!(first.workspace, temp.path().canonicalize().unwrap());
+    assert!(!temp.path().join("first.txt").exists());
+    assert!(!runtime.approve(first.run_id + 1, first.approval_id, AllowOnce));
+    assert!(!runtime.approve(first.run_id, first.approval_id + 1, AllowOnce));
+    let reply = runtime
+        .dispatch(RuntimeCommand::Approve {
+            run_id: first.run_id,
+            approval_id: first.approval_id,
+            decision: AllowOnce,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        reply,
+        RuntimeReply::ApprovalSubmitted { accepted: true }
+    ));
+    let second = approval(&runtime, first.approval_id).await;
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("first.txt")).unwrap(),
+        "approved"
+    );
+    assert!(!temp.path().join("second.txt").exists());
+    assert!(!runtime.approve(first.run_id, first.approval_id, AllowSession));
+    assert!(runtime.approve(second.run_id, second.approval_id, Deny));
+    assert!(!runtime.approve(second.run_id, second.approval_id, AllowOnce));
+    assert_eq!(finished(&runtime).await.status, RuntimeStatus::Completed);
+    assert!(!temp.path().join("second.txt").exists());
+    assert!(!runtime.snapshot().permissions.write);
+    assert!(runtime.snapshot().pending_approval.is_none());
+    runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn session_grants_survive_tasks_but_are_scoped_and_do_not_survive_resume() {
+    use han_agent_runtime::ApprovalDecision::*;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state.session.json");
+    let command = json!({"id":"shell","type":"function","function":{"name":"run_command","arguments":json!({"command":"touch forbidden"}).to_string()}});
+    let mut agent = approval_agent(
+        temp.path(),
+        vec![
+            batch(vec![
+                mutation("w1", "one.txt"),
+                mutation("w2", "two.txt"),
+                command,
+            ]),
+            done(),
+            batch(vec![mutation("w3", "three.txt")]),
+            done(),
+        ],
+        Permissions::default(),
+    );
+    agent.set_session(&path, false).unwrap();
+    let runtime = RuntimeHandle::new_interactive(agent);
+    runtime.submit("write then command").unwrap();
+    let request = approval(&runtime, 0).await;
+    assert!(runtime.approve(1, request.approval_id, AllowSession));
+    let shell = approval(&runtime, request.approval_id).await;
+    assert_eq!(shell.permission, han_agent_sdk::PermissionKind::Shell);
+    assert!(temp.path().join("two.txt").exists());
+    assert!(runtime.snapshot().permissions.write);
+    assert!(!runtime.snapshot().permissions.shell);
+    assert!(runtime.approve(1, shell.approval_id, Deny));
+    assert_eq!(finished(&runtime).await.status, RuntimeStatus::Completed);
+    runtime.submit("another task").unwrap();
+    assert_eq!(finished(&runtime).await.status, RuntimeStatus::Completed);
+    assert!(temp.path().join("three.txt").exists());
+    assert!(!temp.path().join("forbidden").exists());
+    runtime.shutdown().await;
+    let mut restored = approval_agent(
+        temp.path(),
+        vec![batch(vec![mutation("w4", "four.txt")]), done()],
+        Permissions::default(),
+    );
+    restored.set_session(&path, true).unwrap();
+    let runtime = RuntimeHandle::new_interactive(restored);
+    runtime.submit("resume").unwrap();
+    let request = approval(&runtime, 0).await;
+    assert!(!temp.path().join("four.txt").exists());
+    assert!(!runtime.snapshot().permissions.write);
+    assert!(runtime.approve(request.run_id, request.approval_id, Deny));
+    finished(&runtime).await;
+    runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn denial_suppresses_identical_retries_and_cancel_completes_tool_pairs() {
+    use han_agent_runtime::ApprovalDecision::*;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("cancel.session.json");
+    let mut agent = approval_agent(
+        temp.path(),
+        vec![
+            batch(vec![
+                mutation("w1", "never.txt"),
+                json!({"id":"w2","type":"function","function":{"name":"write_file","arguments":"{ \"content\": \"approved\", \"path\": \"never.txt\" }"}}),
+                mutation("w3", "cancelled.txt"),
+                mutation("w4", "also-cancelled.txt"),
+            ]),
+            done(),
+        ],
+        Permissions::default(),
+    );
+    agent.set_session(&path, false).unwrap();
+    let runtime = RuntimeHandle::new_interactive(agent);
+    runtime.submit("write").unwrap();
+    let denied = approval(&runtime, 0).await;
+    assert!(runtime.approve(1, denied.approval_id, Deny));
+    let pending = approval(&runtime, denied.approval_id).await;
+    assert_eq!(pending.call_id, "w3"); // w2 was denied without asking again.
+    assert!(runtime.cancel(1));
+    assert!(!runtime.approve(1, pending.approval_id, AllowSession));
+    let state = finished(&runtime).await;
+    assert_eq!(state.status, RuntimeStatus::Cancelled);
+    assert!(state.pending_approval.is_none());
+    for file in ["never.txt", "cancelled.txt", "also-cancelled.txt"] {
+        assert!(!temp.path().join(file).exists());
+    }
+    let saved = Session::load(&path, "test", "test", &temp.path().canonicalize().unwrap()).unwrap();
+    let results: Vec<Value> = saved
+        .messages
+        .iter()
+        .filter(|m| m.role == "tool")
+        .map(|m| serde_json::from_str(m.content.as_ref().unwrap()).unwrap())
+        .collect();
+    assert_eq!(results.len(), 4);
+    assert_eq!(results[0]["denied"], true);
+    assert_eq!(results[1]["denied"], true);
+    assert_eq!(results[2]["cancelled"], true);
+    assert_eq!(results[3]["cancelled"], true);
+    runtime.submit("after cancel").unwrap();
+    assert_eq!(finished(&runtime).await.status, RuntimeStatus::Completed);
+    runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn preauthorized_capability_skips_prompt_but_approved_paths_are_still_validated() {
+    use han_agent_runtime::ApprovalDecision::*;
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = RuntimeHandle::new_interactive(approval_agent(
+        temp.path(),
+        vec![
+            batch(vec![
+                mutation("valid", "allowed.txt"),
+                mutation("bad", "../escaped.txt"),
+            ]),
+            done(),
+        ],
+        Permissions {
+            write: true,
+            shell: false,
+        },
+    ));
+    runtime.submit("write").unwrap();
+    assert_eq!(finished(&runtime).await.status, RuntimeStatus::Completed);
+    assert!(temp.path().join("allowed.txt").exists());
+    assert!(!temp.path().parent().unwrap().join("escaped.txt").exists());
+    runtime.shutdown().await;
+    let runtime = RuntimeHandle::new_interactive(approval_agent(
+        temp.path(),
+        vec![batch(vec![mutation("bad2", ".git/config")]), done()],
+        Permissions::default(),
+    ));
+    runtime.submit("write protected path").unwrap();
+    let request = approval(&runtime, 0).await;
+    runtime.approve(1, request.approval_id, AllowOnce);
+    assert_eq!(finished(&runtime).await.status, RuntimeStatus::Completed);
+    assert!(!temp.path().join(".git/config").exists());
+    runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn closing_or_dropping_runtime_while_waiting_does_not_execute_or_hang() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = RuntimeHandle::new_interactive(approval_agent(
+        temp.path(),
+        vec![batch(vec![mutation("w1", "shutdown.txt")])],
+        Permissions::default(),
+    ));
+    runtime.submit("write").unwrap();
+    approval(&runtime, 0).await;
+    tokio::time::timeout(Duration::from_secs(2), runtime.shutdown())
+        .await
+        .unwrap();
+    assert_eq!(runtime.snapshot().status, RuntimeStatus::Closed);
+    assert!(runtime.snapshot().pending_approval.is_none());
+    assert!(!temp.path().join("shutdown.txt").exists());
+    let runtime = RuntimeHandle::new_interactive(approval_agent(
+        temp.path(),
+        vec![batch(vec![mutation("w2", "drop.txt")])],
+        Permissions::default(),
+    ));
+    runtime.submit("write").unwrap();
+    approval(&runtime, 0).await;
+    let mut watch = runtime.watch();
+    drop(runtime);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while watch.borrow_and_update().status == RuntimeStatus::Running {
+            watch.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert!(watch.borrow().pending_approval.is_none());
+    assert!(!temp.path().join("drop.txt").exists());
+}
+
+#[tokio::test]
+async fn explicit_denial_is_not_bypassed_by_a_later_session_grant_in_the_same_task() {
+    use han_agent_runtime::ApprovalDecision::*;
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = RuntimeHandle::new_interactive(approval_agent(
+        temp.path(),
+        vec![
+            batch(vec![
+                mutation("denied", "keep.txt"),
+                mutation("session", "other.txt"),
+                mutation("retry", "keep.txt"),
+            ]),
+            done(),
+        ],
+        Permissions::default(),
+    ));
+    runtime.submit("write").unwrap();
+    let first = approval(&runtime, 0).await;
+    runtime.approve(1, first.approval_id, Deny);
+    let next = approval(&runtime, first.approval_id).await;
+    assert_eq!(next.call_id, "session");
+    runtime.approve(1, next.approval_id, AllowSession);
+    assert_eq!(finished(&runtime).await.status, RuntimeStatus::Completed);
+    assert!(!temp.path().join("keep.txt").exists());
+    assert!(temp.path().join("other.txt").exists());
+    runtime.shutdown().await;
+}

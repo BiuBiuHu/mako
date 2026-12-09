@@ -1,0 +1,25 @@
+{
+  "result": "PASS",
+  "fixture": "loopback HTTP, no real model",
+  "binary": "/Users/ysh/code/ai/codingAgent/han-agent",
+  "workspace": "/Users/ysh/code/ai/codingAgent/work/approval-acceptance/workspace-51528-1796776949",
+  "requests": 8,
+  "checks": [
+    "gate before effects",
+    "full details scrolling",
+    "select then confirm",
+    "allow once",
+    "session grant",
+    "capability separation",
+    "deny",
+    "cancel pending batch",
+    "resume task",
+    "shell once",
+    "Esc deny",
+    "quit pending",
+    "terminal restoration",
+    "restart clears grants",
+    "default deny",
+    "Cargo excluded from PATH"
+  ]
+}

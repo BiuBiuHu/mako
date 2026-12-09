@@ -1,10 +1,20 @@
 use crate::agent::RunResult;
+use crate::{ApprovalDecision, ApprovalRequest};
+use han_agent_sdk::Permissions;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProgressEvent {
+    ApprovalRequested {
+        request: Arc<ApprovalRequest>,
+    },
+    ApprovalResolved {
+        approval_id: u64,
+        decision: Option<ApprovalDecision>,
+    },
     StepStarted {
         step: usize,
     },
@@ -52,6 +62,12 @@ pub enum RuntimeStatus {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RuntimeSnapshot {
     #[serde(default)]
+    pub approvals_enabled: bool,
+    #[serde(default)]
+    pub permissions: Permissions,
+    #[serde(default)]
+    pub pending_approval: Option<Arc<ApprovalRequest>>,
+    #[serde(default)]
     pub provider: String,
     #[serde(default)]
     pub model: String,
@@ -65,6 +81,9 @@ pub struct RuntimeSnapshot {
 impl Default for RuntimeSnapshot {
     fn default() -> Self {
         Self {
+            approvals_enabled: false,
+            permissions: Permissions::default(),
+            pending_approval: None,
             provider: String::new(),
             model: String::new(),
             status: RuntimeStatus::Idle,
@@ -81,8 +100,17 @@ impl Default for RuntimeSnapshot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RuntimeCommand {
-    Submit { prompt: String },
-    Cancel { run_id: u64 },
+    Approve {
+        run_id: u64,
+        approval_id: u64,
+        decision: ApprovalDecision,
+    },
+    Submit {
+        prompt: String,
+    },
+    Cancel {
+        run_id: u64,
+    },
     Snapshot,
     Shutdown,
 }
@@ -90,6 +118,7 @@ pub enum RuntimeCommand {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RuntimeReply {
+    ApprovalSubmitted { accepted: bool },
     Started { run_id: u64 },
     CancellationRequested { accepted: bool },
     Snapshot { snapshot: RuntimeSnapshot },

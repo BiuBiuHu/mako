@@ -59,6 +59,28 @@ SDK 和 Runtime 不依赖 TUI、Clap、MyGo，不向 stdout/stderr 打印业务�
 
 所有前端 handle 被释放时，当前任务收到取消信号。需要确定性等待清理的宿主应主动调用 `shutdown`。自定义 provider/tool 发生 panic 时 Runtime 转为关闭状态，避免永远处于忙碌；需要创建新的 Runtime。
 
+### 权限审批
+
+`RuntimeHandle::new_interactive(agent)` 启用内存中的审批控制器；默认 `new` 保留预授权 CLI 行为。模型可见写入/Shell schema，运行时在副作用前根据 `ToolExecutor::required_permission` 阻塞，生成带 run/id 的审批请求。TUI / JSONL 宿主展示完整参数并调用 `approve`；批准后仅对该调用使用 `execute_approved`，SDK 路径、符号链接、.git 等校验继续生效。会话授权按 Write/Shell capability 分开，仅保存在 Runtime 内存中。
+
+```mermaid
+sequenceDiagram
+    participant UI as TUI / GUI宿主
+    participant RT as Rust Runtime
+    participant SDK as WorkspaceTools
+    RT->>UI: event + snapshot.pending_approval（异步，含工具/参数/工作区/IDs）
+    UI->>RT: approve(run_id, approval_id, decision)（可信进程内/私有stdio）
+    alt 允许且任务未取消
+        RT->>SDK: execute_approved（异步，原始参数与现有路径校验）
+        SDK-->>RT: 工具结果
+    else 拒绝或取消
+        RT->>RT: 补齐 denied/cancelled 工具结果；不执行待审批操作
+    end
+    RT-->>UI: progress / 任务终态（异步）
+```
+
+审批状态同步进快照，防止丢广播导致 UI 无法继续；取消和宿主释放解除等待。授权不由模型回复或会话文件授予。TUI 只返回决定，不执行文件/命令。此功能不新增云服务、网络监听或 GUI 窗口。
+
 ### TUI
 
 `han-agent-tui` 是独立库，依赖 Runtime 控制/事件契约和终端渲染组件。通过宿主提供的设置回调处理 F2/`/model` 与 F3/`/key`；UI 不读取环境变量或 OS 凭证库，也不直接构造 SDK provider。CLI 宿主负责读取/保存系统凭证和创建 provider，再调用 Runtime 的空闲切换方法。

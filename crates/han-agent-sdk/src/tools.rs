@@ -21,6 +21,28 @@ pub struct Permissions {
     pub shell: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionKind {
+    Write,
+    Shell,
+}
+
+impl Permissions {
+    pub fn allows(self, permission: PermissionKind) -> bool {
+        match permission {
+            PermissionKind::Write => self.write,
+            PermissionKind::Shell => self.shell,
+        }
+    }
+    pub fn grant(&mut self, permission: PermissionKind) {
+        match permission {
+            PermissionKind::Write => self.write = true,
+            PermissionKind::Shell => self.shell = true,
+        }
+    }
+}
+
 /// Runtime-facing contract. Custom tool collections need no terminal or UI code.
 #[async_trait]
 pub trait ToolExecutor: Send + Sync {
@@ -28,6 +50,17 @@ pub trait ToolExecutor: Send + Sync {
     fn permissions(&self) -> Permissions;
     fn definitions(&self) -> Vec<Value>;
     async fn execute(&self, name: &str, arguments: &str) -> Value;
+    /// Tools that opt into host approval must declare their required capability.
+    fn required_permission(&self, _name: &str) -> Option<PermissionKind> {
+        None
+    }
+    fn approval_definitions(&self) -> Vec<Value> {
+        self.definitions()
+    }
+    /// Called only after the runtime has approved this exact invocation.
+    async fn execute_approved(&self, name: &str, arguments: &str) -> Value {
+        self.execute(name, arguments).await
+    }
 }
 
 #[async_trait]
@@ -43,6 +76,35 @@ impl ToolExecutor for WorkspaceTools {
     }
     async fn execute(&self, name: &str, arguments: &str) -> Value {
         self.execute(name, arguments).await
+    }
+    fn required_permission(&self, name: &str) -> Option<PermissionKind> {
+        match name {
+            "write_file" | "edit_file" => Some(PermissionKind::Write),
+            "run_command" => Some(PermissionKind::Shell),
+            _ => None,
+        }
+    }
+    fn approval_definitions(&self) -> Vec<Value> {
+        Self {
+            root: self.root.clone(),
+            permissions: Permissions {
+                write: true,
+                shell: true,
+            },
+        }
+        .definitions()
+    }
+    async fn execute_approved(&self, name: &str, arguments: &str) -> Value {
+        let mut permissions = self.permissions;
+        if let Some(kind) = self.required_permission(name) {
+            permissions.grant(kind);
+        }
+        Self {
+            root: self.root.clone(),
+            permissions,
+        }
+        .execute(name, arguments)
+        .await
     }
 }
 

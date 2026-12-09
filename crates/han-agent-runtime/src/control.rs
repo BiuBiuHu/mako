@@ -1,6 +1,6 @@
 use crate::{
-    Agent, Cancelled, EventEnvelope, RuntimeCommand, RuntimeEvent, RuntimeReply, RuntimeSnapshot,
-    RuntimeStatus,
+    Agent, ApprovalDecision, Cancelled, EventEnvelope, ProgressEvent, RuntimeCommand, RuntimeEvent,
+    RuntimeReply, RuntimeSnapshot, RuntimeStatus, approvals::Approvals,
 };
 use anyhow::{Context, Result, ensure};
 use futures_util::FutureExt;
@@ -16,6 +16,7 @@ struct State {
 }
 
 struct Inner {
+    approvals: Option<Approvals>,
     agent: tokio::sync::Mutex<Agent>,
     state: Mutex<State>,
     events: broadcast::Sender<EventEnvelope>,
@@ -24,6 +25,26 @@ struct Inner {
 
 impl Inner {
     fn emit(&self, state: &mut State, event: RuntimeEvent) {
+        match &event {
+            RuntimeEvent::Progress {
+                event: ProgressEvent::ApprovalRequested { request },
+            } => {
+                state.snapshot.pending_approval = Some(request.clone());
+            }
+            RuntimeEvent::Progress {
+                event: ProgressEvent::ApprovalResolved { .. },
+            }
+            | RuntimeEvent::Completed { .. }
+            | RuntimeEvent::Cancelled
+            | RuntimeEvent::Failed { .. }
+            | RuntimeEvent::Closed => {
+                state.snapshot.pending_approval = None;
+            }
+            _ => {}
+        }
+        if let Some(approvals) = &self.approvals {
+            state.snapshot.permissions = approvals.permissions();
+        }
         state.snapshot.sequence += 1;
         let envelope = EventEnvelope {
             sequence: state.snapshot.sequence,
@@ -53,7 +74,22 @@ pub struct RuntimeHandle {
 
 impl RuntimeHandle {
     pub fn new(agent: Agent) -> Self {
+        Self::build(agent, false)
+    }
+
+    /// Enables approval requests for write/shell tools. The host must answer them.
+    pub fn new_interactive(agent: Agent) -> Self {
+        Self::build(agent, true)
+    }
+
+    fn build(mut agent: Agent, interactive: bool) -> Self {
+        let approvals = interactive.then(|| Approvals::new(agent.permissions()));
+        if let Some(approvals) = &approvals {
+            agent.enable_approvals(approvals.clone());
+        }
         let initial = RuntimeSnapshot {
+            approvals_enabled: interactive,
+            permissions: agent.permissions(),
             provider: agent.session.provider.clone(),
             model: agent.session.model.clone(),
             ..RuntimeSnapshot::default()
@@ -62,6 +98,7 @@ impl RuntimeHandle {
         let (snapshots, _) = watch::channel(initial.clone());
         Self {
             inner: Arc::new(Inner {
+                approvals,
                 agent: tokio::sync::Mutex::new(agent),
                 state: Mutex::new(State {
                     snapshot: initial,
@@ -130,6 +167,9 @@ impl RuntimeHandle {
             ensure!(state.active.is_none(), "Runtime 正在执行其他任务");
             state.snapshot.run_id += 1;
             run_id = state.snapshot.run_id;
+            if let Some(approvals) = &self.inner.approvals {
+                approvals.start_run(run_id);
+            }
             state.snapshot.status = RuntimeStatus::Running;
             state.snapshot.last_result = None;
             state.snapshot.last_error = None;
@@ -200,6 +240,24 @@ impl RuntimeHandle {
         false
     }
 
+    /// Both IDs are required: a delayed UI response cannot authorize another call.
+    pub fn approve(&self, run_id: u64, approval_id: u64, decision: ApprovalDecision) -> bool {
+        let state = self.inner.state.lock().unwrap();
+        if state.closed
+            || state.snapshot.run_id != run_id
+            || state
+                .active
+                .as_ref()
+                .is_none_or(|token| token.is_cancelled())
+        {
+            return false;
+        }
+        self.inner
+            .approvals
+            .as_ref()
+            .is_some_and(|a| a.respond(run_id, approval_id, decision))
+    }
+
     pub async fn shutdown(&self) {
         let mut updates = self.watch();
         {
@@ -221,6 +279,13 @@ impl RuntimeHandle {
 
     pub async fn dispatch(&self, command: RuntimeCommand) -> Result<RuntimeReply> {
         Ok(match command {
+            RuntimeCommand::Approve {
+                run_id,
+                approval_id,
+                decision,
+            } => RuntimeReply::ApprovalSubmitted {
+                accepted: self.approve(run_id, approval_id, decision),
+            },
             RuntimeCommand::Submit { prompt } => RuntimeReply::Started {
                 run_id: self.submit(prompt)?,
             },

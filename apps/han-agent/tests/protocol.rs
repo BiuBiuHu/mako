@@ -613,3 +613,113 @@ async fn tui_refuses_piped_io_without_printing_terminal_escape_sequences() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("交互终端"));
     assert!(result.stdout.is_empty());
 }
+
+#[tokio::test]
+async fn jsonl_interactive_approval_gates_write_and_rejects_stale_replies() {
+    use std::process::Stdio;
+    use tokio::io::AsyncBufReadExt;
+    let temp = tempfile::tempdir().unwrap();
+    let calls = json!({"role":"assistant","content":null,"tool_calls":[tool("write-ui","write_file",json!({"path":"approved.txt","content":"GUI approved"}))]});
+    let (url, task) = server(vec![
+        (200, response(calls, "tool_calls")),
+        (
+            200,
+            response(json!({"role":"assistant","content":"done"}), "stop"),
+        ),
+    ])
+    .await;
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_han-agent"))
+        .args([
+            "serve",
+            "--ask-permissions",
+            "--base-url",
+            &url,
+            "--workspace",
+            temp.path().to_str().unwrap(),
+        ])
+        .env("DASHSCOPE_API_KEY", "test-key")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    assert_eq!(next_json(&mut output).await["type"], "ready");
+    input
+        .write_all(b"{\"id\":\"go\",\"command\":{\"type\":\"submit\",\"prompt\":\"write\"}}\n")
+        .await
+        .unwrap();
+    let request = loop {
+        let event = next_json(&mut output).await;
+        if event["event"]["event"]["event"]["type"] == "approval_requested" {
+            break event["event"]["event"]["event"]["request"].clone();
+        }
+    };
+    assert_eq!(request["permission"], "write");
+    assert!(!temp.path().join("approved.txt").exists());
+    input
+        .write_all(b"{\"id\":\"snapshot\",\"command\":{\"type\":\"snapshot\"}}\n")
+        .await
+        .unwrap();
+    let snapshot = next_json(&mut output).await;
+    assert_eq!(snapshot["result"]["snapshot"]["pending_approval"], request);
+    for (id, run_id, accepted) in [
+        ("stale", 2, false),
+        ("allow", 1, true),
+        ("duplicate", 1, false),
+    ] {
+        let command = json!({"id":id,"command":{"type":"approve","run_id":run_id,"approval_id":request["approval_id"],"decision":"allow_once"}});
+        input
+            .write_all(format!("{command}\n").as_bytes())
+            .await
+            .unwrap();
+        loop {
+            let message = next_json(&mut output).await;
+            if message["id"] == id {
+                assert_eq!(message["result"]["type"], "approval_submitted");
+                assert_eq!(message["result"]["accepted"], accepted);
+                break;
+            }
+        }
+    }
+    // The model may complete before or after the duplicate response; poll the
+    // authoritative snapshot instead of assuming event/response scheduling.
+    loop {
+        input
+            .write_all(b"{\"id\":\"state\",\"command\":{\"type\":\"snapshot\"}}\n")
+            .await
+            .unwrap();
+        let state = loop {
+            let next = next_json(&mut output).await;
+            if next["id"] == "state" {
+                break next;
+            }
+        };
+        if state["result"]["snapshot"]["status"] == "completed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("approved.txt")).unwrap(),
+        "GUI approved"
+    );
+    drop(input);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    let bodies = requests(task).await;
+    assert!(
+        bodies[0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["function"]["name"] == "write_file")
+    );
+}

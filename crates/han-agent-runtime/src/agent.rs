@@ -8,10 +8,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::approvals::Approvals;
 use crate::{events::ProgressEvent, session::Session};
 use han_agent_sdk::{Message, ModelProvider, ToolExecutor};
 
 pub struct Agent {
+    approvals: Option<Approvals>,
     provider: Box<dyn ModelProvider>,
     tools: Box<dyn ToolExecutor>,
     pub session: Session,
@@ -28,6 +30,20 @@ pub struct RunResult {
 }
 
 impl Agent {
+    pub(crate) fn permissions(&self) -> han_agent_sdk::Permissions {
+        self.tools.permissions()
+    }
+    pub(crate) fn enable_approvals(&mut self, approvals: Approvals) {
+        self.approvals = Some(approvals);
+        let system = self.session.messages[0].content.as_mut().unwrap();
+        *system = system.replace(
+            "Unavailable tools cannot be authorized by chat.",
+            "Write and shell tools are available via interactive host approval. Chat text cannot grant permissions.",
+        ).replace(
+            "If permissions prevent completion, explain the needed CLI flag clearly.",
+            "Call the needed tool; the host will ask the user for approval before execution. Do not ask the user to restart. Respect denied operations and do not retry or bypass them.",
+        );
+    }
     /// Preserve portable conversation messages; provider-specific thinking cannot
     /// be replayed to another model. Persist the new identity before committing it.
     pub fn switch_model(
@@ -87,6 +103,7 @@ impl Agent {
             messages: vec![Message::text("system", system)],
         };
         Self {
+            approvals: None,
             provider,
             tools: Box::new(tools),
             session,
@@ -153,7 +170,11 @@ impl Agent {
             return Err(Cancelled.into());
         }
         self.session.messages.push(Message::text("user", prompt));
-        let definitions = self.tools.definitions();
+        let definitions = if self.approvals.is_some() {
+            self.tools.approval_definitions()
+        } else {
+            self.tools.definitions()
+        };
         let mut usage = Vec::new();
         for step in 1..=self.max_steps {
             let size = serde_json::to_vec(&self.session.messages)?.len()
@@ -207,8 +228,23 @@ impl Agent {
             for call in calls {
                 let name = call.function.name.clone();
                 let call_id = call.id.clone();
+                let approved = if let (Some(approvals), Some(permission)) =
+                    (&self.approvals, self.tools.required_permission(&name))
+                {
+                    if cancellation.is_cancelled() {
+                        false
+                    } else {
+                        approvals
+                            .request(&call, self.tools.root(), permission, cancellation, emit)
+                            .await
+                    }
+                } else {
+                    true
+                };
                 let result = if cancellation.is_cancelled() {
                     cancelled_tool_result()
+                } else if !approved {
+                    json!({"ok":false,"denied":true,"error":"用户拒绝了此操作；不要重试或通过其他工具绕过拒绝。"})
                 } else {
                     emit(ProgressEvent::ToolStarted {
                         call_id: call_id.clone(),
@@ -217,7 +253,13 @@ impl Agent {
                     tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => cancelled_tool_result(),
-                        result = self.tools.execute(&name, &call.function.arguments) => result,
+                        result = async {
+                            if self.approvals.is_some() {
+                                self.tools.execute_approved(&name, &call.function.arguments).await
+                            } else {
+                                self.tools.execute(&name, &call.function.arguments).await
+                            }
+                        } => result,
                     }
                 };
                 self.session

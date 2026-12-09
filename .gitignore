@@ -4,3 +4,6 @@ han-agent.toml
 *.session.json
 /work/
 /dist/
+
+# Python terminal acceptance harness
+__pycache__/

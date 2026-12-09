@@ -1,4 +1,5 @@
 //! Terminal frontend. All execution is delegated to han-agent-runtime.
+mod approvals;
 mod credentials;
 mod models;
 use anyhow::{Result, ensure};
@@ -11,7 +12,8 @@ use crossterm::{
     execute,
 };
 use han_agent_runtime::{
-    EventEnvelope, ProgressEvent, RuntimeEvent, RuntimeHandle, RuntimeSnapshot, RuntimeStatus,
+    ApprovalDecision, EventEnvelope, ProgressEvent, RuntimeEvent, RuntimeHandle, RuntimeSnapshot,
+    RuntimeStatus,
 };
 pub use models::{ModelPreset, select_model};
 use ratatui::{
@@ -33,6 +35,7 @@ const MAX_INPUT: usize = 10_000;
 
 #[derive(Default)]
 struct View {
+    approval: approvals::ApprovalView,
     last_sequence: u64,
     input: Vec<char>,
     cursor: usize,
@@ -96,6 +99,21 @@ impl View {
                 push(&mut self.messages, format!("### 你\n\n{prompt}"));
             }
             RuntimeEvent::Progress { event } => match event {
+                ProgressEvent::ApprovalRequested { request } => {
+                    push(&mut self.tools, format!("等待审批：{}", request.tool_name))
+                }
+                ProgressEvent::ApprovalResolved { decision, .. } => push(
+                    &mut self.tools,
+                    format!(
+                        "审批结果：{}",
+                        match decision {
+                            Some(ApprovalDecision::AllowOnce) => "仅本次允许",
+                            Some(ApprovalDecision::AllowSession) => "本次会话允许同类操作",
+                            Some(ApprovalDecision::Deny) => "拒绝",
+                            None => "已取消",
+                        }
+                    ),
+                ),
                 ProgressEvent::StepStarted { step } => {
                     push(&mut self.tools, format!("第 {step} 轮模型调用"))
                 }
@@ -140,6 +158,11 @@ impl View {
     }
 
     fn draw(&mut self, frame: &mut Frame, title: &str, snapshot: &RuntimeSnapshot) {
+        if let Some(request) = &snapshot.pending_approval {
+            frame.render_widget(ratatui::widgets::Clear, frame.area());
+            self.approval.draw(frame, request);
+            return;
+        }
         let areas = Layout::vertical([
             Constraint::Length(3),
             Constraint::Min(1),
@@ -147,17 +170,32 @@ impl View {
             Constraint::Length(1),
         ])
         .split(frame.area());
-        let status = match snapshot.status {
-            RuntimeStatus::Idle => "就绪",
-            RuntimeStatus::Running => "执行中",
-            RuntimeStatus::Completed => "已完成",
-            RuntimeStatus::Failed => "失败",
-            RuntimeStatus::Cancelled => "已取消",
-            RuntimeStatus::Closed => "已关闭",
+        let status = if snapshot.pending_approval.is_some() {
+            "等待权限审批"
+        } else {
+            match snapshot.status {
+                RuntimeStatus::Idle => "就绪",
+                RuntimeStatus::Running => "执行中",
+                RuntimeStatus::Completed => "已完成",
+                RuntimeStatus::Failed => "失败",
+                RuntimeStatus::Cancelled => "已取消",
+                RuntimeStatus::Closed => "已关闭",
+            }
+        };
+        let permission = |allowed| {
+            if allowed {
+                "已授权"
+            } else if snapshot.approvals_enabled {
+                "询问"
+            } else {
+                "禁用"
+            }
         };
         frame.render_widget(
             Paragraph::new(format!(
-                "{title}  |  {status}  |  任务 #{}",
+                "{title}  |  {status}  |  写入:{} Shell:{}  |  #{}",
+                permission(snapshot.permissions.write),
+                permission(snapshot.permissions.shell),
                 snapshot.run_id
             ))
             .style(Style::default().fg(Color::Cyan))
@@ -414,7 +452,11 @@ where
     let mut view = View::default();
     push(
         &mut view.messages,
-        "输入编码任务开始执行。权限由启动参数决定。".into(),
+        if runtime.snapshot().approvals_enabled {
+            "输入编码任务开始执行。写文件、执行命令前会在界面中询问权限，无需重启。".into()
+        } else {
+            "输入编码任务开始执行。权限由宿主预授权配置决定。".into()
+        },
     );
     let result: Result<()> = async {
         loop {
@@ -433,7 +475,34 @@ where
                     Err(_) => break,
                 },
                 event = read_terminal_event() => {
-                    match event? {
+                    let event = event?;
+                    if let Some(request) = runtime.snapshot().pending_approval {
+                        view.approval.sync(&request);
+                        match event {
+                            Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
+                                KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL) => break,
+                                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {runtime.cancel(request.run_id);},
+                                KeyCode::Esc => {runtime.approve(request.run_id,request.approval_id,ApprovalDecision::Deny);},
+                                KeyCode::Enter => {runtime.approve(request.run_id,request.approval_id,view.approval.decision());},
+                                KeyCode::Char('1') => view.approval.select(0),
+                                KeyCode::Char('2') => view.approval.select(1),
+                                KeyCode::Char('3') => view.approval.select(2),
+                                KeyCode::Right | KeyCode::Tab => view.approval.next(),
+                                KeyCode::Left | KeyCode::BackTab => view.approval.previous(),
+                                KeyCode::PageDown | KeyCode::Down => view.approval.scroll(true,10),
+                                KeyCode::PageUp | KeyCode::Up => view.approval.scroll(false,10),
+                                _=>{},
+                            },
+                            Event::Mouse(mouse) => match mouse.kind {
+                                MouseEventKind::ScrollDown => view.approval.scroll(true,3),
+                                MouseEventKind::ScrollUp => view.approval.scroll(false,3),
+                                _=>{},
+                            },
+                            _=>{},
+                        }
+                        continue;
+                    }
+                    match event {
                         Event::Paste(text) => view.insert(&text),
                         Event::Mouse(mouse) => match mouse.kind {
                             MouseEventKind::ScrollUp => view.scroll_by(true,3,mouse.column >= view.tool_column),
@@ -463,7 +532,7 @@ where
                                             view.input.clear();view.cursor=0;
                                         },
                                         "/help" => {
-                                            push(&mut view.messages,"### 帮助\n\n- `/model` / F2：切换厂商和模型\n- `/key` / F3：更新并保存 API Key\n- 鼠标滚轮、PgUp/PgDn：滚动对话；Tab 切到执行记录\n- End：返回最新消息\n- Esc：取消当前任务；Ctrl+Q：退出\n- Shift+Enter 或粘贴：多行输入".into());
+                                            push(&mut view.messages,"### 帮助\n\n- `/model` / F2：切换厂商和模型\n- `/key` / F3：更新并保存 API Key\n- 鼠标滚轮、PgUp/PgDn：滚动对话；Tab 切到执行记录\n- End：返回最新消息\n- 审批弹窗：1/2/3 选择，Enter 确认；Esc 拒绝；Ctrl+C 取消任务\n- Esc：取消当前任务；Ctrl+Q：退出\n- Shift+Enter 或粘贴：多行输入".into());
                                             view.rendered=None;view.scroll=0;view.input.clear();view.cursor=0;
                                         },
                                         _ => match runtime.submit(prompt) {
