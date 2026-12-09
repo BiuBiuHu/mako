@@ -1,3 +1,5 @@
+mod extensions;
+use std::sync::Arc;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -14,8 +16,14 @@ use han_agent_sdk::{Message, ModelProvider, ToolExecutor};
 
 pub struct Agent {
     approvals: Option<Approvals>,
-    provider: Box<dyn ModelProvider>,
-    tools: Box<dyn ToolExecutor>,
+    provider: Arc<dyn ModelProvider>,
+    tools: Arc<dyn ToolExecutor>,
+    pub project: han_agent_sdk::ProjectContext,
+    base_system: String,
+    allowed_tools: Option<HashSet<String>>,
+    depth: u8,
+    actor: Option<String>,
+    delegations: usize,
     pub session: Session,
     session_path: Option<PathBuf>,
     max_steps: usize,
@@ -30,6 +38,9 @@ pub struct RunResult {
 }
 
 impl Agent {
+    pub(crate) fn session_path(&self) -> Option<PathBuf> {
+        self.session_path.clone()
+    }
     pub(crate) fn permissions(&self) -> han_agent_sdk::Permissions {
         self.tools.permissions()
     }
@@ -67,7 +78,7 @@ impl Agent {
         if let Some(path) = &self.session_path {
             session.save(path)?;
         }
-        self.provider = provider;
+        self.provider = provider.into();
         self.session = session;
         Ok(())
     }
@@ -100,12 +111,24 @@ impl Agent {
             provider: provider_name.into(),
             model: model.into(),
             workspace: tools.root().to_owned(),
-            messages: vec![Message::text("system", system)],
+            messages: vec![Message::text("system", system.clone())],
         };
         Self {
             approvals: None,
-            provider,
-            tools: Box::new(tools),
+            provider: provider.into(),
+            project: han_agent_sdk::ProjectContext::discover(tools.root()).unwrap_or_else(
+                |error| han_agent_sdk::ProjectContext {
+                    root: tools.root().into(),
+                    warnings: vec![error.to_string()],
+                    ..Default::default()
+                },
+            ),
+            tools: Arc::new(tools),
+            base_system: system,
+            allowed_tools: None,
+            depth: 0,
+            actor: None,
+            delegations: 0,
             session,
             session_path: None,
             max_steps,
@@ -134,7 +157,7 @@ impl Agent {
         Ok(())
     }
 
-    fn checkpoint(&self) -> Result<()> {
+    pub(crate) fn checkpoint(&self) -> Result<()> {
         if let Some(path) = &self.session_path {
             self.session.save(path)?;
         }
@@ -169,13 +192,41 @@ impl Agent {
         if cancellation.is_cancelled() {
             return Err(Cancelled.into());
         }
-        self.session.messages.push(Message::text("user", prompt));
-        let definitions = if self.approvals.is_some() {
+        self.refresh_system()?;
+        self.delegations = 0;
+        let prompt = if let Some(rest) = prompt.strip_prefix('$') {
+            let (name, task) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            format!("{}\n\nUser task: {}", self.skill(name)?, task)
+        } else {
+            prompt.to_owned()
+        };
+        self.session.messages.push(Message::text("user", &prompt));
+        if let Some(rest) = prompt.strip_prefix("/agent ") {
+            let (name, task) = rest.split_once(' ').context("用法：/agent NAME TASK")?;
+            let result = self.delegate(name, task, cancellation, emit).await?;
+            self.session
+                .messages
+                .push(Message::text("assistant", &result.text));
+            self.checkpoint()?;
+            return Ok(result);
+        }
+        let mut definitions = if self.approvals.is_some() {
             self.tools.approval_definitions()
         } else {
             self.tools.definitions()
         };
+        if let Some(allowed) = &self.allowed_tools {
+            definitions.retain(|v| {
+                v["function"]["name"]
+                    .as_str()
+                    .is_some_and(|n| allowed.contains(n))
+            });
+        }
+        if self.depth == 0 {
+            definitions.extend(self.extension_definitions());
+        }
         let mut usage = Vec::new();
+        let mut child_steps = 0usize;
         for step in 1..=self.max_steps {
             let size = serde_json::to_vec(&self.session.messages)?.len()
                 + serde_json::to_vec(&definitions)?.len();
@@ -184,10 +235,11 @@ impl Agent {
                 "上下文超过本地字节预算，请启动新会话或提高 max_context_bytes；未自动丢弃历史"
             );
             emit(ProgressEvent::StepStarted { step });
+            let delta = |text: &str| emit(ProgressEvent::ModelTextDelta { text: text.into() });
             let completion = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Err(Cancelled.into()),
-                response = self.provider.complete(&self.session.messages, &definitions) => response?,
+                response = self.provider.complete_with_progress(&self.session.messages, &definitions,&delta) => response?,
             };
             let message = completion.message;
             ensure!(
@@ -205,7 +257,7 @@ impl Agent {
                 self.checkpoint()?;
                 return Ok(RunResult {
                     text,
-                    steps: step,
+                    steps: step + child_steps,
                     usage,
                 });
             }
@@ -228,14 +280,28 @@ impl Agent {
             for call in calls {
                 let name = call.function.name.clone();
                 let call_id = call.id.clone();
-                let approved = if let (Some(approvals), Some(permission)) =
+                let allowed = self
+                    .allowed_tools
+                    .as_ref()
+                    .is_none_or(|a| a.contains(&name));
+                let extension = matches!(name.as_str(), "activate_skill" | "run_subagent");
+                let approved = if !allowed {
+                    false
+                } else if let (Some(approvals), Some(permission)) =
                     (&self.approvals, self.tools.required_permission(&name))
                 {
                     if cancellation.is_cancelled() {
                         false
                     } else {
                         approvals
-                            .request(&call, self.tools.root(), permission, cancellation, emit)
+                            .request(
+                                &call,
+                                self.tools.root(),
+                                permission,
+                                cancellation,
+                                emit,
+                                self.actor.as_deref(),
+                            )
                             .await
                     }
                 } else {
@@ -243,10 +309,38 @@ impl Agent {
                 };
                 let result = if cancellation.is_cancelled() {
                     cancelled_tool_result()
+                } else if !allowed {
+                    json!({"ok":false,"error":"工具不在此子代理的 tools 白名单中"})
                 } else if !approved {
                     json!({"ok":false,"denied":true,"error":"用户拒绝了此操作；不要重试或通过其他工具绕过拒绝。"})
+                } else if extension && self.depth == 0 {
+                    let result: Result<Value> = async {
+                        let args: Value = serde_json::from_str(&call.function.arguments)?;
+                        let name = args["name"].as_str().context("缺少 name")?;
+                        if call.function.name == "activate_skill" {
+                            Ok(json!({"instructions":self.skill(name)?}))
+                        } else {
+                            let result = self
+                                .delegate(
+                                    name,
+                                    args["task"].as_str().context("缺少 task")?,
+                                    cancellation,
+                                    emit,
+                                )
+                                .await?;
+                            child_steps += result.steps;
+                            usage.extend(result.usage.clone());
+                            Ok(serde_json::to_value(result)?)
+                        }
+                    }
+                    .await;
+                    match result {
+                        Ok(value) => json!({"ok":true,"result":value}),
+                        Err(error) => json!({"ok":false,"error":format!("{error:#}")}),
+                    }
                 } else {
                     emit(ProgressEvent::ToolStarted {
+                        arguments: call.function.arguments.clone(),
                         call_id: call_id.clone(),
                         name: name.clone(),
                     });
@@ -277,7 +371,7 @@ impl Agent {
             }
         }
         bail!(
-            "已达到最大 {} 轮模型调用；已执行的操作不会回滚。会话如已指定则已保存，可用 --resume 继续",
+            "已达到最大 {} 轮主任务模型调用（子任务单独限制）；已执行的操作不会回滚。会话如已指定则已保存，可用 --resume 继续",
             self.max_steps
         )
     }

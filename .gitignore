@@ -7,3 +7,5 @@ han-agent.toml
 
 # Python terminal acceptance harness
 __pycache__/
+
+.han-agent/ui.json

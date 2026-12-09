@@ -54,6 +54,16 @@ python3 examples/offline_demo.py
 
 演示启动本机模拟模型服务，让真实 Rust CLI 读取一个有错误的 Python 文件、修改它、执行断言并输出结果。临时项目在演示结束时清理，不调用外部模型。
 
+## 0.3 编码工作台
+
+默认以对话时间线展示工具操作与结果。命令输出包括 stdout、stderr、退出码和超时；非零退出码显示失败。F4 切换工具侧栏，F5 查看工具详情；窄屏自动保留完整对话宽度。模型支持流式增量文本，接口不支持时可在 provider 配置中设置 `streaming = false`。
+
+TUI 默认保存并恢复当前工作区会话和模型选择，位置为 `.han-agent/`；API Key 仍只使用系统凭证库/环境变量，权限仅保存在当前 Runtime 内存。`/new` 创建新会话并保留旧文件；`/search TEXT` 搜索、`/export result.md` 导出。CLI 显式 provider/model/session 参数优先于工作区偏好。
+
+输入支持 Ctrl+J / Alt+Enter 换行、多行编辑、↑↓ 光标/单行历史、Ctrl+U 清空、Ctrl+Z 撤销、Ctrl+R 重做；过长粘贴会明确拒绝并保留原草稿。输入 `/` 发现命令，Tab 补全，F1 帮助，Ctrl+End 返回最新。`/status` 查看模型、工作区、API endpoint 和凭证来源，`/permissions reset` 撤销会话授权。
+
+项目级 `AGENTS.md` / `agent.md`、skills、rules 和 subagents 已实现。使用 `/project`、`/skills`、`/rules`、`/agents` 查看已加载来源，`/reload` 重新加载，`/skill NAME TASK` 或 `$NAME TASK` 激活技能，`/agent NAME TASK` 运行子代理。目录与配置示例见 [项目定制](docs/project-customization.md)。
+
 ## TUI 与无界面 Runtime
 
 ```sh
@@ -76,13 +86,13 @@ TUI 启动时优先读取环境变量，其次读取系统凭证库；都没有�
 | 更新并保存 API Key | F3 或 `/key`；启动时也可用 `--configure-key` |
 | 启动时选择模型 | `./han-agent tui --select-model` |
 | 滚动对话 / 工具记录 | 鼠标滚轮；或 Tab 切换区域后 PgUp / PgDn |
-| 回到最新消息 | End |
-| 查看帮助 | `/help`（本地命令，不调用模型） |
-| 多行、发送、取消、退出 | Shift+Enter / 粘贴、Enter、Esc、Ctrl+Q |
+| 回到最新消息 | Ctrl+End；草稿为空时也可用 End |
+| 查看帮助 | F1 / `/help`（本地面板，Esc 关闭，不调用模型） |
+| 多行、发送、取消、退出 | Shift+Enter / 粘贴、Enter、Ctrl+C / Esc、Ctrl+Q |
 
 TUI 默认提供交互式权限审批，无需退出或重启。弹窗显示实际工具名、工作区和完整参数（可滚动），支持仅本次允许、本次会话允许同类操作、拒绝，默认选中拒绝。会话允许只保存在当前进程内，写文件与 Shell 分开授权；重启或恢复会话后重新询问。审批期间 Ctrl+C 取消任务，Ctrl+Q 清理后退出。已有 `--allow-write` / `--allow-shell` 参数仍可预授权并跳过对应询问。
 
-切换模型或更新 Key 只允许在任务空闲时进行，已有对话和工具结果保留；旧 provider 的推理/密文扩展会清除，避免跨模型误用。取消面板保持原配置。手动更新的 Key 立即用于本次运行；下一次启动若有环境变量，它仍优先于已保存值。恢复会话需要选择最后保存的 provider/model，再用 F2 切换。
+切换模型或更新 Key 只允许在任务空闲时进行，已有对话和工具结果保留；旧 provider 的推理/密文扩展会清除，避免跨模型误用。取消面板保持原配置。手动更新的 Key 立即用于本次运行；下一次启动若有环境变量，它仍优先于已保存值。默认启动会记住当前工作区的模型与会话；显式 --session / --resume 仍校验文件的 provider/model。
 
 对话区渲染 Markdown 标题、粗体、列表、行内代码和有背景区分的代码块；长内容按终端宽度换行。阅读历史时新答案不会把视口拉走，End 返回最新。输入区固定，终端大小变化时重新排版。目前未提供完整 GFM 表格/图片渲染或代码语言级着色。部分终端无法区分 Shift+Enter，可粘贴多行任务。
 

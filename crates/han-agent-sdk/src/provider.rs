@@ -1,3 +1,4 @@
+mod streaming;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -70,6 +71,15 @@ pub struct Completion {
 
 #[async_trait]
 pub trait ModelProvider: Send + Sync {
+    async fn complete_with_progress(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        _emit: &(dyn for<'text> Fn(&'text str) + Send + Sync),
+    ) -> Result<Completion> {
+        self.complete(messages, tools).await
+    }
+
     async fn complete(&self, messages: &[Message], tools: &[Value]) -> Result<Completion>;
 }
 
@@ -114,6 +124,15 @@ impl OpenAiCompatible {
 
 #[async_trait]
 impl ModelProvider for OpenAiCompatible {
+    async fn complete_with_progress(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        emit: &(dyn for<'text> Fn(&'text str) + Send + Sync),
+    ) -> Result<Completion> {
+        self.complete_stream(messages, tools, emit).await
+    }
+
     async fn complete(&self, messages: &[Message], tools: &[Value]) -> Result<Completion> {
         let endpoint = format!(
             "{}/chat/completions",
@@ -166,32 +185,36 @@ impl ModelProvider for OpenAiCompatible {
                 );
             }
             let value: Value = serde_json::from_slice(&bytes).context("模型未返回有效 JSON")?;
-            let choice = value["choices"]
-                .as_array()
-                .and_then(|a| a.first())
-                .context("模型响应缺少 choices[0]")?;
-            let finish = choice["finish_reason"]
-                .as_str()
-                .context("模型响应缺少 finish_reason")?;
-            ensure!(
-                matches!(finish, "stop" | "tool_calls"),
-                "模型未正常完成（{finish}），未执行本轮工具；可增加输出上限或关闭思考后重试"
-            );
-            let message: Message = serde_json::from_value(choice["message"].clone())
-                .context("无法解析 assistant 消息")?;
-            ensure!(
-                message.role == "assistant",
-                "模型返回的 role 必须为 assistant"
-            );
-            ensure!(
-                finish != "tool_calls" || !message.tool_calls.is_empty(),
-                "模型返回 tool_calls 结束标识但未提供工具"
-            );
-            return Ok(Completion {
-                message,
-                usage: value["usage"].clone(),
-            });
+            return parse_completion(value);
         }
         unreachable!()
     }
+}
+
+fn parse_completion(value: Value) -> Result<Completion> {
+    let choice = value["choices"]
+        .as_array()
+        .and_then(|a| a.first())
+        .context("模型响应缺少 choices[0]")?;
+    let finish = choice["finish_reason"]
+        .as_str()
+        .context("模型响应缺少 finish_reason")?;
+    ensure!(
+        matches!(finish, "stop" | "tool_calls"),
+        "模型未正常完成（{finish}），未执行本轮工具；可增加输出上限或关闭思考后重试"
+    );
+    let message: Message =
+        serde_json::from_value(choice["message"].clone()).context("无法解析 assistant 消息")?;
+    ensure!(
+        message.role == "assistant",
+        "模型返回的 role 必须为 assistant"
+    );
+    ensure!(
+        finish != "tool_calls" || !message.tool_calls.is_empty(),
+        "模型返回 tool_calls 结束标识但未提供工具"
+    );
+    Ok(Completion {
+        message,
+        usage: value["usage"].clone(),
+    })
 }

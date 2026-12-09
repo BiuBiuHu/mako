@@ -9,6 +9,8 @@ use serde_json::{Map, Value, json};
 pub struct ProviderConfig {
     pub base_url: String,
     pub model: String,
+    #[serde(default = "default_streaming")]
+    pub streaming: bool,
     pub api_key_env: String,
     #[serde(default)]
     pub extra_body: Map<String, Value>,
@@ -24,6 +26,10 @@ pub struct Config {
     pub providers: BTreeMap<String, ProviderConfig>,
 }
 
+fn default_streaming() -> bool {
+    true
+}
+
 impl Default for Config {
     fn default() -> Self {
         let providers = [
@@ -36,7 +42,7 @@ impl Default for Config {
             let extra_body = if name == "qwen" {
                 json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone()
             } else { Map::new() };
-            (name.into(), ProviderConfig { base_url: url.into(), model: model.into(), api_key_env: key.into(), extra_body })
+            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), api_key_env: key.into(), extra_body })
         }).collect();
         Self {
             default_provider: "qwen".into(),

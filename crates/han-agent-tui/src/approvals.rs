@@ -84,13 +84,12 @@ impl ApprovalView {
             han_agent_sdk::PermissionKind::Write => "工作区文件写入（创建、替换、编辑）",
             han_agent_sdk::PermissionKind::Shell => "Shell 命令（当前用户完整权限，非工作区沙箱）",
         };
-        frame.render_widget(
-            Paragraph::new(format!(
-                "工具：{}  ·  任务 #{} / 审批 #{}\n权限：{}\n以下为完整执行信息，可滚动查看：",
-                request.tool_name, request.run_id, request.approval_id, capability
-            )),
-            areas[0],
-        );
+        let actor = request
+            .actor
+            .as_ref()
+            .map(|a| format!(" · 子代理 {a}"))
+            .unwrap_or_default();
+        frame.render_widget(Paragraph::new(format!("工具：{}{actor}  ·  任务 #{} / 审批 #{}\n权限：{}\n以下为完整执行信息，可滚动查看：",request.tool_name,request.run_id,request.approval_id,capability)),areas[0]);
         if self
             .cached
             .as_ref()
@@ -171,7 +170,28 @@ fn review_arguments(arguments: &str) -> String {
             "content" => 5,
             _ => 6,
         });
-        fields
+        let diff = match (
+            fields
+                .iter()
+                .find(|(k, _)| k.as_str() == "old_text")
+                .and_then(|(_, v)| v.as_str()),
+            fields
+                .iter()
+                .find(|(k, _)| k.as_str() == "new_text")
+                .and_then(|(_, v)| v.as_str()),
+        ) {
+            (Some(old), Some(new)) => format!(
+                "编辑差异（- 删除 / + 新增）：\n{}\n实际完整参数：\n",
+                similar::TextDiff::configure()
+                    .deadline(std::time::Instant::now() + std::time::Duration::from_millis(100))
+                    .diff_lines(old, new)
+                    .unified_diff()
+                    .context_radius(3)
+                    .header("before", "after")
+            ),
+            _ => String::new(),
+        };
+        diff + &fields
             .into_iter()
             .map(|(key, value)| {
                 format!(
@@ -210,6 +230,7 @@ mod tests {
             approval_id: 1,
             run_id: 1,
             call_id: "a".into(),
+            actor: None,
             workspace: "/fixture".into(),
             tool_name: "write_file".into(),
             permission: han_agent_sdk::PermissionKind::Write,
@@ -232,7 +253,7 @@ mod rendering_tests {
     use ratatui::{Terminal, backend::TestBackend};
     #[test]
     fn full_details_scroll_and_small_screens_cannot_grant_unreviewable_operations() {
-        let request=ApprovalRequest {approval_id:1,run_id:1,call_id:"a".into(), workspace:"/fixture".into(),tool_name:"write_file".into(),permission:han_agent_sdk::PermissionKind::Write,arguments:serde_json::json!({"path":"index.html","content":format!("{}\nEND_OF_FULL_CONTENT", "line\n".repeat(100))}).to_string()};
+        let request=ApprovalRequest {approval_id:1,run_id:1,call_id:"a".into(),actor:None, workspace:"/fixture".into(),tool_name:"write_file".into(),permission:han_agent_sdk::PermissionKind::Write,arguments:serde_json::json!({"path":"index.html","content":format!("{}\nEND_OF_FULL_CONTENT", "line\n".repeat(100))}).to_string()};
         let mut view = ApprovalView::default();
         let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
         terminal.draw(|f| view.draw(f, &request)).unwrap();

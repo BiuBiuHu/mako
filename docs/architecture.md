@@ -53,7 +53,7 @@ SDK 和 Runtime 不依赖 TUI、Clap、MyGo，不向 stdout/stderr 打印业务�
 
 事件包含任务开始、模型轮次开始、工具开始/结束、完成、失败、取消、关闭。每条事件携带 `run_id` 和 Runtime 内递增的 `sequence`。
 
-事件缓冲区保存最近 256 条。慢消费者不会阻塞执行；发生滞后时客户端读取快照恢复当前状态。快照用于状态恢复，不是完整事件历史，也不包含完整聊天记录。任务运行过程中的文字 token 流目前尚未实现，模型回复仍为非流式。
+事件缓冲区保存最近 256 条。慢消费者不会阻塞执行；发生滞后时客户端读取快照恢复当前状态。快照用于状态恢复，不是完整事件历史，也不包含完整聊天记录。0.3 新增 ModelTextDelta 事件；OpenAI 兼容 provider 可用 SSE，旧 provider 的默认实现继续返回完整 Completion。只有收到正常结束标识才执行工具，流中断会报错。
 
 执行取消时，正在等待的模型/工具 future 会被取消。对已返回的整组工具调用，Runtime 为中止和未执行项补齐失败结果后保存会话，使工具 ID 保持成对。已经产生的文件或外部副作用不回滚。Unix shell 的进程组清理由 SDK 工具负责。
 
@@ -147,3 +147,12 @@ MyGo 是 Go 框架，因此 GUI 使用 Go，agent 的 SDK、Runtime、模型适�
 当前已实现 sidecar 协议，详见 [JSONL 协议](runtime-protocol.md)。GUI 的下一阶段是 MyGo 原生窗口、工作区选择、对话与运行记录、取消按钮和进程生命周期管理。此轮未构建 MyGo 桌面窗口或安装包。
 
 官方资料：[MyGo](https://github.com/egoist/mygo)、[MyGo 原生 UI](https://mygo.run/zh/docs/ui)、[Ratatui 0.29](https://docs.rs/ratatui/0.29.0/ratatui/)。
+
+
+## 0.3 项目上下文与编码工作台
+
+SDK 的 ProjectContext 发现并解析工作区指令、规则、skills 与 agents，拒绝符号链接和越界、限制文件大小；元数据与正文指纹绑定，修改后需要 /reload。Runtime 将带来源/作用域的项目指令放入系统上下文，只给模型技能目录，activate_skill 才读取正文。项目声明不能更改宿主权限。
+
+run_subagent 创建独立会话、共享当前 provider client 和取消/审批控制器，模型和工具权限都由宿主限定；默认只读，支持 tools/disallowedTools 收紧，每任务最多 4 次委派、子任务最多 8 轮且禁止递归。子代理的每个工具调用仍经过父级审批。UI 接收子代理与模型文本事件，显示工具真实结果、作用主体和退出状态。
+
+Runtime 增加 transcript / project / reload_project / new_session / revoke_permissions / export_history 供宿主复用；transcript 过滤系统与推理扩展，保留用户/assistant/工具事实。模型对话记录仍采用 Session v1。新会话更换保存路径，保留旧文件。TUI 宿主负责工作区 .han-agent/ui.json 偏好、自动会话路径与系统凭证来源，SDK/Runtime 不读取系统钥匙串。

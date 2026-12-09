@@ -31,3 +31,7 @@ GUI 方向为 Go + MyGo，本次交付跨语言 JSONL 接口与接入文档，�
 ## 2026-12-09：tui-usability 完整修复
 
 当前 Key 设置已升级为系统凭证库保存与更新（取代上节“仅本次”的默认行为），支持显式 Ctrl+R 临时使用。新增无需 Cargo 的 ./han-agent 启动、F2 /model 模型切换、F3 /key、Markdown 样式、鼠标/键盘/独立工具滚动及历史锚点。43 项自动测试通过，原生 macOS Keychain 测试与真实 Release/PTY/HTML 工作区场景通过。完整范围、平台限制、失败复验及快照见 docs/tui-usability/04-engineering/evidence-manifest.md。
+
+## 2026-12-10：0.3 Coding Workbench
+
+新增可见工具输出/命令失败、默认会话恢复、多行编辑、增量模型文本、项目级指令/skills/rules/subagents、本地命令和模型偏好。67 项自动测试通过（另 1 项原生单测显式 ignored），Clippy、fmt、headless/runtime、release 通过；真实工作台 PTY 使用 9 次本地 fixture 请求验证创建文件/失败命令/技能/子代理审批/流式/恢复/导出，原审批与 Keychain/TUI PTY 回归通过。详见 docs/coding-workbench/05-testing/test-report.md 与 evidence-manifest.md；线上模型质量和完整竞品配置兼容不在此记录的通过范围。

@@ -10,7 +10,7 @@ pub use approvals::{ApprovalDecision, ApprovalRequest};
 pub use control::RuntimeHandle;
 pub use events::{
     EventEnvelope, ProgressEvent, RuntimeCommand, RuntimeEvent, RuntimeReply, RuntimeSnapshot,
-    RuntimeStatus,
+    RuntimeStatus, TranscriptEntry,
 };
 pub use session::Session;
 pub use tokio_util::sync::CancellationToken;

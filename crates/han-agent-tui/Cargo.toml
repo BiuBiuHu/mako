@@ -18,3 +18,5 @@ tokio.workspace = true
 unicode-width.workspace = true
 # Ratatui's transitive macro dependency otherwise selects releases requiring Rust 1.88.
 instability = "=0.3.10"
+tui-textarea = "=0.7.0"
+similar = "2.7.0"
