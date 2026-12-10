@@ -27,15 +27,15 @@ mkdir -p "$HAN_AGENT_INSTALL_DIR"
 stage=$(mktemp -d "$HAN_AGENT_INSTALL_DIR/.han-agent-install.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 fetch() {
-  asset=$1
+  fetch_name=$1
   # Anonymous public download first; private repositories require an authorized gh.
   if curl --proto '=https' --tlsv1.2 -fsSL --connect-timeout 15 --max-time 180 \
-      "https://github.com/$repo/releases/$release_path/$asset" -o "$stage/$asset" 2>"$stage/curl-error"; then return; fi
+      "https://github.com/$repo/releases/$release_path/$fetch_name" -o "$stage/$fetch_name" 2>"$stage/curl-error"; then return; fi
   if command -v gh >/dev/null; then
     if [ -n "$release_tag" ]; then
-      gh release download "$release_tag" --repo "$repo" --pattern "$asset" --output "$stage/$asset" --clobber && return
+      gh release download "$release_tag" --repo "$repo" --pattern "$fetch_name" --output "$stage/$fetch_name" --clobber && return
     else
-      gh release download --repo "$repo" --pattern "$asset" --output "$stage/$asset" --clobber && return
+      gh release download --repo "$repo" --pattern "$fetch_name" --output "$stage/$fetch_name" --clobber && return
     fi
   fi
   fail '无法下载。私有仓库需要先安装 GitHub CLI 并 gh auth login，或在浏览器下载包；公开仓库请检查网络/版本'
