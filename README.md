@@ -228,7 +228,9 @@ HTTP 429 与 5xx 最多请求三次，使用有上限的 Retry-After/退避；�
 
 `/init [重点]` 让模型调研项目（README、构建清单、CI、已有的 AI 规则文件），生成或改进根目录指令文件：已有 `AGENTS.md`/`CLAUDE.md` 等生效文件时就地改进，否则新建 `AGENTS.md`。写入走正常的权限与审批，成功后自动重新加载。设计说明见 [/init 技术方案](docs/init-command/04-engineering/technical-design.md)。
 
-任务执行中可以继续输入并按 Enter **插话**：消息在下一步（下一次调用模型前）送达，不中断当前任务；模型已经答完时会多跑一轮来回应。任务被取消或失败时，未送达的插话会放回输入框。`serve` 宿主使用 `steer` 命令。设计说明见 [运行中插话技术方案](docs/mid-run-steering/04-engineering/technical-design.md)。当前不包含 MCP、沙箱或自动 Git 回滚。
+任务执行中可以继续输入并按 Enter **插话**：消息在下一步（下一次调用模型前）送达，不中断当前任务；模型已经答完时会多跑一轮来回应。任务被取消或失败时，未送达的插话会放回输入框。`serve` 宿主使用 `steer` 命令。设计说明见 [运行中插话技术方案](docs/mid-run-steering/04-engineering/technical-design.md)。
+
+状态栏常驻显示上下文占用（如 `上下文 23% · 29k/128k`，接近压缩阈值变黄、达到阈值变红），数字与自动压缩的判断依据一致，优先使用厂商返回的 prompt token。`/context` 查看明细：system 提示、工具定义、各类消息的估算占用，以及最大的 5 条工具结果。设计说明见 [上下文占用技术方案](docs/context-usage/04-engineering/technical-design.md)。当前不包含 MCP、沙箱或自动 Git 回滚。
 
 ## 结构与扩展
 

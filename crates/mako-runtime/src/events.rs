@@ -54,6 +54,10 @@ pub enum ProgressEvent {
     PlanProposed {
         plan: String,
     },
+    /// Context size after a model response or compaction.
+    ContextUsage {
+        usage: crate::agent::ContextUsage,
+    },
     /// A message sent during the run was queued for the next step.
     SteeringQueued {
         text: String,
@@ -129,6 +133,9 @@ pub struct RuntimeSnapshot {
     pub sequence: u64,
     pub last_result: Option<RunResult>,
     pub last_error: Option<String>,
+    /// Latest context usage; refreshed after each model response and when idle.
+    #[serde(default)]
+    pub context: Option<Arc<crate::agent::ContextUsage>>,
 }
 
 impl Default for RuntimeSnapshot {
@@ -150,6 +157,7 @@ impl Default for RuntimeSnapshot {
             sequence: 0,
             last_result: None,
             last_error: None,
+            context: None,
         }
     }
 }
@@ -181,6 +189,8 @@ pub enum RuntimeCommand {
         run_id: u64,
     },
     Snapshot,
+    /// Context usage breakdown (`/context`).
+    Context,
     Shutdown,
 }
 
@@ -195,6 +205,7 @@ pub enum RuntimeReply {
     SteeringQueued,
     CancellationRequested { accepted: bool },
     Snapshot { snapshot: RuntimeSnapshot },
+    Context { usage: crate::agent::ContextUsage },
     Stopped,
 }
 
