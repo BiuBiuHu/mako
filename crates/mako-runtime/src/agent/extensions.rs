@@ -149,6 +149,7 @@ impl Agent {
             max_context_tokens: self.max_context_tokens,
             last_prompt: None,
             plan_mode: false,
+            steering: Default::default(),
             base_system: base,
             project: self.project.clone(),
             allowed_tools: Some(allowed),

@@ -106,7 +106,7 @@ impl Editor {
     pub fn draw(&mut self, frame: &mut Frame, area: Rect, running: bool) {
         let title = self.error.clone().unwrap_or_else(|| {
             if running {
-                " 草稿 · 任务结束后按 Enter 发送 · Ctrl+C 取消当前任务 ".into()
+                " 插话 · Enter 发送（下一步送达）· Ctrl+C 取消当前任务 ".into()
             } else {
                 " 任务 · Enter 发送 · Ctrl+J 换行 · Ctrl+U 清空 ".into()
             }

@@ -17,6 +17,7 @@ struct State {
 
 struct Inner {
     approvals: Option<Approvals>,
+    steering: crate::agent::Steering,
     agent: tokio::sync::Mutex<Agent>,
     state: Mutex<State>,
     events: broadcast::Sender<EventEnvelope>,
@@ -119,6 +120,7 @@ impl RuntimeHandle {
         Self {
             inner: Arc::new(Inner {
                 approvals,
+                steering: agent.steering_queue(),
                 agent: tokio::sync::Mutex::new(agent),
                 state: Mutex::new(State {
                     snapshot: initial,
@@ -350,6 +352,8 @@ impl RuntimeHandle {
             state.snapshot.last_result = None;
             state.snapshot.last_error = None;
             state.active = Some(token.clone());
+            // Messages for an earlier run must never leak into this one.
+            self.inner.steering.lock().unwrap().clear();
             self.inner.emit(
                 &mut state,
                 RuntimeEvent::Started {
@@ -379,6 +383,16 @@ impl RuntimeHandle {
                 }
             };
             state.active = None;
+            // Anything still queued missed the run (cancel, failure or a late race).
+            let texts: Vec<String> = inner.steering.lock().unwrap().drain(..).collect();
+            if !texts.is_empty() {
+                inner.emit(
+                    &mut state,
+                    RuntimeEvent::Progress {
+                        event: ProgressEvent::SteeringDropped { texts },
+                    },
+                );
+            }
             match outcome {
                 Ok(result) => {
                     state.snapshot.status = RuntimeStatus::Completed;
@@ -402,6 +416,37 @@ impl RuntimeHandle {
             }
         });
         Ok(run_id)
+    }
+
+    /// Queue a message for the active run; it is delivered at the next step boundary.
+    pub fn steer(&self, run_id: u64, prompt: impl Into<String>) -> Result<()> {
+        let prompt = prompt.into();
+        ensure!(!prompt.trim().is_empty(), "插话内容不能为空");
+        ensure!(
+            prompt.len() <= crate::agent::MAX_STEER_BYTES,
+            "插话超过 16 KiB，请精简后重试"
+        );
+        let mut state = self.inner.state.lock().unwrap();
+        ensure!(
+            !state.closed && state.active.is_some() && state.snapshot.run_id == run_id,
+            "没有正在执行的对应任务，无法插话"
+        );
+        {
+            let mut queue = self.inner.steering.lock().unwrap();
+            ensure!(
+                queue.len() < crate::agent::MAX_QUEUED,
+                "待送达的插话已达 {} 条上限",
+                crate::agent::MAX_QUEUED
+            );
+            queue.push_back(prompt.clone());
+        }
+        self.inner.emit(
+            &mut state,
+            RuntimeEvent::Progress {
+                event: ProgressEvent::SteeringQueued { text: prompt },
+            },
+        );
+        Ok(())
     }
 
     /// Run IDs prevent a stale frontend cancel command from stopping a newer run.
@@ -483,6 +528,10 @@ impl RuntimeHandle {
             RuntimeCommand::Submit { prompt } => RuntimeReply::Started {
                 run_id: self.submit(prompt)?,
             },
+            RuntimeCommand::Steer { run_id, prompt } => {
+                self.steer(run_id, prompt)?;
+                RuntimeReply::SteeringQueued
+            }
             RuntimeCommand::Cancel { run_id } => RuntimeReply::CancellationRequested {
                 accepted: self.cancel(run_id),
             },

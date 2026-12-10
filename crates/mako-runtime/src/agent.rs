@@ -2,12 +2,14 @@ mod compaction;
 mod extensions;
 mod init;
 mod planning;
+mod steering;
 pub use compaction::CompactionReport;
 use std::sync::Arc;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
+pub(crate) use steering::{MAX_QUEUED, MAX_STEER_BYTES, Steering};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -37,6 +39,8 @@ pub struct Agent {
     last_prompt: Option<(usize, usize)>,
     /// Read-only planning; runtime state only, never persisted.
     plan_mode: bool,
+    /// Shared with RuntimeHandle so messages can be queued while a run holds the agent.
+    steering: Steering,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -146,6 +150,7 @@ impl Agent {
             max_context_tokens: mako_sdk::config::DEFAULT_MAX_CONTEXT_TOKENS,
             last_prompt: None,
             plan_mode: false,
+            steering: Steering::default(),
         }
     }
 
@@ -280,6 +285,7 @@ impl Agent {
         let mut child_steps = 0usize;
         let mut compactions = 0usize;
         for step in 1..=self.max_steps {
+            self.deliver_steering(emit);
             if compactions < compaction::MAX_AUTO_COMPACTIONS
                 && self.estimated_tokens(&definitions)? >= self.compact_threshold()
             {
@@ -315,6 +321,10 @@ impl Agent {
                     .context("模型返回空回答")?;
                 self.session.messages.push(message);
                 self.checkpoint()?;
+                if self.has_steering() && step < self.max_steps {
+                    // The user wrote during the last model call: answer that too.
+                    continue;
+                }
                 return Ok(RunResult {
                     text,
                     steps: step + child_steps,
@@ -472,6 +482,10 @@ impl Agent {
                     .messages
                     .push(Message::text("assistant", &plan));
                 self.checkpoint()?;
+                if self.has_steering() && step < self.max_steps {
+                    // New input arrived while planning: revise instead of stopping.
+                    continue;
+                }
                 emit(ProgressEvent::PlanProposed { plan: plan.clone() });
                 return Ok(RunResult {
                     text: plan,

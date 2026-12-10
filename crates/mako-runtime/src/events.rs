@@ -54,6 +54,18 @@ pub enum ProgressEvent {
     PlanProposed {
         plan: String,
     },
+    /// A message sent during the run was queued for the next step.
+    SteeringQueued {
+        text: String,
+    },
+    /// A queued message was added to the conversation.
+    SteeringDelivered {
+        text: String,
+    },
+    /// The run ended before these queued messages could be delivered.
+    SteeringDropped {
+        texts: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -160,6 +172,11 @@ pub enum RuntimeCommand {
     Submit {
         prompt: String,
     },
+    /// Add a message to the active run; delivered at the next step boundary.
+    Steer {
+        run_id: u64,
+        prompt: String,
+    },
     Cancel {
         run_id: u64,
     },
@@ -175,6 +192,7 @@ pub enum RuntimeReply {
     Updated,
     ApprovalSubmitted { accepted: bool },
     Started { run_id: u64 },
+    SteeringQueued,
     CancellationRequested { accepted: bool },
     Snapshot { snapshot: RuntimeSnapshot },
     Stopped,

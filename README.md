@@ -226,7 +226,9 @@ HTTP 429 与 5xx 最多请求三次，使用有上限的 Retry-After/退避；�
 
 多步骤任务中，模型会用 `update_todos` 维护待办清单（TUI 显示 ☐ / ▶ / ☑，清单随会话保存，压缩后不丢失）。`/plan [任务]` 进入计划模式：只能读和搜索，写文件、命令和子代理都被隐藏且在执行前拦截；模型调研后用 `present_plan` 提交计划，`/approve [补充说明]` 批准并开始执行，`/plan off` 退出。设计说明见 [待办清单与计划模式技术方案](docs/todos-plan-mode/04-engineering/technical-design.md)。
 
-`/init [重点]` 让模型调研项目（README、构建清单、CI、已有的 AI 规则文件），生成或改进根目录指令文件：已有 `AGENTS.md`/`CLAUDE.md` 等生效文件时就地改进，否则新建 `AGENTS.md`。写入走正常的权限与审批，成功后自动重新加载。设计说明见 [/init 技术方案](docs/init-command/04-engineering/technical-design.md)。当前不包含 MCP、沙箱或自动 Git 回滚。
+`/init [重点]` 让模型调研项目（README、构建清单、CI、已有的 AI 规则文件），生成或改进根目录指令文件：已有 `AGENTS.md`/`CLAUDE.md` 等生效文件时就地改进，否则新建 `AGENTS.md`。写入走正常的权限与审批，成功后自动重新加载。设计说明见 [/init 技术方案](docs/init-command/04-engineering/technical-design.md)。
+
+任务执行中可以继续输入并按 Enter **插话**：消息在下一步（下一次调用模型前）送达，不中断当前任务；模型已经答完时会多跑一轮来回应。任务被取消或失败时，未送达的插话会放回输入框。`serve` 宿主使用 `steer` 命令。设计说明见 [运行中插话技术方案](docs/mid-run-steering/04-engineering/technical-design.md)。当前不包含 MCP、沙箱或自动 Git 回滚。
 
 ## 结构与扩展
 
