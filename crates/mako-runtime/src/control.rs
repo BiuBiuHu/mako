@@ -29,6 +29,12 @@ impl Inner {
         if let RuntimeEvent::Notice { message } = &event {
             state.snapshot.notice = Some(message.clone());
         }
+        if let RuntimeEvent::Progress {
+            event: ProgressEvent::ContextUsage { usage },
+        } = &event
+        {
+            state.snapshot.context = Some(Arc::new(usage.clone()));
+        }
         state.snapshot.phase = match &event {
             RuntimeEvent::Progress {
                 event: ProgressEvent::StepStarted { .. },
@@ -113,6 +119,7 @@ impl RuntimeHandle {
             permissions: agent.permissions(),
             provider: agent.session.provider.clone(),
             model: agent.session.model.clone(),
+            context: agent.context_usage().ok().map(Arc::new),
             ..RuntimeSnapshot::default()
         };
         let (events, _) = broadcast::channel(256);
@@ -226,6 +233,7 @@ impl RuntimeHandle {
             "请先完成或取消当前任务"
         );
         agent.reload_project()?;
+        state.snapshot.context = agent.context_usage().ok().map(Arc::new);
         self.inner.emit(
             &mut state,
             RuntimeEvent::Notice {
@@ -247,6 +255,7 @@ impl RuntimeHandle {
         );
         agent.new_conversation()?;
         state.snapshot.session_path = agent.session_path();
+        state.snapshot.context = agent.context_usage().ok().map(Arc::new);
         state.snapshot.status = RuntimeStatus::Idle;
         state.snapshot.last_result = None;
         state.snapshot.last_error = None;
@@ -318,6 +327,7 @@ impl RuntimeHandle {
             "任务执行中，请先完成或取消任务再切换模型"
         );
         agent.switch_model(provider, name, model)?;
+        state.snapshot.context = agent.context_usage().ok().map(Arc::new);
         state.snapshot.provider = name.into();
         state.snapshot.model = model.into();
         state.snapshot.status = RuntimeStatus::Idle;
@@ -373,6 +383,10 @@ impl RuntimeHandle {
                     .catch_unwind()
                     .await;
             let mut state = inner.state.lock().unwrap();
+            // Covers /compact, /new-like resets and runs that ended before any model reply.
+            if let Ok(usage) = agent.context_usage() {
+                state.snapshot.context = Some(Arc::new(usage));
+            }
             let outcome = match outcome {
                 Ok(outcome) => outcome,
                 Err(_) => {
@@ -416,6 +430,21 @@ impl RuntimeHandle {
             }
         });
         Ok(run_id)
+    }
+
+    /// Current context usage: computed when idle, otherwise the latest value from the run.
+    pub fn context_usage(&self) -> Result<crate::ContextUsage> {
+        if let Ok(agent) = self.inner.agent.try_lock() {
+            let usage = agent.context_usage()?;
+            let mut state = self.inner.state.lock().unwrap();
+            state.snapshot.context = Some(Arc::new(usage.clone()));
+            self.inner.snapshots.send_replace(state.snapshot.clone());
+            return Ok(usage);
+        }
+        self.snapshot()
+            .context
+            .map(|usage| (*usage).clone())
+            .context("任务执行中，尚无上下文统计；请在模型返回后重试")
     }
 
     /// Queue a message for the active run; it is delivered at the next step boundary.
@@ -534,6 +563,9 @@ impl RuntimeHandle {
             }
             RuntimeCommand::Cancel { run_id } => RuntimeReply::CancellationRequested {
                 accepted: self.cancel(run_id),
+            },
+            RuntimeCommand::Context => RuntimeReply::Context {
+                usage: self.context_usage()?,
             },
             RuntimeCommand::Snapshot => RuntimeReply::Snapshot {
                 snapshot: self.snapshot(),

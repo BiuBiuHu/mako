@@ -3,6 +3,7 @@ mod extensions;
 mod init;
 mod planning;
 mod steering;
+mod usage;
 pub use compaction::CompactionReport;
 use std::sync::Arc;
 use std::{
@@ -10,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub(crate) use steering::{MAX_QUEUED, MAX_STEER_BYTES, Steering};
+pub use usage::{ContextUsage, ToolResultSize};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -187,6 +189,34 @@ impl Agent {
         Ok(())
     }
 
+    /// Tool definitions sent with each request; also used by `/context`.
+    pub(crate) fn tool_definitions(&self) -> Vec<Value> {
+        let mut definitions = if self.approvals.is_some() {
+            self.tools.approval_definitions()
+        } else {
+            self.tools.definitions()
+        };
+        if let Some(allowed) = &self.allowed_tools {
+            definitions.retain(|v| {
+                v["function"]["name"]
+                    .as_str()
+                    .is_some_and(|n| allowed.contains(n))
+            });
+        }
+        if self.depth == 0 {
+            definitions.extend(self.extension_definitions());
+        }
+        if self.plan_mode {
+            definitions.retain(|v| {
+                !self.blocked_by_plan_mode(v["function"]["name"].as_str().unwrap_or_default())
+            });
+        }
+        if self.depth == 0 {
+            definitions.extend(self.planning_definitions());
+        }
+        definitions
+    }
+
     pub async fn run(&mut self, prompt: &str) -> Result<RunResult> {
         self.run_with_control(prompt, &CancellationToken::new(), &|_| {})
             .await
@@ -253,29 +283,7 @@ impl Agent {
             self.checkpoint()?;
             return Ok(result);
         }
-        let mut definitions = if self.approvals.is_some() {
-            self.tools.approval_definitions()
-        } else {
-            self.tools.definitions()
-        };
-        if let Some(allowed) = &self.allowed_tools {
-            definitions.retain(|v| {
-                v["function"]["name"]
-                    .as_str()
-                    .is_some_and(|n| allowed.contains(n))
-            });
-        }
-        if self.depth == 0 {
-            definitions.extend(self.extension_definitions());
-        }
-        if self.plan_mode {
-            definitions.retain(|v| {
-                !self.blocked_by_plan_mode(v["function"]["name"].as_str().unwrap_or_default())
-            });
-        }
-        if self.depth == 0 {
-            definitions.extend(self.planning_definitions());
-        }
+        let definitions = self.tool_definitions();
         if let Some(focus) = compact_focus {
             return self
                 .manual_compact(focus.trim(), &definitions, cancellation, emit)
@@ -292,6 +300,7 @@ impl Agent {
                 compactions += 1;
                 self.compact(&definitions, None, false, cancellation, emit)
                     .await?;
+                self.emit_context_usage(emit);
             }
             let size = serde_json::to_vec(&self.session.messages)?.len()
                 + serde_json::to_vec(&definitions)?.len();
@@ -307,6 +316,7 @@ impl Agent {
                 response = self.provider.complete_with_progress(&self.session.messages, &definitions,&delta) => response?,
             };
             self.record_usage(&completion.usage, self.session.messages.len());
+            self.emit_context_usage(emit);
             let message = completion.message;
             ensure!(
                 message.role == "assistant",

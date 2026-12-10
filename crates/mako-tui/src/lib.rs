@@ -62,6 +62,33 @@ struct View {
     plan_pending: bool,
 }
 
+/// `上下文 23% · 29k/128k`, yellow when nearing compaction, red at the threshold.
+fn context_label(usage: &mako_runtime::ContextUsage) -> (String, Color) {
+    let k = |tokens: usize| {
+        if tokens >= 1000 {
+            format!("{}k", (tokens + 500) / 1000)
+        } else {
+            tokens.to_string()
+        }
+    };
+    let color = if usage.estimated_tokens >= usage.compact_at {
+        Color::Red
+    } else if usage.percent() >= 60 {
+        Color::Yellow
+    } else {
+        Color::Cyan
+    };
+    (
+        format!(
+            "上下文 {}% · {}/{}",
+            usage.percent(),
+            k(usage.estimated_tokens),
+            k(usage.max_tokens)
+        ),
+        color,
+    )
+}
+
 fn todo_text(todos: &[mako_runtime::Todo]) -> String {
     if todos.is_empty() {
         return "待办清单已清空".into();
@@ -213,6 +240,8 @@ impl View {
                     );
                 }
                 ProgressEvent::PlanProposed { .. } => self.plan_pending = true,
+                // Read from the snapshot by the status bar.
+                ProgressEvent::ContextUsage { .. } => {}
                 ProgressEvent::SteeringQueued { .. } => {
                     push(&mut self.tools, "已插话，等待下一步送达".into())
                 }
@@ -420,19 +449,33 @@ impl View {
         } else {
             String::new()
         };
+        let mut second = vec![ratatui::text::Span::raw(format!(
+            "{root} · 写入:{} 命令:{} · {}{elapsed}",
+            permission(snapshot.permissions.write),
+            permission(snapshot.permissions.shell),
+            snapshot.phase
+        ))];
+        if let Some(usage) = &snapshot.context {
+            let (label, color) = context_label(usage);
+            second.push(ratatui::text::Span::raw(" · "));
+            second.push(ratatui::text::Span::styled(
+                label,
+                Style::default().fg(color),
+            ));
+        }
         frame.render_widget(
-            Paragraph::new(format!(
-                "{status}{} · #{} · {title}\n{root} · 写入:{} 命令:{} · {}{elapsed}",
-                if self.plan_mode {
-                    " · 计划模式"
-                } else {
-                    ""
-                },
-                snapshot.run_id,
-                permission(snapshot.permissions.write),
-                permission(snapshot.permissions.shell),
-                snapshot.phase
-            ))
+            Paragraph::new(Text::from(vec![
+                Line::raw(format!(
+                    "{status}{} · #{} · {title}",
+                    if self.plan_mode {
+                        " · 计划模式"
+                    } else {
+                        ""
+                    },
+                    snapshot.run_id,
+                )),
+                Line::from(second),
+            ]))
             .style(Style::default().fg(Color::Cyan))
             .block(Block::bordered().title(" Mako ")),
             areas[0],
@@ -1121,5 +1164,45 @@ mod tests {
                 assert!(rendered.replace(' ', "").contains("修复完成"));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+
+    #[test]
+    fn context_label_rounds_and_warns() {
+        let usage = |estimated| mako_runtime::ContextUsage {
+            estimated_tokens: estimated,
+            max_tokens: 128_000,
+            compact_at: 102_400,
+            ..Default::default()
+        };
+        assert_eq!(
+            context_label(&usage(29_400)),
+            ("上下文 22% · 29k/128k".into(), Color::Cyan)
+        );
+        assert_eq!(context_label(&usage(80_000)).1, Color::Yellow);
+        assert_eq!(context_label(&usage(102_400)).1, Color::Red);
+        assert_eq!(context_label(&usage(900)).0, "上下文 0% · 900/128k");
+    }
+
+    #[test]
+    fn context_popup_lists_largest_results() {
+        let text = commands::context_text(&mako_runtime::ContextUsage {
+            estimated_tokens: 50_000,
+            max_tokens: 100_000,
+            compact_at: 80_000,
+            largest_tool_results: vec![mako_runtime::ToolResultSize {
+                name: "read_file".into(),
+                summary: "Cargo.lock".into(),
+                tokens: 30_000,
+            }],
+            ..Default::default()
+        });
+        assert!(text.contains("50%") && text.contains("还差约 30000"));
+        assert!(text.contains("30000　read_file　Cargo.lock"));
+        assert!(text.contains("估算"));
     }
 }
