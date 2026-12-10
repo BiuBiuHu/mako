@@ -131,6 +131,9 @@ async fn pruning_old_tool_output_is_enough_and_needs_no_summary_call() {
     script.push(text("全部完成"));
     let recorder = Recorder::new(script);
     let mut agent = agent(&recorder, dir.path(), 1500, 10_000_000);
+    // Leave room for the eight recent results plus the todo prompt/tool schema,
+    // while fourteen full results still exceed the automatic compaction threshold.
+    agent.set_max_context_tokens(10_000);
     let (result, events) = run(&mut agent, "读取十四次").await;
     assert_eq!(result.unwrap(), "全部完成");
     let reports = compactions(&events);

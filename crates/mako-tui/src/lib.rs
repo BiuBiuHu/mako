@@ -32,7 +32,7 @@ use std::{
     io::{self, IsTerminal},
     time::Duration,
 };
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Default)]
 struct View {
@@ -425,22 +425,6 @@ impl View {
                 "禁用"
             }
         };
-        let root = snapshot.workspace.to_string_lossy();
-        let max = usize::from(frame.area().width.saturating_sub(48)).max(10);
-        let root = if root.chars().count() > max {
-            format!(
-                "…{}",
-                root.chars()
-                    .rev()
-                    .take(max)
-                    .collect::<String>()
-                    .chars()
-                    .rev()
-                    .collect::<String>()
-            )
-        } else {
-            root.to_string()
-        };
         let elapsed = if snapshot.status == RuntimeStatus::Running {
             format!(
                 " · {}s",
@@ -450,7 +434,7 @@ impl View {
             String::new()
         };
         let mut second = vec![ratatui::text::Span::raw(format!(
-            "{root} · 写入:{} 命令:{} · {}{elapsed}",
+            " · 写入:{} 命令:{} · {}{elapsed}",
             permission(snapshot.permissions.write),
             permission(snapshot.permissions.shell),
             snapshot.phase
@@ -463,6 +447,30 @@ impl View {
                 Style::default().fg(color),
             ));
         }
+        // Reserve the actual status width before shortening the workspace path,
+        // so long paths cannot push the context indicator off the screen.
+        let max = usize::from(areas[0].width.saturating_sub(2))
+            .saturating_sub(Line::from(second.clone()).width());
+        let root = snapshot.workspace.to_string_lossy();
+        let root = if root.width() > max {
+            if max == 0 {
+                String::new()
+            } else {
+                let mut width = 1; // The leading ellipsis.
+                let tail: String = root
+                    .chars()
+                    .rev()
+                    .take_while(|c| {
+                        width += c.width().unwrap_or(0);
+                        width <= max
+                    })
+                    .collect();
+                format!("…{}", tail.chars().rev().collect::<String>())
+            }
+        } else {
+            root.into_owned()
+        };
+        second.insert(0, ratatui::text::Span::raw(root));
         frame.render_widget(
             Paragraph::new(Text::from(vec![
                 Line::raw(format!(
@@ -1170,6 +1178,40 @@ mod tests {
 #[cfg(test)]
 mod context_tests {
     use super::*;
+
+    #[test]
+    fn context_indicator_stays_visible_with_long_workspace_paths() {
+        use ratatui::{Terminal, backend::TestBackend};
+        for root in [
+            "/very/long/workspace".repeat(10),
+            "/项目/很长的工作区".repeat(10),
+        ] {
+            for width in [80, 130] {
+                let snapshot = RuntimeSnapshot {
+                    workspace: root.clone().into(),
+                    approvals_enabled: true,
+                    phase: "完成".into(),
+                    context: Some(std::sync::Arc::new(mako_runtime::ContextUsage {
+                        estimated_tokens: 7000,
+                        max_tokens: 10_000,
+                        compact_at: 8000,
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                };
+                let mut terminal = Terminal::new(TestBackend::new(width, 32)).unwrap();
+                terminal
+                    .draw(|frame| View::default().draw(frame, "fixture", &snapshot))
+                    .unwrap();
+                let buffer = terminal.backend().buffer();
+                let row: String = (0..width).map(|x| buffer[(x, 2)].symbol()).collect();
+                let compact = row.replace(' ', "");
+                assert!(compact.contains("上下文70%·7k/10k"), "{row}");
+                assert!(compact.contains("写入:询问命令:询问"), "{row}");
+                assert!(row.contains('…'), "{row}");
+            }
+        }
+    }
 
     #[test]
     fn context_label_rounds_and_warns() {

@@ -58,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: p1-acceptance-evidence-${{ strategy.job-index }}
+          name: p1-acceptance-evidence-linux
           path: |
             work/planning-acceptance
             work/init-acceptance
