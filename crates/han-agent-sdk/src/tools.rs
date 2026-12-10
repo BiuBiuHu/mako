@@ -451,12 +451,25 @@ impl WorkspaceTools {
             .kill_on_drop(true);
         #[cfg(unix)]
         command.process_group(0);
+        #[cfg(not(windows))]
         let mut child = command.spawn().context("无法启动命令")?;
+        #[cfg(windows)]
+        let mut child = {
+            use process_wrap::tokio::{JobObject, KillOnDrop, TokioCommandWrap};
+            let mut wrapped = TokioCommandWrap::from(command);
+            wrapped.wrap(KillOnDrop).wrap(JobObject);
+            wrapped.spawn().context("无法启动 Windows 命令作业")?
+        };
         #[cfg(unix)]
         let _group = ProcessGroup(child.id().context("进程没有 PID")? as i32);
-        let stdout = child.stdout.take().context("无 stdout")?;
-        let stderr = child.stderr.take().context("无 stderr")?;
-        let work = async { tokio::try_join!(child.wait(), capture(stdout), capture(stderr)) };
+        #[cfg(windows)]
+        let native_child = child.inner_mut();
+        #[cfg(not(windows))]
+        let native_child = &mut child;
+        let stdout = native_child.stdout.take().context("无 stdout")?;
+        let stderr = native_child.stderr.take().context("无 stderr")?;
+        let work =
+            async { tokio::try_join!(native_child.wait(), capture(stdout), capture(stderr)) };
         match tokio::time::timeout(Duration::from_secs(secs), work).await {
             Ok(result) => {
                 let (status, stdout, stderr) = result?;
@@ -467,6 +480,12 @@ impl WorkspaceTools {
             Err(_) => {
                 #[cfg(unix)]
                 _group.kill();
+                #[cfg(windows)]
+                {
+                    let _ = child.start_kill();
+                    let _ = child.inner_mut().kill().await;
+                }
+                #[cfg(not(windows))]
                 let _ = child.kill().await;
                 Ok(
                     json!({"exit_code":null,"timed_out":true,"error":format!("命令超过 {secs} 秒，已终止") }),

@@ -8,7 +8,7 @@
 ## 当前决策
 采用 GitHub 原生 Actions 矩阵与 Releases；macOS ARM64/x64、Linux glibc ARM64/x64、Windows x64 五个平台原生构建。发布压缩包和供安装/更新使用的独立二进制，统一 SHA256SUMS 与 manifest。产品名讨论中，保持 han-agent 命令和配置兼容。
 
-研究了 [cargo-dist](https://axodotdev.github.io/cargo-dist/book/reference/config.html) 和其实验性 [updater](https://axodotdev.github.io/cargo-dist/book/installers/updater.html)。其生成式流水线适合标准开源应用；本项目需要私有仓库、明确草稿验收与主干来源核对，因此保留小型原生流水线。复用 [self-replace](https://docs.rs/self-replace/latest/self_replace/) 处理 Windows 正在运行的程序替换，不自行实现 Windows 文件锁协议。下载遵守 [GitHub Release Assets API](https://docs.github.com/en/rest/releases/assets)。[官方 runner 列表](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 提供所需五种原生机器。
+研究了 [cargo-dist](https://axodotdev.github.io/cargo-dist/book/reference/config.html) 和其实验性 [updater](https://axodotdev.github.io/cargo-dist/book/installers/updater.html)。其生成式流水线适合标准开源应用；本项目需要私有仓库、明确草稿验收与主干来源核对，因此保留小型原生流水线。Windows 子进程采用 [process-wrap 8.2.1](https://docs.rs/process-wrap/8.2.1/process_wrap/) 的 Job Object，保留 Rust 1.85 MSRV（最新 11.1.0 要求 1.88）。通过挂起、关联作业、恢复避免取消后孙进程继续写入；增加超时/取消副作用测试。复用 [self-replace](https://docs.rs/self-replace/latest/self_replace/) 处理 Windows 正在运行的程序替换，不自行实现 Windows 文件锁协议。下载遵守 [GitHub Release Assets API](https://docs.github.com/en/rest/releases/assets)。[官方 runner 列表](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 提供所需五种原生机器。
 
 ## 项目发现与保存点
 单仓库 Cargo workspace（SDK/Runtime/TUI/CLI）；Rust、Cargo、gh 可用。入口 ./han-agent 和 apps/han-agent；CI 为 Rust CI。原分支 main，基线 5c0c991e0baf5603fa3e1e2146a998b39610a339，已 git pull --ff-only 并新建 codex/cli-distribution。保存点 work/checkpoints/cli-distribution/；原有未跟踪 qwen-intro.html 单独备份，保持不变且不提交。无服务端、DB 或生产配置迁移。

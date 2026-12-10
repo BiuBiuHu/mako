@@ -248,3 +248,27 @@ async fn windows_shell_uses_cmd_and_captures_status() {
             .contains("hello")
     );
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_cancel_and_timeout_kill_delayed_descendants() {
+    let (dir, tools) = workspace(false, true);
+    let script = "powershell.exe -NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 2; Set-Content escaped.txt bad\"";
+    let result = call(
+        &tools,
+        "run_command",
+        json!({"command":script,"timeout_secs":1}),
+    )
+    .await;
+    assert_eq!(result["result"]["timed_out"], true);
+    tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+    assert!(!dir.path().join("escaped.txt").exists());
+    let future = call(&tools, "run_command", json!({"command":script}));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(500), future)
+            .await
+            .is_err()
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+    assert!(!dir.path().join("escaped.txt").exists());
+}
