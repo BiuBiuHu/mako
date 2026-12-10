@@ -280,7 +280,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                     "/exit" | "/quit" => break,
                     "/help" => {
                         eprintln!(
-                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/plan [任务] 计划模式，/approve 批准执行；/exit 退出。多行任务请用 run - 从 stdin 读取。"
+                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/plan [任务] 计划模式，/approve 批准执行；/init 生成项目指令；/exit 退出。多行任务请用 run - 从 stdin 读取。"
                         );
                         continue;
                     }

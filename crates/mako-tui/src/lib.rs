@@ -892,7 +892,7 @@ where
                                         text if text.starts_with("/search ")=>{view.search=Some(text[8..].trim().into());view.editor.clear();},
                                         text if text.starts_with('/')=>{
                                             match commands::execute(&runtime,text).await {
-                                                Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill ")||text.starts_with("/compact")||text.starts_with("/plan")||text.starts_with("/approve"){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
+                                                Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill ")||text.starts_with("/compact")||text.starts_with("/plan")||text.starts_with("/approve")||text.starts_with("/init"){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
                                                 Err(error)=>{view.invalidate();push(&mut view.messages,format!("操作未完成：{error}\n\nF3 /key 更新凭证；/model 切换模型；/retry 从实际状态继续。"));},
                                             }
                                         },

@@ -1,5 +1,6 @@
 mod compaction;
 mod extensions;
+mod init;
 mod planning;
 pub use compaction::CompactionReport;
 use std::sync::Arc;
@@ -192,7 +193,10 @@ impl Agent {
         cancellation: &CancellationToken,
         emit: &(dyn Fn(ProgressEvent) + Send + Sync),
     ) -> Result<RunResult> {
-        let result = self.run_inner(prompt, cancellation, emit).await;
+        let result = match self.run_init(prompt, cancellation, emit).await {
+            Some(result) => result,
+            None => self.run_inner(prompt, cancellation, emit).await,
+        };
         if result.is_err() {
             self.checkpoint()?;
         }

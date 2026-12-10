@@ -16,6 +16,8 @@ project/
 
 同一目录按 `AGENTS.override.md` → `AGENTS.md` → `agent.md` → `AGENT.md` → `CLAUDE.md` 选一份；根目录到子目录的文件都标记来源和适用目录。深层指令仅适用于该目录。文件内容作为模型项目上下文，不是修改权限的程序策略。
 
+不想手写时，在 TUI 中执行 `/init [重点]`：模型会调研项目后生成 `AGENTS.md`，或就地改进当前生效的指令文件（例如只有 `CLAUDE.md` 时改的就是它，不会新建 `AGENTS.md` 把它遮住）。写入前会请求审批，完成后自动重新加载。
+
 ```md
 # 项目约定
 使用 cargo fmt、cargo test 验证改动。

@@ -224,7 +224,9 @@ HTTP 429 与 5xx 最多请求三次，使用有上限的 Retry-After/退避；�
 
 `max_steps` 限制模型调用轮数（默认 30）。`max_context_tokens`（默认 128000）是上下文 token 预算：以厂商返回的 `prompt_tokens` 为准、新消息按字节 ÷ 3 估算，达到 80% 时自动压缩（先裁剪旧工具输出，仍超限再由当前模型生成摘要，保留最近约 30% 原文）。压缩前的完整会话归档为 `<会话文件>.compact-N.json`。也可以用 `/compact [重点]` 手动压缩（TUI 与 chat 均可）。每个任务最多自动压缩 3 次；`max_context_bytes` 是最后的字节硬上限，超过时报错。设计说明见 [上下文压缩技术方案](docs/context-compaction/04-engineering/technical-design.md)。
 
-多步骤任务中，模型会用 `update_todos` 维护待办清单（TUI 显示 ☐ / ▶ / ☑，清单随会话保存，压缩后不丢失）。`/plan [任务]` 进入计划模式：只能读和搜索，写文件、命令和子代理都被隐藏且在执行前拦截；模型调研后用 `present_plan` 提交计划，`/approve [补充说明]` 批准并开始执行，`/plan off` 退出。设计说明见 [待办清单与计划模式技术方案](docs/todos-plan-mode/04-engineering/technical-design.md)。当前不包含 MCP、沙箱或自动 Git 回滚。
+多步骤任务中，模型会用 `update_todos` 维护待办清单（TUI 显示 ☐ / ▶ / ☑，清单随会话保存，压缩后不丢失）。`/plan [任务]` 进入计划模式：只能读和搜索，写文件、命令和子代理都被隐藏且在执行前拦截；模型调研后用 `present_plan` 提交计划，`/approve [补充说明]` 批准并开始执行，`/plan off` 退出。设计说明见 [待办清单与计划模式技术方案](docs/todos-plan-mode/04-engineering/technical-design.md)。
+
+`/init [重点]` 让模型调研项目（README、构建清单、CI、已有的 AI 规则文件），生成或改进根目录指令文件：已有 `AGENTS.md`/`CLAUDE.md` 等生效文件时就地改进，否则新建 `AGENTS.md`。写入走正常的权限与审批，成功后自动重新加载。设计说明见 [/init 技术方案](docs/init-command/04-engineering/technical-design.md)。当前不包含 MCP、沙箱或自动 Git 回滚。
 
 ## 结构与扩展
 

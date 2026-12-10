@@ -131,7 +131,7 @@ impl Agent {
     }
 }
 
-fn command_args<'a>(text: &'a str, command: &str) -> Option<&'a str> {
+pub(crate) fn command_args<'a>(text: &'a str, command: &str) -> Option<&'a str> {
     let rest = text.strip_prefix(command)?;
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
 }
