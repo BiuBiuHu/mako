@@ -273,6 +273,26 @@ work/qa-venv/bin/python scripts/acceptance_tui.py --binary ./mako
 
 脚本会在 `work/tui-acceptance/workspace/index.html` 创建页面，保留终端快照与脱敏请求证据。模型响应由本地 fixture 提供，不请求真实厂商 API；Rust 任务循环、文件工具、shell、鼠标/键盘、系统 Keychain 和进程重启均使用真实实现。
 
+P1 功能的 PTY 验收（Linux/macOS，本地 fixture，无需 Key）：
+
+```sh
+for s in planning init steering context approvals workbench; do
+  work/qa-venv/bin/python scripts/acceptance_$s.py --binary target/release/mako
+done
+```
+
+## 真实模型冒烟测试
+
+以上测试都使用假模型。`scripts/smoke_real_model.py` 用 release 二进制调用真实厂商，在临时工作区跑 7 个场景：简单问答、读取文件里的随机口令、找函数定义、精确修改、多步骤待办、计划模式不改文件、`/compact` 归档。硬检查只看实际效果（文件内容、会话结构、归档），模型是否用了 `grep`、待办清单等新能力只记为警告。会产生少量 API 费用。
+
+```sh
+export DASHSCOPE_API_KEY=...        # 或 DEEPSEEK_API_KEY / ZAI_API_KEY / MOONSHOT_API_KEY / MINIMAX_API_KEY
+python3 scripts/smoke_real_model.py --binary target/release/mako --provider qwen [--model ID] [--only read,edit]
+python3 scripts/smoke_real_model.py --binary target/release/mako --self-test   # 只验证脚本本身，不花钱
+```
+
+报告写入 `work/smoke-report.json`；退出码 0 表示全部硬检查通过，1 表示有失败，2 表示缺少 Key 等准备问题。GitHub 上可以手动触发 `Real model smoke test` workflow（需要在仓库 Secrets 中配置对应 Key）。设计说明见 [真实模型冒烟测试技术方案](docs/real-model-smoke/04-engineering/technical-design.md)。
+
 ## 官方接口依据
 
 接口核实日期：2026-12-08。具体模型可用性、计费与配额以各自控制台为准。
