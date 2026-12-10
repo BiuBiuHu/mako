@@ -1,9 +1,9 @@
 # Runtime 子进程 JSONL 协议 v1
 
-`han-agent serve` 是供 MyGo 等本机宿主使用的无界面执行入口。每个子进程有一个 Runtime 和一份会话，API Key 优先通过环境变量传入，也可读取 TUI 在系统凭证库保存的同厂商、同 endpoint 条目。命令与事件使用 UTF-8 JSON，一行一个对象。stdout 仅输出协议，诊断信息使用 stderr。
+`mako serve` 是供 MyGo 等本机宿主使用的无界面执行入口。每个子进程有一个 Runtime 和一份会话，API Key 优先通过环境变量传入，也可读取 TUI 在系统凭证库保存的同厂商、同 endpoint 条目。命令与事件使用 UTF-8 JSON，一行一个对象。stdout 仅输出协议，诊断信息使用 stderr。
 
 ```sh
-han-agent serve --workspace /absolute/path/to/repo --allow-write \
+mako serve --workspace /absolute/path/to/repo --allow-write \
   --session /absolute/path/to/gui.session.json
 ```
 
@@ -99,7 +99,7 @@ han-agent serve --workspace /absolute/path/to/repo --allow-write \
 
 ## MyGo 宿主实现约定
 
-1. Go 使用 `exec.Command` 的参数数组启动 `han-agent serve`，不要拼接 shell 字符串。工作区、预授权权限和会话在启动参数中指定；交互宿主使用 --ask-permissions 并处理审批请求。
+1. Go 使用 `exec.Command` 的参数数组启动 `mako serve`，不要拼接 shell 字符串。工作区、预授权权限和会话在启动参数中指定；交互宿主使用 --ask-permissions 并处理审批请求。
 2. API Key 通过子进程环境变量传入，不放到命令行参数或消息日志里。
 3. stdout 解码、stderr 排空都放在独立 goroutine。使用 `json.Decoder` 或配置足够大行缓冲的 Scanner；默认 Scanner 64 KiB 上限可能截断合法工具结果。
 4. 使用串行写入队列或互斥锁保护 stdin，避免并发 JSON 写入交叉。不要在 MyGo UI 线程阻塞等待模型。
@@ -107,7 +107,7 @@ han-agent serve --workspace /absolute/path/to/repo --allow-write \
 6. 通过 MyGo 主线程调度机制更新 UI。Rust Runtime 不操作 Go UI 状态。
 7. 退出时发送 shutdown，持续读取两条输出流直到进程退出；异常情况下可关闭 stdin，必要时最后终止子进程。重新启动后使用原工作区和 `--session ... --resume` 恢复。
 
-`RuntimeCommand`、`RuntimeReply`、`EventEnvelope` 的 Rust 类型位于 `crates/han-agent-runtime/src/events.rs`，这是协议的代码依据。协议有新增字段时宿主应允许不认识的输出字段；遇到不支持的 protocol_version 应明确拒绝连接。
+`RuntimeCommand`、`RuntimeReply`、`EventEnvelope` 的 Rust 类型位于 `crates/mako-runtime/src/events.rs`，这是协议的代码依据。协议有新增字段时宿主应允许不认识的输出字段；遇到不支持的 protocol_version 应明确拒绝连接。
 
 ## 模型身份兼容性
 

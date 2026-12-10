@@ -1,13 +1,13 @@
 #!/bin/sh
 # Release bootstrap: curl/tar are not build tools; no Rust, Cargo or Python is used.
 set -eu
-HAN_AGENT_VERSION=${HAN_AGENT_VERSION:-latest}
-HAN_AGENT_INSTALL_DIR=${HAN_AGENT_INSTALL_DIR:-"$HOME/.local/bin"}
+MAKO_VERSION=${MAKO_VERSION:-${HAN_AGENT_VERSION:-latest}}
+MAKO_INSTALL_DIR=${MAKO_INSTALL_DIR:-${HAN_AGENT_INSTALL_DIR:-"$HOME/.local/bin"}}
 repo=BiuBiuHu/codingAgent
 fail() { echo "安装失败：$*" >&2; exit 1; }
-case "$HAN_AGENT_VERSION" in
+case "$MAKO_VERSION" in
   latest) release_path=latest/download; release_tag= ;;
-  *) release_tag=v${HAN_AGENT_VERSION#v}
+  *) release_tag=v${MAKO_VERSION#v}
      printf '%s\n' "$release_tag" | LC_ALL=C grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail '版本须为 0.4.0 形式'
      release_path=download/$release_tag ;;
 esac
@@ -22,9 +22,9 @@ command -v curl >/dev/null || fail '需要 curl'
 if command -v sha256sum >/dev/null; then hash_tool=sha256sum
 elif command -v shasum >/dev/null; then hash_tool=shasum
 else fail '需要 sha256sum 或 shasum'; fi
-mkdir -p "$HAN_AGENT_INSTALL_DIR"
-[ ! -L "$HAN_AGENT_INSTALL_DIR/han-agent" ] || fail '目标是符号链接，请改用其他安装目录'
-stage=$(mktemp -d "$HAN_AGENT_INSTALL_DIR/.han-agent-install.XXXXXXXX")
+mkdir -p "$MAKO_INSTALL_DIR"
+[ ! -L "$MAKO_INSTALL_DIR/mako" ] || fail '目标是符号链接，请改用其他安装目录'
+stage=$(mktemp -d "$MAKO_INSTALL_DIR/.mako-install.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 fetch() {
   fetch_name=$1
@@ -40,7 +40,7 @@ fetch() {
   fi
   fail '无法下载。私有仓库需要先安装 GitHub CLI 并 gh auth login，或在浏览器下载包；公开仓库请检查网络/版本'
 }
-asset=han-agent-$target.bin
+asset=mako-$target.bin
 fetch SHA256SUMS
 fetch "$asset"
 expected=$(awk -v name="$asset" '$2 == name && NF == 2 {print $1}' "$stage/SHA256SUMS")
@@ -51,19 +51,19 @@ else actual=$(shasum -a 256 "$stage/$asset" | awk '{print $1}'); fi
 [ "$actual" = "$expected" ] || fail 'SHA-256 不匹配，旧程序保持不变'
 chmod 755 "$stage/$asset"
 installed_version=$("$stage/$asset" --version) || fail '程序无法运行，请检查操作系统版本和 glibc；旧程序保持不变'
-case "$installed_version" in 'han-agent '[0-9]*.[0-9]*.[0-9]*) ;; *) fail '包中的程序无效';; esac
+case "$installed_version" in 'mako '[0-9]*.[0-9]*.[0-9]*) ;; *) fail '包中的程序无效';; esac
 if [ -n "$release_tag" ]; then
-  [ "$installed_version" = "han-agent ${release_tag#v}" ] || fail '程序版本与下载版本不符'
+  [ "$installed_version" = "mako ${release_tag#v}" ] || fail '程序版本与下载版本不符'
 fi
-mv -f "$stage/$asset" "$HAN_AGENT_INSTALL_DIR/han-agent"
-printf '已安装 %s → %s/han-agent\n' "$installed_version" "$HAN_AGENT_INSTALL_DIR"
-case ":$PATH:" in *":$HAN_AGENT_INSTALL_DIR:"*) ;; *)
-  if [ "${HAN_AGENT_NO_MODIFY_PATH:-0}" != 1 ] && [ "$HAN_AGENT_INSTALL_DIR" = "$HOME/.local/bin" ]; then
+mv -f "$stage/$asset" "$MAKO_INSTALL_DIR/mako"
+printf '已安装 %s → %s/mako\n' "$installed_version" "$MAKO_INSTALL_DIR"
+case ":$PATH:" in *":$MAKO_INSTALL_DIR:"*) ;; *)
+  if [ "${MAKO_NO_MODIFY_PATH:-${HAN_AGENT_NO_MODIFY_PATH:-0}}" != 1 ] && [ "$MAKO_INSTALL_DIR" = "$HOME/.local/bin" ]; then
     case "${SHELL:-}" in */zsh) profile=$HOME/.zshrc ;; */bash) profile=$HOME/.bashrc ;; *) profile=$HOME/.profile ;; esac
     line='export PATH="$HOME/.local/bin:$PATH"'
-    if ! grep -Fqx "$line" "$profile" 2>/dev/null; then printf '\n# Han Agent\n%s\n' "$line" >> "$profile"; fi
+    if ! grep -Fqx "$line" "$profile" 2>/dev/null; then printf '\n# Mako\n%s\n' "$line" >> "$profile"; fi
     printf '已配置 %s；新终端生效。\n' "$profile"
   fi
-  printf '当前终端可执行：export PATH="%s:$PATH"\n' "$HAN_AGENT_INSTALL_DIR"
+  printf '当前终端可执行：export PATH="%s:$PATH"\n' "$MAKO_INSTALL_DIR"
 ;; esac
-printf '启动：han-agent\n升级：han-agent update\n检查：han-agent update --check\n'
+printf '启动：mako\n升级：mako update\n检查：mako update --check\n'

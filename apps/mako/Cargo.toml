@@ -1,0 +1,43 @@
+[package]
+name = "mako"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "CLI and TUI launcher for Mako"
+
+[features]
+default = ["tui"]
+tui = ["dep:mako-tui"]
+
+[dependencies]
+mako-sdk.workspace = true
+mako-runtime.workspace = true
+mako-tui = { workspace = true, optional = true }
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+futures-util.workspace = true
+tokio-util = { workspace = true, features = ["codec"] }
+tokio = { workspace = true, features = ["io-std", "signal"] }
+toml.workspace = true
+
+reqwest.workspace = true
+sha2 = "0.10"
+semver = "1"
+self-replace = "1.5"
+tempfile.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["sync-secret-service", "crypto-rust", "vendored"] }

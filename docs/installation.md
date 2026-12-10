@@ -37,26 +37,30 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/BiuBiuHu/codingAgent/re
 irm https://github.com/BiuBiuHu/codingAgent/releases/latest/download/install.ps1 | iex
 ```
 
+## 名称兼容
+
+正式命令为 `mako`；源码启动脚本 `./han-agent` 会转发到 `./mako`。旧版 `.han-agent/` 项目配置、模型偏好、会话与系统凭证保留；新项目使用 `.mako/`。旧 HAN_AGENT_INSTALL_DIR / HAN_AGENT_VERSION / HAN_AGENT_NO_MODIFY_PATH 安装变量继续兼容，新的 MAKO_* 优先。仓库地址没有改名。
+
 ## 启动与升级
 
 重新打开终端后执行：
 
 ```sh
-han-agent                 # 直接进入 TUI
-han-agent tui --workspace /path/to/project
-han-agent --version
-han-agent update --check   # 仅显示本地和发布版本
-han-agent update           # 校验并升级当前二进制，无需编译
-han-agent update --version 0.4.0 --force  # 固定版本/重装/显式回滚
+mako                 # 直接进入 TUI
+mako tui --workspace /path/to/project
+mako --version
+mako update --check   # 仅显示本地和发布版本
+mako update           # 校验并升级当前二进制，无需编译
+mako update --version 0.4.0 --force  # 固定版本/重装/显式回滚
 ```
 
 更新不会删除会话、模型偏好或系统凭证。下载失败、摘要不符、目标不支持、版本无法启动时保留当前程序。当前版本相同不会重复下载，低版本需要 `--force`。不要从源码构建目录使用 update，建议更新安装目录中的副本；包管理器安装的程序应由对应管理器更新。安装器可重复运行以更新；Windows 程序运行中请优先使用内置 update，或退出程序后再重装。
 
-Unix 默认安装到 `~/.local/bin`；缺少 PATH 时为 zsh/bash/其它 shell 的 `.zshrc`/`.bashrc`/`.profile` 增加一行，当前终端需重新加载；自定义目录只显示 PATH 指引。Windows 默认 `%LOCALAPPDATA%\HanAgent\bin`，加入用户 PATH 和安装器当前 PowerShell 的 PATH。无需管理员权限。
+Unix 默认安装到 `~/.local/bin`；缺少 PATH 时为 zsh/bash/其它 shell 的 `.zshrc`/`.bashrc`/`.profile` 增加一行，当前终端需重新加载；自定义目录只显示 PATH 指引。Windows 默认 `%LOCALAPPDATA%\Mako\bin`，加入用户 PATH 和安装器当前 PowerShell 的 PATH。无需管理员权限。
 
 ```sh
-HAN_AGENT_INSTALL_DIR="$HOME/tools/bin" sh install.sh
-HAN_AGENT_VERSION=0.4.0 HAN_AGENT_NO_MODIFY_PATH=1 sh install.sh
+MAKO_INSTALL_DIR="$HOME/tools/bin" sh install.sh
+MAKO_VERSION=0.4.0 MAKO_NO_MODIFY_PATH=1 sh install.sh
 ```
 
 ```powershell
@@ -81,4 +85,4 @@ Release 的 `.tar.gz` / `.zip` 包含二进制、LICENSE 和 README；`.bin` / `
 
 ## 卸载
 
-删除安装目录中的 `han-agent`（Windows 为 `han-agent.exe`），并按需移除安装器增加的 PATH 项。项目 `.han-agent/` 会话和系统凭证默认保留，由用户决定是否清理。
+删除安装目录中的 `mako`（Windows 为 `mako.exe`），并按需移除安装器增加的 PATH 项。项目 `.mako/` 会话和系统凭证默认保留，由用户决定是否清理。

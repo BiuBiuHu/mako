@@ -1,4 +1,4 @@
-# Han Agent 0.4.0 发布方案
+# Mako 0.4.0 发布方案
 
 ## 版本历史与授权
 | 方案 | 日期 | 环境 | 状态 | 来源与范围 |
@@ -6,6 +6,8 @@
 | v1 | 2026-12-10 | GitHub Actions preview artifacts → GitHub Release production | approved（范围），候选待冻结 | 用户“把 GitHub Release、跨平台预编译包、一键安装和升级流程都补齐，让别人不用装 Rust 就能用，按照 opc-skills 推进” |
 
 上述指令授权实现、测试、合并和发布此 CLI 功能，不授权修改仓库可见性、添加付费签名服务、发布 GUI 或文章。Preview 为 PR 精确提交生成的 CI artifact；Production 为合并 main 后精确提交构建的 draft，同一草稿验收通过后发布。候选变更需重新技术评审并更新本记录；已有同范围实施发布授权不重复询问。
+
+用户补充授权：2026-12-10“好，就用Mako”，同次候选统一品牌/命令/包名/目录并保留旧项目配置和凭证兼容；仓库 URL 与私有权限不变。
 
 版本：已有源码 0.3.0，尚无正式 Release；新增完整分发场景，因此目标 MINOR 0.4.0。Cargo workspace/path version、lock、tag、manifest、--version 一致；不做 1.0 稳定承诺。现有协议/项目配置/模型 Key 兼容，无数据迁移。
 

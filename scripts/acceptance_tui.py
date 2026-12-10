@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """macOS PTY acceptance using real native Keychain, tools and files, with a local model fixture.
 
-Run: work/qa-venv/bin/python scripts/acceptance_tui.py --binary dist/han-agent
+Run: work/qa-venv/bin/python scripts/acceptance_tui.py --binary dist/mako
 Requires pyte, a terminal-emulation library. No real model credentials or paid requests.
 """
 import argparse
@@ -33,9 +33,9 @@ PROVIDER_A, PROVIDER_B = f"acceptance-a-{RUN}", f"acceptance-b-{RUN}"
 KEY_A, KEY_B, KEY_UPDATED = "fixture-key-a", "fixture-key-b", "fixture-key-updated"
 REQUESTS = []
 HTML = '''<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Han Agent TUI acceptance</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mako TUI acceptance</title>
 <style>body{font:16px system-ui;background:#101b2c;color:#ecf4ff;padding:8vw}main{max-width:840px;margin:auto}h1{font-size:clamp(2rem,6vw,4rem)}article{border:1px solid #516884;border-radius:18px;padding:24px}button{background:#75dbc8;border:0;border-radius:8px;padding:14px}</style></head>
-<body><main><p>HAN AGENT · WORKSPACE ACCEPTANCE</p><h1>从终端到网页</h1><article><h2>文件已经实际创建</h2><p>此页面由真实 Rust 工具调用写入；测试模型响应来自本地 fixture。</p><button onclick="this.textContent='交互已验证'">测试交互</button></article></main></body></html>'''
+<body><main><p>MAKO · WORKSPACE ACCEPTANCE</p><h1>从终端到网页</h1><article><h2>文件已经实际创建</h2><p>此页面由真实 Rust 工具调用写入；测试模型响应来自本地 fixture。</p><button onclick="this.textContent='交互已验证'">测试交互</button></article></main></body></html>'''
 
 
 def call(identifier, name, arguments):
@@ -67,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
         elif body["model"] == "fixture-model-a":
             assert key == f"Bearer {KEY_A}"
             if body["messages"][-1]["role"] == "user":
-                command = shlex.quote(sys.executable) + " -c " + shlex.quote("from pathlib import Path; from html.parser import HTMLParser; text=Path('index.html').read_text(); HTMLParser().feed(text); assert '<title>Han Agent TUI acceptance</title>' in text; print('HTML_VALID')")
+                command = shlex.quote(sys.executable) + " -c " + shlex.quote("from pathlib import Path; from html.parser import HTMLParser; text=Path('index.html').read_text(); HTMLParser().feed(text); assert '<title>Mako TUI acceptance</title>' in text; print('HTML_VALID')")
                 tools = [call("write-html", "write_file", {"path": "index.html", "content": HTML})]
                 tools += [call(f"inspect-{i}", "read_file", {"path": "index.html"}) for i in range(10)]
                 tools += [call("check-html", "run_command", {"command": command})]
@@ -179,7 +179,7 @@ class Terminal:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", default=str(ROOT / "dist/han-agent"))
+    parser.add_argument("--binary", default=str(ROOT / "dist/mako"))
     args = parser.parse_args()
     server = Server(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

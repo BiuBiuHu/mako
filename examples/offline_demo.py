@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", help="已构建的 han-agent 路径；默认使用 cargo run")
+    parser.add_argument("--binary", help="已构建的 mako 路径；默认使用 cargo run")
     args = parser.parse_args()
     project = Path(__file__).resolve().parents[1]
     events = []

@@ -1,0 +1,1025 @@
+//! Terminal frontend. All execution is delegated to mako-runtime.
+mod approvals;
+mod commands;
+mod credentials;
+mod editor;
+mod models;
+mod tool_output;
+use anyhow::{Result, ensure};
+pub use credentials::prompt_api_key_persisted;
+use crossterm::{
+    event::{
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind,
+    },
+    execute,
+};
+use mako_runtime::{
+    ApprovalDecision, EventEnvelope, ProgressEvent, RuntimeEvent, RuntimeHandle, RuntimeSnapshot,
+    RuntimeStatus,
+};
+pub use models::{ModelPreset, select_model};
+use ratatui::{
+    Frame,
+    layout::{Constraint, Layout},
+    style::{Color, Style},
+    text::{Line, Text},
+    widgets::{Block, Borders, Paragraph},
+};
+use std::{
+    collections::VecDeque,
+    future::Future,
+    io::{self, IsTerminal},
+    time::Duration,
+};
+use unicode_width::UnicodeWidthChar;
+
+#[derive(Default)]
+struct View {
+    approval: approvals::ApprovalView,
+    last_sequence: u64,
+    editor: editor::Editor,
+    started: Option<std::time::Instant>,
+    show_tools: bool,
+    popup: Option<String>,
+    popup_scroll: usize,
+    details: VecDeque<String>,
+    search: Option<String>,
+    light: bool,
+    last_prompt: Option<String>,
+    partial: String,
+    messages: VecDeque<String>,
+    tools: VecDeque<String>,
+    scroll: usize,
+    scroll_max: usize,
+    tool_scroll: usize,
+    tool_scroll_max: usize,
+    tool_column: u16,
+    tools_focused: bool,
+    rendered: Option<(u16, Vec<Line<'static>>)>,
+    anchor: Option<(u16, usize)>,
+}
+
+fn push(queue: &mut VecDeque<String>, value: String) {
+    let mut characters = value
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'));
+    let mut value: String = characters.by_ref().take(64_000).collect();
+    if characters.next().is_some() {
+        value.push_str("\n[界面显示已截断]");
+    }
+    queue.push_back(value);
+    while queue.len() > 200 {
+        queue.pop_front();
+    }
+}
+
+impl View {
+    fn insert(&mut self, text: &str) {
+        self.editor.insert(text);
+    }
+    fn invalidate(&mut self) {
+        if let Some((width, lines)) = self.rendered.take() {
+            if self.scroll > 0 {
+                self.anchor = Some((width, lines.len()));
+            }
+        }
+    }
+    fn event(&mut self, event: EventEnvelope) {
+        if event.sequence <= self.last_sequence {
+            return;
+        }
+        self.last_sequence = event.sequence;
+        // Invalidate the Markdown cache only when messages change below.
+        if !matches!(&event.event, RuntimeEvent::Progress { .. }) {
+            if let Some((width, lines)) = self.rendered.take() {
+                if self.scroll > 0 {
+                    self.anchor = Some((width, lines.len()));
+                }
+            }
+        }
+        match event.event {
+            RuntimeEvent::Notice { message } => push(&mut self.messages, message),
+            RuntimeEvent::SessionReset => {
+                self.messages.clear();
+                self.tools.clear();
+                self.scroll = 0;
+                push(
+                    &mut self.messages,
+                    "已开始新会话；旧会话文件保持不变。".into(),
+                );
+            }
+            RuntimeEvent::ModelChanged { provider, model } => push(
+                &mut self.messages,
+                format!("已切换模型：{provider}/{model}；保留对话上下文。"),
+            ),
+            RuntimeEvent::Started { prompt } => {
+                self.started = Some(std::time::Instant::now());
+                self.last_prompt = Some(prompt.clone());
+                push(&mut self.messages, format!("### 你\n\n{prompt}"));
+            }
+            RuntimeEvent::Progress { event } => match event {
+                ProgressEvent::ModelTextDelta { text } => {
+                    self.invalidate();
+                    if self.partial.chars().count() < 64000 {
+                        self.partial.extend(
+                            text.chars()
+                                .take(64000usize.saturating_sub(self.partial.chars().count())),
+                        );
+                    }
+                }
+                ProgressEvent::SubagentStarted { name } => {
+                    self.invalidate();
+                    push(
+                        &mut self.messages,
+                        format!("### 子代理 · {name}\n\n执行中…"),
+                    );
+                }
+                ProgressEvent::SubagentFinished { name, success } => {
+                    self.invalidate();
+                    push(
+                        &mut self.messages,
+                        format!(
+                            "子代理 {name}：{}",
+                            if success { "完成" } else { "失败 / 取消" }
+                        ),
+                    );
+                }
+                ProgressEvent::ApprovalRequested { request } => {
+                    push(&mut self.tools, format!("等待审批：{}", request.tool_name))
+                }
+                ProgressEvent::ApprovalResolved { decision, .. } => push(
+                    &mut self.tools,
+                    format!(
+                        "审批结果：{}",
+                        match decision {
+                            Some(ApprovalDecision::AllowOnce) => "仅本次允许",
+                            Some(ApprovalDecision::AllowSession) => "本次会话允许同类操作",
+                            Some(ApprovalDecision::Deny) => "拒绝",
+                            None => "已取消",
+                        }
+                    ),
+                ),
+                ProgressEvent::StepStarted { step } => {
+                    if !self.partial.is_empty() {
+                        self.invalidate();
+                        push(&mut self.messages, std::mem::take(&mut self.partial));
+                    }
+                    push(&mut self.tools, format!("第 {step} 轮模型调用"))
+                }
+                ProgressEvent::ToolStarted {
+                    name, arguments, ..
+                } => {
+                    self.invalidate();
+                    let args: serde_json::Value =
+                        serde_json::from_str(&arguments).unwrap_or_default();
+                    let description = if let Some(command) = args["command"].as_str() {
+                        format!("\n\n```sh\n{command}\n```")
+                    } else if let Some(path) = args["path"].as_str() {
+                        format!(" · `{path}`")
+                    } else {
+                        String::new()
+                    };
+                    push(&mut self.messages, format!("操作：`{name}`{description}"));
+                    push(&mut self.tools, format!("▶ {name}"))
+                }
+                ProgressEvent::ToolFinished { name, result, .. } => {
+                    let (ok, text) = tool_output::result_text(&name, &result);
+                    self.invalidate();
+                    push(&mut self.details, text.clone());
+                    let visible = text.lines().take(14).collect::<Vec<_>>().join("\n");
+                    push(
+                        &mut self.messages,
+                        if text.lines().count() > 14 {
+                            format!("{visible}\n\n[F5 查看完整工具结果]")
+                        } else {
+                            visible
+                        },
+                    );
+                    push(
+                        &mut self.tools,
+                        format!("{name}: {}", if ok { "成功" } else { "失败 / 已拒绝" }),
+                    );
+                }
+            },
+            RuntimeEvent::Completed { result } => {
+                self.partial.clear();
+                push(
+                    &mut self.messages,
+                    format!("### Mako · {} 轮\n\n{}", result.steps, result.text),
+                );
+            }
+            RuntimeEvent::Failed { error } => {
+                if !self.partial.is_empty() {
+                    push(
+                        &mut self.messages,
+                        format!("未完成输出：\n{}", std::mem::take(&mut self.partial)),
+                    );
+                }
+                push(
+                    &mut self.messages,
+                    format!(
+                        "错误：{error}\n\nF3 /key 更新凭证 · F2 /model 换模型 · /retry 从实际状态继续"
+                    ),
+                );
+            }
+            RuntimeEvent::Cancelled => {
+                self.partial.clear();
+                push(
+                    &mut self.messages,
+                    "任务已取消；已完成的操作不会回滚。".into(),
+                )
+            }
+            RuntimeEvent::Closed => {}
+        }
+    }
+
+    fn scroll_by(&mut self, up: bool, amount: usize, tools: bool) {
+        let (offset, max) = if tools {
+            (&mut self.tool_scroll, self.tool_scroll_max)
+        } else {
+            (&mut self.scroll, self.scroll_max)
+        };
+        *offset = if up {
+            offset.saturating_add(amount).min(max)
+        } else {
+            offset.saturating_sub(amount)
+        };
+    }
+
+    fn draw(&mut self, frame: &mut Frame, title: &str, snapshot: &RuntimeSnapshot) {
+        if let Some(request) = &snapshot.pending_approval {
+            frame.render_widget(ratatui::widgets::Clear, frame.area());
+            self.approval.draw(frame, request);
+            return;
+        }
+        if let Some(body) = &self.popup {
+            frame.render_widget(ratatui::widgets::Clear, frame.area());
+            let area = frame.area();
+            let lines = wrapped(body, area.width.saturating_sub(2).into());
+            let height = usize::from(area.height.saturating_sub(2));
+            self.popup_scroll = self.popup_scroll.min(lines.len().saturating_sub(height));
+            frame.render_widget(
+                Paragraph::new(Text::from(
+                    lines
+                        .into_iter()
+                        .skip(self.popup_scroll)
+                        .take(height)
+                        .collect::<Vec<_>>(),
+                ))
+                .block(Block::bordered().title(" 详情 · Esc 关闭 · PgUp/PgDn/滚轮 ")),
+                area,
+            );
+            return;
+        }
+        if self.light {
+            frame.render_widget(
+                Block::default().style(Style::default().fg(Color::Black).bg(Color::White)),
+                frame.area(),
+            );
+        }
+        let areas = Layout::vertical([
+            Constraint::Length(4),
+            Constraint::Min(1),
+            Constraint::Length((self.editor.lines() as u16 + 2).clamp(3, 8)),
+            Constraint::Length(1),
+        ])
+        .split(frame.area());
+        let status = if snapshot.pending_approval.is_some() {
+            "等待权限审批"
+        } else {
+            match snapshot.status {
+                RuntimeStatus::Idle => "就绪",
+                RuntimeStatus::Running => "执行中",
+                RuntimeStatus::Completed => "已完成",
+                RuntimeStatus::Failed => "失败",
+                RuntimeStatus::Cancelled => "已取消",
+                RuntimeStatus::Closed => "已关闭",
+            }
+        };
+        let permission = |allowed| {
+            if allowed {
+                "已授权"
+            } else if snapshot.approvals_enabled {
+                "询问"
+            } else {
+                "禁用"
+            }
+        };
+        let root = snapshot.workspace.to_string_lossy();
+        let max = usize::from(frame.area().width.saturating_sub(48)).max(10);
+        let root = if root.chars().count() > max {
+            format!(
+                "…{}",
+                root.chars()
+                    .rev()
+                    .take(max)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect::<String>()
+            )
+        } else {
+            root.to_string()
+        };
+        let elapsed = if snapshot.status == RuntimeStatus::Running {
+            format!(
+                " · {}s",
+                self.started.map(|s| s.elapsed().as_secs()).unwrap_or(0)
+            )
+        } else {
+            String::new()
+        };
+        frame.render_widget(
+            Paragraph::new(format!(
+                "{status} · #{} · {title}\n{root} · 写入:{} 命令:{} · {}{elapsed}",
+                snapshot.run_id,
+                permission(snapshot.permissions.write),
+                permission(snapshot.permissions.shell),
+                snapshot.phase
+            ))
+            .style(Style::default().fg(Color::Cyan))
+            .block(Block::bordered().title(" Mako ")),
+            areas[0],
+        );
+        let panels = Layout::horizontal(if self.show_tools && frame.area().width >= 110 {
+            [Constraint::Percentage(72), Constraint::Percentage(28)]
+        } else {
+            [Constraint::Percentage(100), Constraint::Length(0)]
+        })
+        .split(areas[1]);
+        self.tool_column = panels[1].x;
+        if panels[1].width == 0 {
+            self.tools_focused = false;
+        }
+        let width = panels[0].width.saturating_sub(2);
+        if self
+            .rendered
+            .as_ref()
+            .is_none_or(|(cached, _)| *cached != width)
+        {
+            self.rendered = Some((
+                width,
+                render_conversation(&self.messages, &self.partial, usize::from(width)),
+            ));
+            if let Some((old_width, old_length)) = self.anchor.take() {
+                if old_width == width && self.scroll > 0 {
+                    self.scroll = self.scroll.saturating_add(
+                        self.rendered
+                            .as_ref()
+                            .unwrap()
+                            .1
+                            .len()
+                            .saturating_sub(old_length),
+                    );
+                }
+            }
+        }
+        if let Some(query) = self.search.take() {
+            let lines = &self.rendered.as_ref().unwrap().1;
+            if let Some(index) = lines.iter().position(|line| {
+                line.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+                    .to_lowercase()
+                    .contains(&query.to_lowercase())
+            }) {
+                self.scroll = lines
+                    .len()
+                    .saturating_sub(index + usize::from(panels[0].height.saturating_sub(2)) / 2);
+            } else {
+                push(&mut self.tools, format!("未找到：{query}"));
+            }
+        }
+        let lines = &self.rendered.as_ref().unwrap().1;
+        self.scroll_max = lines
+            .len()
+            .saturating_sub(usize::from(panels[0].height.saturating_sub(2)));
+        self.scroll = self.scroll.min(self.scroll_max);
+        let label = if self.scroll == 0 {
+            if self.tools_focused {
+                " 对话 "
+            } else {
+                " 对话 · 最新 · 焦点 "
+            }
+        } else {
+            " 对话 · 阅读历史，End 返回最新 "
+        };
+        render_lines(frame, panels[0], label, lines, self.scroll);
+        let logs = self.tools.iter().cloned().collect::<Vec<_>>().join("\n");
+        let log_lines = wrapped(&logs, usize::from(panels[1].width.saturating_sub(2)));
+        self.tool_scroll_max = log_lines
+            .len()
+            .saturating_sub(usize::from(panels[1].height.saturating_sub(2)));
+        self.tool_scroll = self.tool_scroll.min(self.tool_scroll_max);
+        if panels[1].width > 0 {
+            render_lines(
+                frame,
+                panels[1],
+                if self.tools_focused {
+                    " 执行记录 · 焦点 "
+                } else {
+                    " 执行记录 "
+                },
+                &log_lines,
+                self.tool_scroll,
+            );
+        }
+        self.editor
+            .draw(frame, areas[2], snapshot.status == RuntimeStatus::Running);
+        frame.render_widget(
+            Paragraph::new(
+                "Enter 发送 · Ctrl+Q 退出 · F2 模型 · F3 Key · F4 日志 · PgUp/PgDn · Ctrl+End 最新",
+            ),
+            areas[3],
+        );
+        let text = self.editor.text();
+        if text.starts_with('/') && !text.contains(' ') && frame.area().height >= 20 {
+            let names = commands::NAMES
+                .iter()
+                .filter(|name| name.starts_with(text.as_str()))
+                .copied()
+                .collect::<Vec<_>>()
+                .join("  ");
+            if !names.is_empty() {
+                let area = ratatui::layout::Rect::new(
+                    areas[2].x,
+                    areas[2].y.saturating_sub(3),
+                    areas[2].width,
+                    3,
+                );
+                frame.render_widget(ratatui::widgets::Clear, area);
+                frame.render_widget(
+                    Paragraph::new(names)
+                        .wrap(ratatui::widgets::Wrap { trim: false })
+                        .block(Block::bordered().title(" 命令 · Tab 补全 · F1 完整列表 ")),
+                    area,
+                );
+            }
+        }
+    }
+}
+
+fn render_conversation(
+    messages: &VecDeque<String>,
+    partial: &str,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    for message in messages {
+        lines.extend(wrap_styled(markdown(message), width));
+        lines.push(Line::raw(""));
+    }
+    if !partial.is_empty() {
+        lines.extend(wrap_styled(
+            markdown(&format!("### Mako · 生成中\n\n{partial}")),
+            width,
+        ));
+    }
+    lines
+}
+
+fn wrapped(text: &str, width: usize) -> Vec<Line<'static>> {
+    wrap_styled(Text::raw(text), width)
+}
+
+// Reuse the library parser/styles, adapting its source-like code framing.
+fn markdown(source: &str) -> Text<'_> {
+    let mut text = tui_markdown::from_str(source);
+    let mut code = false;
+    for line in &mut text.lines {
+        if let Some(first) = line.spans.first_mut() {
+            if let Some(language) = first.content.strip_prefix("```") {
+                let label = if code {
+                    "└────────────────".to_owned()
+                } else {
+                    format!(
+                        "┌ {}",
+                        if language.is_empty() {
+                            "code"
+                        } else {
+                            language
+                        }
+                    )
+                };
+                *line = Line::styled(label, Style::default().fg(Color::DarkGray));
+                code = !code;
+            } else if !code && first.content.trim().chars().all(|c| c == '#') {
+                first.content = "".into();
+            }
+        }
+        if code {
+            line.style = line.style.fg(Color::White).bg(Color::Rgb(25, 29, 37));
+        }
+    }
+    text
+}
+
+// Wrap the mature Markdown renderer's styled spans without dropping CJK widths or styles.
+fn wrap_styled(text: Text<'_>, width: usize) -> Vec<Line<'static>> {
+    use ratatui::text::Span;
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    for source in text.lines {
+        let mut spans: Vec<Span<'static>> = vec![];
+        let mut columns = 0;
+        for span in source.spans {
+            let style = source.style.patch(span.style);
+            for character in span.content.chars() {
+                let character = if character.is_control() {
+                    ' '
+                } else {
+                    character
+                };
+                let size = character.width().unwrap_or(0);
+                if columns + size > width && !spans.is_empty() {
+                    lines.push(Line::from(std::mem::take(&mut spans)));
+                    columns = 0;
+                }
+                if let Some(last) = spans.last_mut().filter(|s| s.style == style) {
+                    last.content.to_mut().push(character);
+                } else {
+                    spans.push(Span::styled(character.to_string(), style));
+                }
+                columns += size;
+            }
+        }
+        lines.push(Line::from(spans));
+    }
+    lines
+}
+
+fn render_lines(
+    frame: &mut Frame,
+    area: ratatui::layout::Rect,
+    title: &str,
+    lines: &[Line<'static>],
+    offset: usize,
+) {
+    let block = Block::default().borders(Borders::ALL).title(title);
+    let height = usize::from(block.inner(area).height);
+    let start = lines.len().saturating_sub(height).saturating_sub(offset);
+    let visible: Vec<_> = lines.iter().skip(start).take(height).cloned().collect();
+    frame.render_widget(Paragraph::new(Text::from(visible)).block(block), area);
+}
+
+pub(crate) async fn read_terminal_event() -> io::Result<Event> {
+    loop {
+        if crossterm::event::poll(Duration::ZERO)? {
+            return crossterm::event::read();
+        }
+        tokio::time::sleep(Duration::from_millis(16)).await;
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum SettingsKind {
+    Model,
+    Credential,
+}
+
+struct Restore;
+impl Drop for Restore {
+    fn drop(&mut self) {
+        let _ = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
+        ratatui::restore();
+    }
+}
+
+async fn configure<F, Fut>(
+    terminal: &mut ratatui::DefaultTerminal,
+    runtime: &RuntimeHandle,
+    view: &mut View,
+    title: &mut String,
+    settings: &mut F,
+    kind: SettingsKind,
+) -> Result<()>
+where
+    F: FnMut(RuntimeHandle, SettingsKind) -> Fut,
+    Fut: Future<Output = Result<Option<String>>>,
+{
+    if runtime.snapshot().status == RuntimeStatus::Running {
+        view.editor.error = Some("请先完成或取消当前任务，再切换模型或 Key。草稿已保留。".into());
+        push(
+            &mut view.tools,
+            "请先完成或取消当前任务，再切换模型或更新 Key。".into(),
+        );
+        return Ok(());
+    }
+    let result = settings(runtime.clone(), kind).await;
+    crossterm::terminal::enable_raw_mode()?;
+    execute!(
+        io::stdout(),
+        crossterm::terminal::EnterAlternateScreen,
+        EnableBracketedPaste,
+        EnableMouseCapture
+    )?;
+    terminal.clear()?;
+    match result {
+        Ok(Some(updated)) => *title = updated,
+        Ok(None) => {}
+        Err(error) => {
+            view.invalidate();
+            push(&mut view.messages, format!("设置未完成：{error}"));
+        }
+    }
+    Ok(())
+}
+
+/// Run the terminal frontend and wait for runtime cleanup before restoring the terminal.
+pub async fn run(runtime: RuntimeHandle, title: &str) -> Result<()> {
+    run_configurable(runtime, title, |_, _| async {
+        anyhow::bail!("此宿主未提供设置入口")
+    })
+    .await
+}
+
+pub async fn run_configurable<F, Fut>(
+    runtime: RuntimeHandle,
+    title: &str,
+    mut settings: F,
+) -> Result<()>
+where
+    F: FnMut(RuntimeHandle, SettingsKind) -> Fut,
+    Fut: Future<Output = Result<Option<String>>>,
+{
+    let mut title = title.to_owned();
+    ensure!(
+        io::stdin().is_terminal() && io::stdout().is_terminal(),
+        "TUI 需要交互终端；脚本请使用 run 或 serve"
+    );
+    let mut terminal = ratatui::try_init()?;
+    terminal.clear()?;
+    let _restore = Restore;
+    execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
+    let mut events = runtime.subscribe();
+    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    let mut view = View::default();
+    if let Some(notice) = runtime.snapshot().notice {
+        push(&mut view.messages, notice);
+    }
+    if let Ok(project) = runtime.project() {
+        push(
+            &mut view.messages,
+            format!(
+                "已加载 {} 份指令、{} 条规则、{} 个 skills、{} 个 subagents。/project 查看来源，/help 查看操作。",
+                project.instructions.len(),
+                project.rules.len(),
+                project.skills.len(),
+                project.agents.len()
+            ),
+        );
+        if !project.warnings.is_empty() {
+            push(
+                &mut view.messages,
+                format!(
+                    "项目配置有 {} 项诊断：\n{}\n/project 查看详情；修正后 /reload。",
+                    project.warnings.len(),
+                    project
+                        .warnings
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                ),
+            );
+        }
+    }
+    for entry in runtime.transcript().unwrap_or_default() {
+        if let Some(name) = entry.role.strip_prefix("tool:") {
+            if let Ok(value) = serde_json::from_str(&entry.content) {
+                let (_, text) = tool_output::result_text(name, &value);
+                push(&mut view.messages, text.clone());
+                push(&mut view.details, text);
+            }
+        } else {
+            push(
+                &mut view.messages,
+                format!(
+                    "### {}\n\n{}",
+                    if entry.role == "user" { "你" } else { "Mako" },
+                    entry.content
+                ),
+            );
+        }
+    }
+    push(
+        &mut view.messages,
+        if runtime.snapshot().approvals_enabled {
+            "输入编码任务开始执行。写文件、执行命令前会在界面中询问权限，无需重启。".into()
+        } else {
+            "输入编码任务开始执行。权限由宿主预授权配置决定。".into()
+        },
+    );
+    let mut rendered_at: Option<std::time::Instant> = None;
+    let result: Result<()> = async {
+        loop {
+            if rendered_at.is_none_or(|at|at.elapsed()>=Duration::from_millis(33)) {
+                terminal.draw(|frame| view.draw(frame, &title, &runtime.snapshot()))?;
+                rendered_at=Some(std::time::Instant::now());
+            }
+            tokio::select! {
+                _ = tick.tick() => {},
+                event = events.recv() => match event {
+                    Ok(event) => view.event(event),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        let snapshot = runtime.snapshot();
+                        view.invalidate();
+                        if snapshot.status!=RuntimeStatus::Running {view.partial.clear();}
+                        view.last_sequence = snapshot.sequence;
+                        push(&mut view.tools, format!("跳过 {skipped} 条过期事件，已同步状态：{:?}",snapshot.status));
+                        if let Some(result) = snapshot.last_result { push(&mut view.messages,result.text); }
+                        if let Some(error) = snapshot.last_error { push(&mut view.messages,error); }
+                    },
+                    Err(_) => break,
+                },
+                event = read_terminal_event() => {
+                    let event = event?;
+                    if let Some(request) = runtime.snapshot().pending_approval {
+                        view.approval.sync(&request);
+                        match event {
+                            Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
+                                KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL) => break,
+                                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {runtime.cancel(request.run_id);},
+                                KeyCode::Esc => {runtime.approve(request.run_id,request.approval_id,ApprovalDecision::Deny);},
+                                KeyCode::Enter => {runtime.approve(request.run_id,request.approval_id,view.approval.decision());},
+                                KeyCode::Char('1') => view.approval.select(0),
+                                KeyCode::Char('2') => view.approval.select(1),
+                                KeyCode::Char('3') => view.approval.select(2),
+                                KeyCode::Right | KeyCode::Tab => view.approval.next(),
+                                KeyCode::Left | KeyCode::BackTab => view.approval.previous(),
+                                KeyCode::PageDown | KeyCode::Down => view.approval.scroll(true,10),
+                                KeyCode::PageUp | KeyCode::Up => view.approval.scroll(false,10),
+                                _=>{},
+                            },
+                            Event::Mouse(mouse) => match mouse.kind {
+                                MouseEventKind::ScrollDown => view.approval.scroll(true,3),
+                                MouseEventKind::ScrollUp => view.approval.scroll(false,3),
+                                _=>{},
+                            },
+                            _=>{},
+                        }
+                        continue;
+                    }
+                    if view.popup.is_some() {
+                        match event {
+                            Event::Key(key)=>match key.code {
+                                KeyCode::Esc|KeyCode::F(1)|KeyCode::F(5)=>view.popup=None,
+                                KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL)=>break,
+                                KeyCode::PageDown|KeyCode::Down=>view.popup_scroll=view.popup_scroll.saturating_add(10),
+                                KeyCode::PageUp|KeyCode::Up=>view.popup_scroll=view.popup_scroll.saturating_sub(10),
+                                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL)=>{runtime.cancel(runtime.snapshot().run_id);},
+                                _=>{},
+                            },
+                            Event::Mouse(mouse)=>match mouse.kind {MouseEventKind::ScrollDown=>view.popup_scroll=view.popup_scroll.saturating_add(3),MouseEventKind::ScrollUp=>view.popup_scroll=view.popup_scroll.saturating_sub(3),_=>{}},
+                            _=>{},
+                        }
+                        continue;
+                    }
+                    match event {
+                        Event::Paste(text) => view.insert(&text),
+                        Event::Mouse(mouse) => match mouse.kind {
+                            MouseEventKind::ScrollUp => view.scroll_by(true,3,mouse.column >= view.tool_column),
+                            MouseEventKind::ScrollDown => view.scroll_by(false,3,mouse.column >= view.tool_column),
+                            _=>{},
+                        },
+                        Event::Key(key) if key.kind != KeyEventKind::Release => {
+                            let snapshot = runtime.snapshot();
+                            match key.code {
+                                KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL) => break,
+                                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                                    if snapshot.status == RuntimeStatus::Running { runtime.cancel(snapshot.run_id); } else { view.editor.clear(); }
+                                },
+                                KeyCode::F(2) | KeyCode::F(3) => {
+                                    let kind=if key.code==KeyCode::F(2){SettingsKind::Model}else{SettingsKind::Credential};
+                                    configure(&mut terminal,&runtime,&mut view,&mut title,&mut settings,kind).await?;
+                                },
+                                KeyCode::F(1)=>{view.popup=Some(commands::help());view.popup_scroll=0;},
+                                KeyCode::F(5)=>{view.popup=Some(view.details.iter().cloned().collect::<Vec<_>>().join("\n\n"));view.popup_scroll=0;},
+                                KeyCode::Tab if view.editor.text().starts_with('/')=>{let text=view.editor.text();if let Some(name)=commands::NAMES.iter().find(|name|name.starts_with(text.as_str())) {let name=name.to_string();view.editor.clear();view.insert(&format!("{name} "));}},
+                                KeyCode::F(4) => {view.show_tools= !view.show_tools;view.tools_focused=false;},
+                                KeyCode::Tab if view.show_tools => view.tools_focused = !view.tools_focused,
+                                KeyCode::Esc => { if view.editor.text().starts_with('/'){view.editor.clear();}else{runtime.cancel(snapshot.run_id);} },
+                                KeyCode::Enter if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) => view.insert("\n"),
+                                KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => view.insert("\n"),
+                                KeyCode::Enter if !view.editor.is_empty() => {
+                                    let prompt = view.editor.text();
+                                    match prompt.trim() {
+                                        "/model" | "/key" => {
+                                            let kind=if prompt.trim()=="/model"{SettingsKind::Model}else{SettingsKind::Credential};
+                                            configure(&mut terminal,&runtime,&mut view,&mut title,&mut settings,kind).await?;
+                                            view.editor.clear();
+                                        },
+                                        "/tools"=>{view.show_tools= !view.show_tools;view.tools_focused=false;view.editor.clear();},
+                                        "/theme"=>{view.light= !view.light;view.editor.clear();},
+                                        "/retry"=>{
+                                            if let Some(previous)=view.last_prompt.clone() {match runtime.submit(format!("Continue the previous task from actual file/tool state; completed actions were not rolled back.\n{previous}")){Ok(_)=>view.editor.clear(),Err(error)=>push(&mut view.tools,error.to_string())}}else{push(&mut view.tools,"没有可重试的任务".into());}
+                                        },
+                                        text if text.starts_with("/search ")=>{view.search=Some(text[8..].trim().into());view.editor.clear();},
+                                        text if text.starts_with('/')=>{
+                                            match commands::execute(&runtime,text).await {
+                                                Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill "){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
+                                                Err(error)=>{view.invalidate();push(&mut view.messages,format!("操作未完成：{error}\n\nF3 /key 更新凭证；/model 切换模型；/retry 从实际状态继续。"));},
+                                            }
+                                        },
+                                        _ => match runtime.submit(prompt.clone()) {
+                                            Ok(_) => { view.editor.remember(&prompt);view.scroll=0; },
+                                            Err(error) => view.editor.error=Some(format!("{error}；草稿已保留")),
+                                        },
+                                    }
+                                },
+                                KeyCode::End if view.editor.is_empty() || key.modifiers.contains(KeyModifiers::CONTROL) => {view.scroll=0;view.tool_scroll=0;},
+                                KeyCode::PageUp => view.scroll_by(true,10,view.tools_focused),
+                                KeyCode::PageDown => view.scroll_by(false,10,view.tools_focused),
+                                _ => view.editor.key(key),
+                            }
+                        },
+                        _ => {},
+                    }
+                },
+            }
+        }
+        Ok(())
+    }.await;
+    runtime.shutdown().await;
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mako_runtime::RunResult;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    }
+
+    #[test]
+    fn unclosed_tool_or_user_fence_does_not_corrupt_following_message() {
+        let messages = VecDeque::from([
+            "```text\ntruncated output\n[F5 details]".into(),
+            "**DONE_BOLD**".into(),
+        ]);
+        let lines = render_conversation(&messages, "", 100);
+        assert!(lines.iter().flat_map(|l| l.spans.iter()).any(|s| {
+            s.content.contains("DONE_BOLD")
+                && s.style
+                    .add_modifier
+                    .contains(ratatui::style::Modifier::BOLD)
+        }));
+    }
+
+    #[test]
+    fn markdown_keeps_styles_and_code_but_removes_fence_markers() {
+        use ratatui::style::Modifier;
+        let text = markdown(
+            "# Heading\n\n**bold** and `inline`\n\n- item\n\n```html\n<section>Hello</section>\n```\n",
+        );
+        let lines = wrap_styled(text, 80);
+        let visible = lines
+            .iter()
+            .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
+            .collect::<String>();
+        assert!(visible.contains("Heading") && visible.contains("<section>Hello</section>"));
+        assert!(!visible.contains("```"));
+        assert!(!visible.contains("**bold**"));
+        assert!(
+            lines.iter().flat_map(|l| l.spans.iter()).any(
+                |s| s.content.contains("bold") && s.style.add_modifier.contains(Modifier::BOLD)
+            )
+        );
+    }
+
+    #[test]
+    fn scrolling_is_bounded_and_preserves_reading_position_on_new_answer() {
+        let mut view = View::default();
+        let content = (0..70)
+            .map(|i| format!("line-{i:03}\n"))
+            .collect::<String>();
+        push(&mut view.messages, content);
+        let mut terminal = Terminal::new(TestBackend::new(100, 25)).unwrap();
+        terminal
+            .draw(|f| view.draw(f, "fixture", &RuntimeSnapshot::default()))
+            .unwrap();
+        let bottom = buffer_text(&terminal);
+        assert!(bottom.contains("line-069"));
+        view.scroll_by(true, 20, false);
+        terminal
+            .draw(|f| view.draw(f, "fixture", &RuntimeSnapshot::default()))
+            .unwrap();
+        let before = buffer_text(&terminal);
+        assert!(!before.contains("line-069"));
+        let offset = view.scroll;
+        view.event(EventEnvelope {
+            sequence: 1,
+            run_id: 1,
+            event: RuntimeEvent::Completed {
+                result: RunResult {
+                    text: "new answer".into(),
+                    steps: 1,
+                    usage: vec![],
+                },
+            },
+        });
+        terminal
+            .draw(|f| view.draw(f, "fixture", &RuntimeSnapshot::default()))
+            .unwrap();
+        assert!(view.scroll > offset);
+        // The body remains at the same old lines while the footer/status can change.
+        let after = buffer_text(&terminal);
+        for i in 40..45 {
+            if before.contains(&format!("line-{i:03}")) {
+                assert!(after.contains(&format!("line-{i:03}")));
+            }
+        }
+        view.scroll_by(true, usize::MAX, false);
+        assert_eq!(view.scroll, view.scroll_max);
+        view.scroll_by(false, usize::MAX, false);
+        assert_eq!(view.scroll, 0);
+        terminal
+            .draw(|f| view.draw(f, "fixture", &RuntimeSnapshot::default()))
+            .unwrap();
+        assert!(buffer_text(&terminal).contains("new answer"));
+    }
+
+    #[test]
+    fn ignores_old_events_after_snapshot_recovery() {
+        let mut view = View {
+            last_sequence: 100,
+            ..View::default()
+        };
+        view.event(EventEnvelope {
+            sequence: 99,
+            run_id: 1,
+            event: RuntimeEvent::Started {
+                prompt: "旧消息".into(),
+            },
+        });
+        assert!(view.messages.is_empty());
+        view.event(EventEnvelope {
+            sequence: 101,
+            run_id: 2,
+            event: RuntimeEvent::Started {
+                prompt: "新消息".into(),
+            },
+        });
+        assert_eq!(view.messages.len(), 1);
+        assert!(view.messages[0].contains("新消息"));
+    }
+
+    #[test]
+    fn renders_runtime_results_and_tool_activity_in_small_and_normal_terminals() {
+        let mut view = View::default();
+        view.event(EventEnvelope {
+            sequence: 1,
+            run_id: 1,
+            event: RuntimeEvent::Started {
+                prompt: "修复测试".into(),
+            },
+        });
+        view.event(EventEnvelope {
+            sequence: 2,
+            run_id: 1,
+            event: RuntimeEvent::Progress {
+                event: ProgressEvent::ToolStarted {
+                    arguments: "{}".into(),
+                    call_id: "1".into(),
+                    name: "read_file".into(),
+                },
+            },
+        });
+        view.event(EventEnvelope {
+            sequence: 3,
+            run_id: 1,
+            event: RuntimeEvent::Completed {
+                result: RunResult {
+                    text: "修复完成".into(),
+                    steps: 2,
+                    usage: vec![],
+                },
+            },
+        });
+        for (width, height) in [(100, 25), (20, 8), (2, 2)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| view.draw(frame, "qwen/qwen4-max", &RuntimeSnapshot::default()))
+                .unwrap();
+            if width == 100 {
+                let buffer = terminal.backend().buffer();
+                let rendered: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+                assert!(rendered.contains("read_file"));
+                // Wide glyphs occupy a symbol cell plus a blank continuation cell.
+                assert!(rendered.replace(' ', "").contains("修复完成"));
+            }
+        }
+    }
+}

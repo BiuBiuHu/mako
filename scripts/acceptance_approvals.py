@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Actual PTY permission approval acceptance; local model fixture, no paid API/keychain writes.
-Run: work/qa-venv/bin/python scripts/acceptance_approvals.py --binary dist/han-agent
+Run: work/qa-venv/bin/python scripts/acceptance_approvals.py --binary dist/mako
 """
 import argparse
 import json
@@ -64,7 +64,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", default=str(ROOT / "dist/han-agent"))
+    parser.add_argument("--binary", default=str(ROOT / "dist/mako"))
     args = parser.parse_args()
     server = harness.Server(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

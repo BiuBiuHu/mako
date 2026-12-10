@@ -86,7 +86,7 @@ jobs:
           cargo fmt --all --check
           cargo clippy --workspace --locked --all-targets -- -D warnings
           cargo test --workspace --locked
-          cargo build --release --locked -p han-agent
+          cargo build --release --locked -p mako
       - name: Package exact candidate
         shell: bash
         env:
@@ -94,27 +94,27 @@ jobs:
           SOURCE_COMMIT: ${{ needs.plan.outputs.commit }}
           TARGET: ${{ matrix.target }}
         run: |
-          binary=target/release/han-agent
+          binary=target/release/mako
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
-          test "$("$binary" --version)" = "han-agent $VERSION"
+          test "$("$binary" --version)" = "mako $VERSION"
           "$binary" providers
           python scripts/package_release.py --binary "$binary" --target "$TARGET" --version "$VERSION" --commit "$SOURCE_COMMIT"
       - name: Installer acceptance without Rust
         if: runner.os != 'Windows'
-        run: python3 scripts/test_distribution.py --binary target/release/han-agent
+        run: python3 scripts/test_distribution.py --binary target/release/mako
       - name: Windows installer acceptance without Rust
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/test_install_windows.ps1 -Binary target/release/han-agent.exe
+        shell: powershell
+        run: ./scripts/test_install_windows.ps1 -Binary target/release/mako.exe
       - name: TUI acceptance on native Unix
         if: runner.os != 'Windows'
         shell: bash
         run: |
           python3 -m venv work/qa-venv
           work/qa-venv/bin/pip install pyte==0.8.2 wcwidth==0.9.6
-          work/qa-venv/bin/python scripts/acceptance_launch.py --binary target/release/han-agent
-          work/qa-venv/bin/python scripts/acceptance_approvals.py --binary target/release/han-agent
-          work/qa-venv/bin/python scripts/acceptance_workbench.py --binary target/release/han-agent
+          work/qa-venv/bin/python scripts/acceptance_launch.py --binary target/release/mako
+          work/qa-venv/bin/python scripts/acceptance_approvals.py --binary target/release/mako
+          work/qa-venv/bin/python scripts/acceptance_workbench.py --binary target/release/mako
       - uses: actions/upload-artifact@v4
         with:
           name: binary-${{ matrix.target }}
@@ -154,4 +154,4 @@ jobs:
           fi
           cp docs/cli-distribution/06-ops/release-notes.md work-release-notes.md
           printf '\nSource commit: `%s`\nWorkflow: %s/%s/actions/runs/%s\n' "$SOURCE_COMMIT" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> work-release-notes.md
-          gh release create "v$VERSION" --target "$SOURCE_COMMIT" --draft --title "Han Agent $VERSION" --notes-file work-release-notes.md dist/release/*
+          gh release create "v$VERSION" --target "$SOURCE_COMMIT" --draft --title "Mako $VERSION" --notes-file work-release-notes.md dist/release/*

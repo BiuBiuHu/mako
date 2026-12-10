@@ -1,8 +1,10 @@
-# Han Agent
+# Mako
 
 用 Rust 编写的 coding agent，采用单仓库 Cargo workspace，提供 SDK、无界面 Runtime、TUI 和 CLI。默认模型是 **Qwen4-Max**，通过配置接入其他支持 OpenAI Chat Completions 和 Function Calling 的国产模型。
 
 已实现模型 → 工具执行 → 结果回传 → 再次决策的任务循环，支持单次任务、多轮聊天、全屏终端界面、JSONL 子进程接口和会话恢复。项目面向本地开发者，当前版本为 0.4.0。未来 GUI 使用 Go + MyGo，通过子进程接口复用 Rust Runtime。
+
+产品名称与命令现统一为 **Mako**。Rust workspace 包为 `mako-sdk`、`mako-runtime`、`mako-tui` 和 `mako`。旧项目 `.han-agent/`、保存的系统凭证与会话仍可读取；新配置写入 `.mako/`，源码目录里的 `./han-agent` 作为兼容入口。GitHub 仓库地址保持不变。
 
 ## 安装（无需 Rust）
 
@@ -13,10 +15,10 @@ installer=$(mktemp)
 gh release download --repo BiuBiuHu/codingAgent --pattern install.sh --output "$installer" --clobber && sh "$installer"
 rm -f "$installer"
 # 新终端中启动
-han-agent
+mako
 # 检查 / 升级
-han-agent update --check
-han-agent update
+mako update --check
+mako update
 ```
 
 Windows、浏览器手动下载、自定义目录、固定版本、回滚和平台要求见 [安装与升级](docs/installation.md)。安装和更新都校验 SHA-256，普通启动不进行编译。独立 GUI 仍是后续计划。
@@ -26,28 +28,28 @@ Windows、浏览器手动下载、自定义目录、固定版本、回滚和平�
 日常启动使用已经构建的程序，不调用 Cargo，也不需要每次编译：
 
 ```sh
-./han-agent
+./mako
 # 指定工作区；编码和测试所需权限在界面中批准
-./han-agent tui --workspace /absolute/path/to/repo
+./mako tui --workspace /absolute/path/to/repo
 ```
 
-本机 `dist/han-agent` 是可直接运行的 macOS 程序（构建产物不入 Git）。首次从源码克隆、更换机器或更新源码后，执行一次 `./scripts/build.sh`；之后直接启动。只有构建/开发需要 Rust 1.85+ 和 Python 3，日常启动不需要 Rust/Python。跨平台发行由 GitHub Actions 原生平台构建验收。命令工具使用 Unix sh / Windows cmd。
+本机 `dist/mako` 是可直接运行的 macOS 程序（构建产物不入 Git）。首次从源码克隆、更换机器或更新源码后，执行一次 `./scripts/build.sh`；之后直接启动。只有构建/开发需要 Rust 1.85+ 和 Python 3，日常启动不需要 Rust/Python。跨平台发行由 GitHub Actions 原生平台构建验收。命令工具使用 Unix sh / Windows cmd。
 
 也可以选择安装到 Cargo 的全局 bin 目录（安装一次，之后直接运行）：
 
 ```sh
-cargo install --path apps/han-agent --locked
+cargo install --path apps/mako --locked
 export DASHSCOPE_API_KEY='你的百炼 API Key'
 
 # 默认只读，可先用于理解项目
-han-agent run --workspace /absolute/path/to/repo '分析项目结构，找出测试入口'
+mako run --workspace /absolute/path/to/repo '分析项目结构，找出测试入口'
 
 # 允许实际修改文件
-han-agent run --workspace /absolute/path/to/repo --allow-write \
+mako run --workspace /absolute/path/to/repo --allow-write \
   '修复 README 中的示例与实际函数签名不一致的问题'
 
 # 允许修改文件并运行测试
-han-agent run --workspace /absolute/path/to/repo --allow-write --allow-shell \
+mako run --workspace /absolute/path/to/repo --allow-write --allow-shell \
   --session /absolute/path/to/task.session.json \
   '定位并修复单元测试失败的问题，运行相关测试并说明修改'
 ```
@@ -57,7 +59,7 @@ han-agent run --workspace /absolute/path/to/repo --allow-write --allow-shell \
 百炼的业务空间、地域、按量计费和套餐可能使用不同入口。内置默认入口为 `https://dashscope.aliyuncs.com/compatible-mode/v1`；如控制台要求业务空间专属入口，使用：
 
 ```sh
-han-agent run --base-url 'https://你的WorkspaceId.cn-beijing.maas.aliyuncs.com/compatible-mode/v1' \
+mako run --base-url 'https://你的WorkspaceId.cn-beijing.maas.aliyuncs.com/compatible-mode/v1' \
   --workspace /absolute/path/to/repo '说明这个项目如何启动'
 ```
 
@@ -75,7 +77,7 @@ python3 examples/offline_demo.py
 
 默认以对话时间线展示工具操作与结果。命令输出包括 stdout、stderr、退出码和超时；非零退出码显示失败。F4 切换工具侧栏，F5 查看工具详情；窄屏自动保留完整对话宽度。模型支持流式增量文本，接口不支持时可在 provider 配置中设置 `streaming = false`。
 
-TUI 默认保存并恢复当前工作区会话和模型选择，位置为 `.han-agent/`；API Key 仍只使用系统凭证库/环境变量，权限仅保存在当前 Runtime 内存。`/new` 创建新会话并保留旧文件；`/search TEXT` 搜索、`/export result.md` 导出。CLI 显式 provider/model/session 参数优先于工作区偏好。
+TUI 默认保存并恢复当前工作区会话和模型选择，位置为 `.mako/`；API Key 仍只使用系统凭证库/环境变量，权限仅保存在当前 Runtime 内存。`/new` 创建新会话并保留旧文件；`/search TEXT` 搜索、`/export result.md` 导出。CLI 显式 provider/model/session 参数优先于工作区偏好。
 
 输入支持 Ctrl+J / Alt+Enter 换行、多行编辑、↑↓ 光标/单行历史、Ctrl+U 清空、Ctrl+Z 撤销、Ctrl+R 重做；过长粘贴会明确拒绝并保留原草稿。输入 `/` 发现命令，Tab 补全，F1 帮助，Ctrl+End 返回最新。`/status` 查看模型、工作区、API endpoint 和凭证来源，`/permissions reset` 撤销会话授权。
 
@@ -85,12 +87,12 @@ TUI 默认保存并恢复当前工作区会话和模型选择，位置为 `.han-
 
 ```sh
 # 全屏 TUI：无环境变量时，先在界面输入 API Key
-han-agent tui --workspace /absolute/path/to/repo
+mako tui --workspace /absolute/path/to/repo
 
 # MyGo 等宿主通过 stdin/stdout JSONL 控制并响应权限审批，不启动终端界面
-han-agent serve --workspace /absolute/path/to/repo --ask-permissions
+mako serve --workspace /absolute/path/to/repo --ask-permissions
 
-# 开发命令，仅调试源码时使用；日常使用上面的 ./han-agent
+# 开发命令，仅调试源码时使用；日常使用上面的 ./mako
 cargo run -- tui --workspace /absolute/path/to/repo
 ```
 
@@ -101,7 +103,7 @@ TUI 启动时优先读取环境变量，其次读取系统凭证库；都没有�
 | 切换厂商 / 模型 ID | F2 或 `/model`；↑↓ 选厂商，直接编辑模型 ID，Ctrl+U 清空 |
 | 操作前权限审批 | 写文件 / 执行命令前自动弹出；1/2/3 选择，Enter 确认；Esc 拒绝 |
 | 更新并保存 API Key | F3 或 `/key`；启动时也可用 `--configure-key` |
-| 启动时选择模型 | `./han-agent tui --select-model` |
+| 启动时选择模型 | `./mako tui --select-model` |
 | 滚动对话 / 工具记录 | 鼠标滚轮；或 Tab 切换区域后 PgUp / PgDn |
 | 回到最新消息 | Ctrl+End；草稿为空时也可用 End |
 | 查看帮助 | F1 / `/help`（本地面板，Esc 关闭，不调用模型） |
@@ -120,10 +122,10 @@ TUI 需要真实交互终端；脚本使用 `run` 或 `serve`。退出会等待�
 ## 多轮对话与恢复
 
 ```sh
-han-agent chat --workspace /absolute/path/to/repo --allow-write \
+mako chat --workspace /absolute/path/to/repo --allow-write \
   --session /absolute/path/to/chat.session.json
 
-han-agent chat --workspace /absolute/path/to/repo --allow-write \
+mako chat --workspace /absolute/path/to/repo --allow-write \
   --session /absolute/path/to/chat.session.json --resume
 ```
 
@@ -136,9 +138,9 @@ han-agent chat --workspace /absolute/path/to/repo --allow-write \
 ## 厂商与配置
 
 ```sh
-han-agent providers
-han-agent init --path han-agent.toml
-han-agent --config han-agent.toml run --provider deepseek \
+mako providers
+mako init --path mako.toml
+mako --config mako.toml run --provider deepseek \
   --workspace /absolute/path/to/repo '检查错误处理逻辑'
 ```
 
@@ -169,7 +171,7 @@ api_key_env = "MY_MODEL_API_KEY"
 max_tokens = 8192
 ```
 
-加载配置时，提供的 `providers` 表替换内置 provider 列表。完整示例见 `examples/han-agent.example.toml`。
+加载配置时，提供的 `providers` 表替换内置 provider 列表。完整示例见 `examples/mako.example.toml`。
 
 ### Qwen4-Max 专项适配
 
@@ -208,10 +210,10 @@ max_completion_tokens = 32768
 ## 脚本使用与错误处理
 
 ```sh
-han-agent run --workspace /absolute/path/to/repo --json '找出测试入口'
+mako run --workspace /absolute/path/to/repo --json '找出测试入口'
 
 # stdin 输入多行任务
-cat task.txt | han-agent run --workspace /absolute/path/to/repo -
+cat task.txt | mako run --workspace /absolute/path/to/repo -
 ```
 
 `--json` 将结果 `{text, steps, usage}` 写入 stdout，状态和工具日志写入 stderr。失败返回退出码 1，Ctrl-C 返回 130。模型工具参数错误会作为失败工具结果回传，让模型修正。
@@ -224,16 +226,16 @@ HTTP 429 与 5xx 最多请求三次，使用有上限的 Retry-After/退避；�
 
 ```text
 Cargo.toml                     workspace、版本与公共依赖
-crates/han-agent-sdk/           模型协议、配置、厂商适配、工具接口和实现
-crates/han-agent-runtime/       任务循环、会话、取消控制、命令和事件契约
-crates/han-agent-tui/           Ratatui 终端前端
-apps/han-agent/                 CLI 启动和 JSONL sidecar
-apps/han-agent-gui/             MyGo 接入规划，GUI 窗口尚未实现
+crates/mako-sdk/           模型协议、配置、厂商适配、工具接口和实现
+crates/mako-runtime/       任务循环、会话、取消控制、命令和事件契约
+crates/mako-tui/           Ratatui 终端前端
+apps/mako/                 CLI 启动和 JSONL sidecar
+apps/mako-gui/             MyGo 接入规划，GUI 窗口尚未实现
 ```
 
-SDK 和 Runtime 不依赖终端 UI。自定义工具实现 `ToolExecutor`，自定义前端通过 `RuntimeHandle` 提交任务和订阅事件。Runtime 同时只执行一个任务，使用 run_id 防止过期取消。事件有 sequence，可通过快照恢复当前状态；这是任务事件流，模型 token 级流式输出尚未实现。
+SDK 和 Runtime 不依赖终端 UI。自定义工具实现 `ToolExecutor`，自定义前端通过 `RuntimeHandle` 提交任务和订阅事件。Runtime 同时只执行一个任务，使用 run_id 防止过期取消。事件有 sequence，可通过快照恢复当前状态；任务事件与模型增量文本均通过 Runtime 事件传递。
 
-不需要 TUI 时，可运行 `cargo build -p han-agent --no-default-features --release --locked`。各包可独立构建和测试，详见架构文档。
+不需要 TUI 时，可运行 `cargo build -p mako --no-default-features --release --locked`。各包可独立构建和测试，详见架构文档。
 
 新增 OpenAI 兼容厂商只需添加配置；不同协议可实现 `ModelProvider::complete`，转为公共 `Message/Completion` 类型后复用任务循环。原生 Anthropic/Responses 协议尚未实现。
 
@@ -256,7 +258,7 @@ cargo build --workspace --release --locked
 uv venv work/qa-venv
 uv pip install --python work/qa-venv/bin/python pyte
 ./scripts/build.sh
-work/qa-venv/bin/python scripts/acceptance_tui.py --binary ./han-agent
+work/qa-venv/bin/python scripts/acceptance_tui.py --binary ./mako
 ```
 
 脚本会在 `work/tui-acceptance/workspace/index.html` 创建页面，保留终端快照与脱敏请求证据。模型响应由本地 fixture 提供，不请求真实厂商 API；Rust 任务循环、文件工具、shell、鼠标/键盘、系统 Keychain 和进程重启均使用真实实现。

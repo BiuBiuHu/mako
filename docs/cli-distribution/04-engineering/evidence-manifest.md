@@ -15,3 +15,10 @@ v1 · 2026-12-10 · 初始实施证据；最终结果持续补回当前文档。
 | 保存点 | git pull --ff-only / git switch -c | work/checkpoints/cli-distribution | 已同步，旧 HTML 已备份 |
 
 五平台 CI、draft/production API、真实授权安装、更新重装与清理将在发布阶段补齐。GUI、收费模型、musl/32 位、系统证书与移动端不适用本次 CLI 发行。
+
+## v2 Mako 本地证据
+- `work/distribution/mako-tests.log`：71 passed，1 ignored；新旧配置兼容回归。
+- `work/distribution/mako-clippy.log` / `mako-headless.log` / `mako-build.log`：通过。
+- `mako-install.log` / `mako-launch.log` / `mako-approvals.log` / `mako-workbench.log`：真实 release 程序、隔离安装/无 Cargo 启动、真实工具/本地模型/PTY 通过。
+- 前置五平台 CI：https://github.com/BiuBiuHu/codingAgent/actions/runs/48439077913；Windows fixture 失败日志 `work/distribution/ci-failed-before-brand.log` 已归因/修复，不标为通过。
+- 品牌前保存点：1ca88f1319cff687a7b59bd855fea72ff17e4eb2；现有 qwen-intro.html 仍不提交。

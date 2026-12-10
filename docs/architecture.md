@@ -3,15 +3,15 @@
 采用单仓库、Cargo workspace 管理 Rust 多包。当前版本 0.2.0。
 
 ```text
-han-agent/
+mako/
 ├── Cargo.toml                      # workspace、统一版本和依赖
 ├── crates/
-│   ├── han-agent-sdk/               # Rust：模型、配置、工具契约与默认实现
-│   ├── han-agent-runtime/           # Rust：执行、会话、控制、事件
-│   └── han-agent-tui/               # Rust：Ratatui + Crossterm
+│   ├── mako-sdk/               # Rust：模型、配置、工具契约与默认实现
+│   ├── mako-runtime/           # Rust：执行、会话、控制、事件
+│   └── mako-tui/               # Rust：Ratatui + Crossterm
 ├── apps/
-│   ├── han-agent/                   # Rust：run/chat/tui/serve 启动入口
-│   └── han-agent-gui/               # MyGo 方向与接入约定，GUI 尚未实现
+│   ├── mako/                   # Rust：run/chat/tui/serve 启动入口
+│   └── mako-gui/               # MyGo 方向与接入约定，GUI 尚未实现
 ├── docs/
 └── examples/
 ```
@@ -22,7 +22,7 @@ han-agent/
 flowchart TD
   CLI["CLI：Rust / Clap"] --> RT["Runtime：Rust"]
   TUI["TUI：Rust / Ratatui"] --> RT
-  GO["未来 GUI：Go / MyGo"] -. "私有 stdin/stdout JSONL" .-> SIDE["han-agent serve：Rust"]
+  GO["未来 GUI：Go / MyGo"] -. "私有 stdin/stdout JSONL" .-> SIDE["mako serve：Rust"]
   SIDE --> RT
   RT --> SDK["SDK：Rust"]
   SDK --> MODEL["Qwen4-Max 与其他模型"]
@@ -83,32 +83,32 @@ sequenceDiagram
 
 ### TUI
 
-`han-agent-tui` 是独立库，依赖 Runtime 控制/事件契约和终端渲染组件。通过宿主提供的设置回调处理 F2/`/model` 与 F3/`/key`；UI 不读取环境变量或 OS 凭证库，也不直接构造 SDK provider。CLI 宿主负责读取/保存系统凭证和创建 provider，再调用 Runtime 的空闲切换方法。
+`mako-tui` 是独立库，依赖 Runtime 控制/事件契约和终端渲染组件。通过宿主提供的设置回调处理 F2/`/model` 与 F3/`/key`；UI 不读取环境变量或 OS 凭证库，也不直接构造 SDK provider。CLI 宿主负责读取/保存系统凭证和创建 provider，再调用 Runtime 的空闲切换方法。
 
 对话使用 tui-markdown（Ratatui 0.29 兼容版本），在 adapter 中调整代码块外框；样式在 CJK 换行时保留。渲染结果按内容/宽度缓存，支持鼠标滚轮、键盘翻页、独立工具滚动和历史阅读锚点；输入区固定。当前未实现完整 GFM 表格/图片或语言级语法着色。系统凭证保存失败在面板内重试，用户可显式选择仅本次使用。终端用单一非阻塞轮询入口读取事件，避免多 EventStream 切页后输入失效。进入/退出/返回设置页时清屏并恢复鼠标/raw/alternate-screen 状态。
 
 凭证通过 keyring 原生后端存入 macOS Keychain、Windows Credential Manager 或 Linux Secret Service，按 provider+endpoint 隔离；SDK/Runtime 不拥有凭证存储，消息与会话不写 Key。命令行环境变量优先，当前进程的显式手动更新可覆盖它。
 
-日常入口 `./han-agent` 只 exec `dist/han-agent`，不会运行 Cargo；`scripts/build.sh` 单独构建并原子替换本机可执行文件。
+日常入口 `./mako` 只 exec `dist/mako`，不会运行 Cargo；`scripts/build.sh` 单独构建并原子替换本机可执行文件。
 
-`han-agent` 默认开启 `tui` feature。只需要无界面执行或 MyGo sidecar 时，可以：
+`mako` 默认开启 `tui` feature。只需要无界面执行或 MyGo sidecar 时，可以：
 
 ```sh
-cargo build -p han-agent --no-default-features --release --locked
+cargo build -p mako --no-default-features --release --locked
 ```
 
 SDK、Runtime 也可以单独构建，不会引入 Ratatui/Crossterm：
 
 ```sh
-cargo check -p han-agent-sdk --locked
-cargo check -p han-agent-runtime --locked
+cargo check -p mako-sdk --locked
+cargo check -p mako-runtime --locked
 ```
 
 ## Rust 宿主嵌入示例
 
 ```rust,no_run
-use han_agent_sdk::{Config, OpenAiCompatible, Permissions, WorkspaceTools};
-use han_agent_runtime::{Agent, RuntimeEvent, RuntimeHandle};
+use mako_sdk::{Config, OpenAiCompatible, Permissions, WorkspaceTools};
+use mako_runtime::{Agent, RuntimeEvent, RuntimeHandle};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -155,4 +155,4 @@ SDK 的 ProjectContext 发现并解析工作区指令、规则、skills 与 agen
 
 run_subagent 创建独立会话、共享当前 provider client 和取消/审批控制器，模型和工具权限都由宿主限定；默认只读，支持 tools/disallowedTools 收紧，每任务最多 4 次委派、子任务最多 8 轮且禁止递归。子代理的每个工具调用仍经过父级审批。UI 接收子代理与模型文本事件，显示工具真实结果、作用主体和退出状态。
 
-Runtime 增加 transcript / project / reload_project / new_session / revoke_permissions / export_history 供宿主复用；transcript 过滤系统与推理扩展，保留用户/assistant/工具事实。模型对话记录仍采用 Session v1。新会话更换保存路径，保留旧文件。TUI 宿主负责工作区 .han-agent/ui.json 偏好、自动会话路径与系统凭证来源，SDK/Runtime 不读取系统钥匙串。
+Runtime 增加 transcript / project / reload_project / new_session / revoke_permissions / export_history 供宿主复用；transcript 过滤系统与推理扩展，保留用户/assistant/工具事实。模型对话记录仍采用 Session v1。新会话更换保存路径，保留旧文件。TUI 宿主负责工作区 .mako/ui.json 偏好、自动会话路径与系统凭证来源，SDK/Runtime 不读取系统钥匙串。

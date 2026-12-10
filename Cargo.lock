@@ -915,82 +915,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "han-agent"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "clap",
- "futures-util",
- "han-agent-runtime",
- "han-agent-sdk",
- "han-agent-tui",
- "keyring",
- "reqwest",
- "self-replace",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tokio-util",
- "toml",
-]
-
-[[package]]
-name = "han-agent-runtime"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "futures-util",
- "han-agent-sdk",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "han-agent-sdk"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "globset",
- "ignore",
- "libc",
- "process-wrap",
- "reqwest",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "tempfile",
- "tokio",
- "toml",
-]
-
-[[package]]
-name = "han-agent-tui"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "crossterm",
- "han-agent-runtime",
- "han-agent-sdk",
- "instability",
- "ratatui",
- "serde_json",
- "similar",
- "tokio",
- "tui-markdown",
- "tui-textarea",
- "unicode-width 0.2.0",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1425,6 +1349,82 @@ name = "lru-slab"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
+
+[[package]]
+name = "mako"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "futures-util",
+ "keyring",
+ "mako-runtime",
+ "mako-sdk",
+ "mako-tui",
+ "reqwest",
+ "self-replace",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
+]
+
+[[package]]
+name = "mako-runtime"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "futures-util",
+ "mako-sdk",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "mako-sdk"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "globset",
+ "ignore",
+ "libc",
+ "process-wrap",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tempfile",
+ "tokio",
+ "toml",
+]
+
+[[package]]
+name = "mako-tui"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "crossterm",
+ "instability",
+ "mako-runtime",
+ "mako-sdk",
+ "ratatui",
+ "serde_json",
+ "similar",
+ "tokio",
+ "tui-markdown",
+ "tui-textarea",
+ "unicode-width 0.2.0",
+]
 
 [[package]]
 name = "memchr"

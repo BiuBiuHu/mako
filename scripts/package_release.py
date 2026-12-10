@@ -23,11 +23,11 @@ a.output.mkdir(parents=True, exist_ok=True)
 if not a.finalize:
     assert a.binary and a.target
     windows = 'windows' in a.target
-    raw = a.output / f'han-agent-{a.target}{".exe" if windows else ".bin"}'
+    raw = a.output / f'mako-{a.target}{".exe" if windows else ".bin"}'
     shutil.copyfile(a.binary, raw)
     raw.chmod(0o755)
-    archive = a.output / f'han-agent-{a.version}-{a.target}{".zip" if windows else ".tar.gz"}'
-    entries = [(raw, 'han-agent.exe' if windows else 'han-agent'), (Path('LICENSE'), 'LICENSE'), (Path('README.md'), 'README.md')]
+    archive = a.output / f'mako-{a.version}-{a.target}{".zip" if windows else ".tar.gz"}'
+    entries = [(raw, 'mako.exe' if windows else 'mako'), (Path('LICENSE'), 'LICENSE'), (Path('README.md'), 'README.md')]
     if windows:
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
             for source, name in entries: z.write(source, name)
@@ -39,7 +39,7 @@ else:
     manifests = [json.loads(f.read_text()) for f in a.output.glob('*.json') if f.name != 'release-manifest.json']
     assert {m['target'] for m in manifests} == TARGETS and len(manifests) == len(TARGETS), 'platforms missing/duplicated'
     for m in manifests:
-        archive = a.output / f"han-agent-{a.version}-{m['target']}{'.zip' if 'windows' in m['target'] else '.tar.gz'}"
+        archive = a.output / f"mako-{a.version}-{m['target']}{'.zip' if 'windows' in m['target'] else '.tar.gz'}"
         assert archive.is_file(), f'missing archive {archive}'
         assert m['commit'] == a.commit and m['version'] == a.version, 'mixed source/version'
         assert hashlib.sha256((a.output / m['binary']).read_bytes()).hexdigest() == m['sha256'], 'mixed binary'

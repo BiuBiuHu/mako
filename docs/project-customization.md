@@ -1,12 +1,12 @@
 # 项目级定制
 
-从工作区根启动 `./han-agent tui --workspace /path/to/project`，用 `/project` 查看当前加载来源与诊断。工作区为信任和发现边界，不读取主机全局设置，不通过 symlink 导入其他目录。
+从工作区根启动 `./mako tui --workspace /path/to/project`，用 `/project` 查看当前加载来源与诊断。工作区为信任和发现边界，不读取主机全局设置，不通过 symlink 导入其他目录。
 
 ```text
 project/
 ├── AGENTS.md
 ├── src/agent.md
-└── .han-agent/
+└── .mako/
     ├── rules/rust.md
     ├── skills/check/SKILL.md
     └── agents/reviewer.md
@@ -34,11 +34,11 @@ description: 修改 Rust 代码后检查编译与测试
 支持材料相对本 SKILL.md 所在目录查找。
 ```
 
-保存到 `.han-agent/skills/check/SKILL.md`。`/skills` 查看目录，`/skill check 检查本次改动` 或 `$check 检查本次改动` 显式激活；模型也能用 activate_skill 按需加载。启动上下文只放名称/描述/路径，不预先塞入所有技能正文。支持 name/description 和描述性 license/compatibility/metadata；allowed-tools、context、disable-model-invocation 等未实现的控制字段会诊断并跳过定义，避免静默忽略约束。scripts/references/assets 可放技能目录下，通过普通文件工具访问；脚本不会因加载技能自动执行。
+保存到 `.mako/skills/check/SKILL.md`。`/skills` 查看目录，`/skill check 检查本次改动` 或 `$check 检查本次改动` 显式激活；模型也能用 activate_skill 按需加载。启动上下文只放名称/描述/路径，不预先塞入所有技能正文。支持 name/description 和描述性 license/compatibility/metadata；allowed-tools、context、disable-model-invocation 等未实现的控制字段会诊断并跳过定义，避免静默忽略约束。scripts/references/assets 可放技能目录下，通过普通文件工具访问；脚本不会因加载技能自动执行。
 
 ## Rules
 
-`.han-agent/rules/rust.md`：
+`.mako/rules/rust.md`：
 
 ```markdown
 ---
@@ -53,7 +53,7 @@ paths:
 
 ## Subagents
 
-`.han-agent/agents/reviewer.md`：
+`.mako/agents/reviewer.md`：
 
 ```markdown
 ---
@@ -74,7 +74,7 @@ model: inherit
 
 ## 兼容目录与重载
 
-skills/rules/agents 从顶层目录、`.claude/`、`.agents/`、`.han-agent/` 依次发现，同名 skill/agent 后者覆盖，覆盖会产生诊断；规则合并并保留来源。支持嵌套配置文件夹，扫描深度和条目数量有上限。
+skills/rules/agents 从顶层目录、`.claude/`、`.agents/`、旧版 `.han-agent/`、`.mako/` 依次发现，同名 skill/agent 后者覆盖，覆盖会产生诊断；规则合并并保留来源。支持嵌套配置文件夹，扫描深度和条目数量有上限。
 
 单文件上限 64 KiB，指令/规则与目录上下文总预算 256 KiB；数量或格式问题在启动及 `/project` 显示。配置变更后使用 `/reload`；文件指纹与元数据绑定，正文修改不会偷偷沿用旧 paths/tools。加载配置不会自动执行命令、脚本、hooks、MCP 或插件。
 
@@ -82,6 +82,8 @@ skills/rules/agents 从顶层目录、`.claude/`、`.agents/`、`.han-agent/` �
 
 ## 本地偏好与会话
 
-`.han-agent/ui.json` 仅记住 provider/model 和相对会话路径，TUI 默认在 `.han-agent/sessions/` 创建会话并在下次启动恢复。显式 CLI 参数优先；偏好里的路径同样经过工作区路径校验。`/new` 保留旧文件并新建会话。偏好与会话均不包含宿主 API Key 或持久权限，建议把 `.han-agent/ui.json`、`*.session.json` 加入项目 `.gitignore`。
+`.mako/ui.json` 仅记住 provider/model 和相对会话路径，TUI 默认在 `.mako/sessions/` 创建会话并在下次启动恢复。显式 CLI 参数优先；偏好里的路径同样经过工作区路径校验。`/new` 保留旧文件并新建会话。偏好与会话均不包含宿主 API Key 或持久权限，建议把 `.mako/ui.json`、`*.session.json` 加入项目 `.gitignore`。
 
 参考方案：[Codex 项目指令](https://developers.openai.com/codex/guides/agents-md)、[Codex skills](https://developers.openai.com/codex/skills)、[Claude Code 项目记忆与规则](https://code.claude.com/docs/en/memory)、[Claude Code subagents](https://code.claude.com/docs/en/sub-agents)。本实现支持上文列出的约定和限制。
+
+Mako 优先读取 `.mako/ui.json`；不存在时读取 `.han-agent/ui.json` 并恢复其中旧会话路径。保存后写入 `.mako/ui.json`，旧文件保留。系统凭证继续使用旧服务标识，无需重新输入已经保存的 Key。
