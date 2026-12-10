@@ -1,17 +1,7 @@
 name: Release binaries
+# 只手动触发：五平台矩阵按分钟计费（macOS 10 倍、Windows 2 倍），不再随每个 PR 运行。
+# PR 上的检查见 ci.yml。
 on:
-  pull_request:
-    paths:
-      - '**.rs'
-      - '**/Cargo.toml'
-      - Cargo.lock
-      - install.sh
-      - install.ps1
-      - scripts/package_release.py
-      - scripts/acceptance_launch.py
-      - scripts/test_distribution.py
-      - scripts/test_install_windows.ps1
-      - .github/workflows/release.yml
   workflow_dispatch:
     inputs:
       version:

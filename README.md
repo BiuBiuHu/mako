@@ -241,6 +241,8 @@ SDK 和 Runtime 不依赖终端 UI。自定义工具实现 `ToolExecutor`，自�
 
 ## 开发验证
 
+CI 分工：PR 和 main 只跑 GitHub 托管的 Linux；macOS 与 Windows 只在手动触发的 Release binaries 流程中构建和验收。
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
