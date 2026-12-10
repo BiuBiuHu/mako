@@ -213,6 +213,29 @@ impl View {
                     );
                 }
                 ProgressEvent::PlanProposed { .. } => self.plan_pending = true,
+                ProgressEvent::SteeringQueued { .. } => {
+                    push(&mut self.tools, "已插话，等待下一步送达".into())
+                }
+                ProgressEvent::SteeringDelivered { text } => {
+                    if !self.partial.is_empty() {
+                        push(&mut self.messages, std::mem::take(&mut self.partial));
+                    }
+                    self.invalidate();
+                    push(&mut self.messages, format!("### 你（插话）\n\n{text}"));
+                }
+                ProgressEvent::SteeringDropped { texts } => {
+                    self.invalidate();
+                    push(
+                        &mut self.messages,
+                        format!(
+                            "以下 {} 条插话未送达（任务已结束），已放回输入框。",
+                            texts.len()
+                        ),
+                    );
+                    if self.editor.is_empty() {
+                        self.editor.insert(&texts.join("\n\n"));
+                    }
+                }
                 ProgressEvent::StepStarted { step } => {
                     if !self.partial.is_empty() {
                         self.invalidate();
@@ -895,6 +918,11 @@ where
                                                 Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill ")||text.starts_with("/compact")||text.starts_with("/plan")||text.starts_with("/approve")||text.starts_with("/init"){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
                                                 Err(error)=>{view.invalidate();push(&mut view.messages,format!("操作未完成：{error}\n\nF3 /key 更新凭证；/model 切换模型；/retry 从实际状态继续。"));},
                                             }
+                                        },
+                                        // While running, Enter steers the active run; if it just ended, start a new one.
+                                        _ if snapshot.status == RuntimeStatus::Running => match runtime.steer(snapshot.run_id, prompt.clone()).or_else(|error| if runtime.snapshot().status == RuntimeStatus::Running { Err(error) } else { runtime.submit(prompt.clone()).map(|_| ()) }) {
+                                            Ok(()) => view.editor.remember(&prompt),
+                                            Err(error) => view.editor.error=Some(format!("{error}；草稿已保留")),
                                         },
                                         _ => match runtime.submit(prompt.clone()) {
                                             Ok(_) => { view.editor.remember(&prompt);view.scroll=0; },
