@@ -58,6 +58,55 @@ struct View {
     tools_focused: bool,
     rendered: Option<(u16, Vec<Line<'static>>)>,
     anchor: Option<(u16, usize)>,
+    plan_mode: bool,
+    plan_pending: bool,
+}
+
+/// `上下文 23% · 29k/128k`, yellow when nearing compaction, red at the threshold.
+fn context_label(usage: &mako_runtime::ContextUsage) -> (String, Color) {
+    let k = |tokens: usize| {
+        if tokens >= 1000 {
+            format!("{}k", (tokens + 500) / 1000)
+        } else {
+            tokens.to_string()
+        }
+    };
+    let color = if usage.estimated_tokens >= usage.compact_at {
+        Color::Red
+    } else if usage.percent() >= 60 {
+        Color::Yellow
+    } else {
+        Color::Cyan
+    };
+    (
+        format!(
+            "上下文 {}% · {}/{}",
+            usage.percent(),
+            k(usage.estimated_tokens),
+            k(usage.max_tokens)
+        ),
+        color,
+    )
+}
+
+fn todo_text(todos: &[mako_runtime::Todo]) -> String {
+    if todos.is_empty() {
+        return "待办清单已清空".into();
+    }
+    let done = todos
+        .iter()
+        .filter(|t| t.status == mako_runtime::TodoStatus::Completed)
+        .count();
+    let mut text = format!("待办 {done}/{}", todos.len());
+    for todo in todos {
+        let mark = match todo.status {
+            mako_runtime::TodoStatus::Pending => "☐",
+            mako_runtime::TodoStatus::InProgress => "▶",
+            mako_runtime::TodoStatus::Completed => "☑",
+        };
+        text.push_str(&format!("\n{mark} {}", todo.content));
+    }
+    text
 }
 
 fn push(queue: &mut VecDeque<String>, value: String) {
@@ -160,6 +209,62 @@ impl View {
                         }
                     ),
                 ),
+                ProgressEvent::ContextCompacted { report } => {
+                    self.invalidate();
+                    push(
+                        &mut self.messages,
+                        format!(
+                            "上下文已{}压缩：约 {} → {} token（裁剪 {} 条工具输出，摘要 {} 条消息）",
+                            if report.manual { "手动" } else { "自动" },
+                            report.before_tokens,
+                            report.after_tokens,
+                            report.pruned_tool_results,
+                            report.summarized_messages
+                        ),
+                    );
+                }
+                ProgressEvent::TodosUpdated { todos } => {
+                    self.invalidate();
+                    push(&mut self.messages, todo_text(&todos));
+                }
+                ProgressEvent::PlanModeChanged { enabled } => {
+                    self.plan_mode = enabled;
+                    push(
+                        &mut self.tools,
+                        if enabled {
+                            "进入计划模式"
+                        } else {
+                            "退出计划模式"
+                        }
+                        .into(),
+                    );
+                }
+                ProgressEvent::PlanProposed { .. } => self.plan_pending = true,
+                // Read from the snapshot by the status bar.
+                ProgressEvent::ContextUsage { .. } => {}
+                ProgressEvent::SteeringQueued { .. } => {
+                    push(&mut self.tools, "已插话，等待下一步送达".into())
+                }
+                ProgressEvent::SteeringDelivered { text } => {
+                    if !self.partial.is_empty() {
+                        push(&mut self.messages, std::mem::take(&mut self.partial));
+                    }
+                    self.invalidate();
+                    push(&mut self.messages, format!("### 你（插话）\n\n{text}"));
+                }
+                ProgressEvent::SteeringDropped { texts } => {
+                    self.invalidate();
+                    push(
+                        &mut self.messages,
+                        format!(
+                            "以下 {} 条插话未送达（任务已结束），已放回输入框。",
+                            texts.len()
+                        ),
+                    );
+                    if self.editor.is_empty() {
+                        self.editor.insert(&texts.join("\n\n"));
+                    }
+                }
                 ProgressEvent::StepStarted { step } => {
                     if !self.partial.is_empty() {
                         self.invalidate();
@@ -175,6 +280,8 @@ impl View {
                         serde_json::from_str(&arguments).unwrap_or_default();
                     let description = if let Some(command) = args["command"].as_str() {
                         format!("\n\n```sh\n{command}\n```")
+                    } else if let Some(pattern) = args["pattern"].as_str() {
+                        format!(" · `{pattern}`")
                     } else if let Some(path) = args["path"].as_str() {
                         format!(" · `{path}`")
                     } else {
@@ -187,6 +294,11 @@ impl View {
                     let (ok, text) = tool_output::result_text(&name, &result);
                     self.invalidate();
                     push(&mut self.details, text.clone());
+                    // Todos and plans have their own rendering; only failures matter here.
+                    if ok && matches!(name.as_str(), "update_todos" | "present_plan") {
+                        push(&mut self.tools, format!("{name}: 成功"));
+                        return;
+                    }
                     let visible = text.lines().take(14).collect::<Vec<_>>().join("\n");
                     push(
                         &mut self.messages,
@@ -204,12 +316,18 @@ impl View {
             },
             RuntimeEvent::Completed { result } => {
                 self.partial.clear();
+                let hint = if std::mem::take(&mut self.plan_pending) {
+                    "\n\n---\n计划模式：输入 /approve [补充说明] 按此计划执行，直接输入意见继续修改计划，/plan off 退出。"
+                } else {
+                    ""
+                };
                 push(
                     &mut self.messages,
-                    format!("### Mako · {} 轮\n\n{}", result.steps, result.text),
+                    format!("### Mako · {} 轮\n\n{}{hint}", result.steps, result.text),
                 );
             }
             RuntimeEvent::Failed { error } => {
+                self.plan_pending = false;
                 if !self.partial.is_empty() {
                     push(
                         &mut self.messages,
@@ -225,6 +343,7 @@ impl View {
             }
             RuntimeEvent::Cancelled => {
                 self.partial.clear();
+                self.plan_pending = false;
                 push(
                     &mut self.messages,
                     "任务已取消；已完成的操作不会回滚。".into(),
@@ -330,14 +449,33 @@ impl View {
         } else {
             String::new()
         };
+        let mut second = vec![ratatui::text::Span::raw(format!(
+            "{root} · 写入:{} 命令:{} · {}{elapsed}",
+            permission(snapshot.permissions.write),
+            permission(snapshot.permissions.shell),
+            snapshot.phase
+        ))];
+        if let Some(usage) = &snapshot.context {
+            let (label, color) = context_label(usage);
+            second.push(ratatui::text::Span::raw(" · "));
+            second.push(ratatui::text::Span::styled(
+                label,
+                Style::default().fg(color),
+            ));
+        }
         frame.render_widget(
-            Paragraph::new(format!(
-                "{status} · #{} · {title}\n{root} · 写入:{} 命令:{} · {}{elapsed}",
-                snapshot.run_id,
-                permission(snapshot.permissions.write),
-                permission(snapshot.permissions.shell),
-                snapshot.phase
-            ))
+            Paragraph::new(Text::from(vec![
+                Line::raw(format!(
+                    "{status}{} · #{} · {title}",
+                    if self.plan_mode {
+                        " · 计划模式"
+                    } else {
+                        ""
+                    },
+                    snapshot.run_id,
+                )),
+                Line::from(second),
+            ]))
             .style(Style::default().fg(Color::Cyan))
             .block(Block::bordered().title(" Mako ")),
             areas[0],
@@ -820,9 +958,14 @@ where
                                         text if text.starts_with("/search ")=>{view.search=Some(text[8..].trim().into());view.editor.clear();},
                                         text if text.starts_with('/')=>{
                                             match commands::execute(&runtime,text).await {
-                                                Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill "){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
+                                                Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill ")||text.starts_with("/compact")||text.starts_with("/plan")||text.starts_with("/approve")||text.starts_with("/init"){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
                                                 Err(error)=>{view.invalidate();push(&mut view.messages,format!("操作未完成：{error}\n\nF3 /key 更新凭证；/model 切换模型；/retry 从实际状态继续。"));},
                                             }
+                                        },
+                                        // While running, Enter steers the active run; if it just ended, start a new one.
+                                        _ if snapshot.status == RuntimeStatus::Running => match runtime.steer(snapshot.run_id, prompt.clone()).or_else(|error| if runtime.snapshot().status == RuntimeStatus::Running { Err(error) } else { runtime.submit(prompt.clone()).map(|_| ()) }) {
+                                            Ok(()) => view.editor.remember(&prompt),
+                                            Err(error) => view.editor.error=Some(format!("{error}；草稿已保留")),
                                         },
                                         _ => match runtime.submit(prompt.clone()) {
                                             Ok(_) => { view.editor.remember(&prompt);view.scroll=0; },
@@ -1021,5 +1164,45 @@ mod tests {
                 assert!(rendered.replace(' ', "").contains("修复完成"));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+
+    #[test]
+    fn context_label_rounds_and_warns() {
+        let usage = |estimated| mako_runtime::ContextUsage {
+            estimated_tokens: estimated,
+            max_tokens: 128_000,
+            compact_at: 102_400,
+            ..Default::default()
+        };
+        assert_eq!(
+            context_label(&usage(29_400)),
+            ("上下文 22% · 29k/128k".into(), Color::Cyan)
+        );
+        assert_eq!(context_label(&usage(80_000)).1, Color::Yellow);
+        assert_eq!(context_label(&usage(102_400)).1, Color::Red);
+        assert_eq!(context_label(&usage(900)).0, "上下文 0% · 900/128k");
+    }
+
+    #[test]
+    fn context_popup_lists_largest_results() {
+        let text = commands::context_text(&mako_runtime::ContextUsage {
+            estimated_tokens: 50_000,
+            max_tokens: 100_000,
+            compact_at: 80_000,
+            largest_tool_results: vec![mako_runtime::ToolResultSize {
+                name: "read_file".into(),
+                summary: "Cargo.lock".into(),
+                tokens: 30_000,
+            }],
+            ..Default::default()
+        });
+        assert!(text.contains("50%") && text.contains("还差约 30000"));
+        assert!(text.contains("30000　read_file　Cargo.lock"));
+        assert!(text.contains("估算"));
     }
 }

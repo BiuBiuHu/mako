@@ -3,6 +3,8 @@ default_provider = "qwen"
 max_steps = 30
 timeout_secs = 180
 max_context_bytes = 2000000
+# 上下文 token 预算；达到 80% 时自动压缩。模型窗口更大时可调高。
+max_context_tokens = 128000
 
 [providers.deepseek]
 base_url = "https://api.deepseek.com/v1"

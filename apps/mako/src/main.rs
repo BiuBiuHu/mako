@@ -178,6 +178,7 @@ fn build_agent(
         steps,
         config.max_context_bytes,
     );
+    agent.set_max_context_tokens(config.max_context_tokens);
     if let Some(path) = &options.session {
         agent.set_session(path, options.resume)?;
     }
@@ -279,7 +280,23 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                     "/exit" | "/quit" => break,
                     "/help" => {
                         eprintln!(
-                            "输入任务开始执行。权限由启动参数决定；/exit 退出。多行任务请用 run - 从 stdin 读取。"
+                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/plan [任务] 计划模式，/approve 批准执行；/init 生成项目指令；/context 上下文占用；/exit 退出。多行任务请用 run - 从 stdin 读取。"
+                        );
+                        continue;
+                    }
+                    "/context" => {
+                        let usage = runtime.context_usage()?;
+                        eprintln!(
+                            "上下文约 {}/{} token（{}%），{} 时自动压缩；system {}、工具定义 {}、用户 {}、助手 {}、工具结果 {}（估算）",
+                            usage.estimated_tokens,
+                            usage.max_tokens,
+                            usage.percent(),
+                            usage.compact_at,
+                            usage.system_tokens,
+                            usage.tool_definition_tokens,
+                            usage.user_tokens,
+                            usage.assistant_tokens,
+                            usage.tool_result_tokens
                         );
                         continue;
                     }
@@ -348,6 +365,23 @@ async fn run_once(
                     "[工具失败] {}",
                     result["error"].as_str().unwrap_or("unknown")
                 ),
+                RuntimeEvent::Progress {
+                    event: ProgressEvent::TodosUpdated { todos },
+                } => {
+                    let done = todos
+                        .iter()
+                        .filter(|t| t.status == mako_runtime::TodoStatus::Completed)
+                        .count();
+                    eprintln!("[待办 {done}/{}]", todos.len());
+                    for todo in &todos {
+                        let mark = match todo.status {
+                            mako_runtime::TodoStatus::Pending => "[ ]",
+                            mako_runtime::TodoStatus::InProgress => "[>]",
+                            mako_runtime::TodoStatus::Completed => "[x]",
+                        };
+                        eprintln!("  {mark} {}", todo.content);
+                    }
+                }
                 RuntimeEvent::Completed { result } => return Ok(result),
                 RuntimeEvent::Failed { error } => anyhow::bail!("{error}"),
                 RuntimeEvent::Cancelled => return Err(Cancelled.into()),

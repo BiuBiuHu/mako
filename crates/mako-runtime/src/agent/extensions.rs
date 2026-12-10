@@ -17,6 +17,7 @@ impl Agent {
             system.push_str(&format!("\nCurrent session grants: writes={}, shell={}. Host approval remains authoritative.\n",permissions.write,permissions.shell));
         }
         system.push_str(&self.project.prompt()?);
+        system.push_str(&self.planning_prompt());
         self.session.messages[0] = Message::text("system", system);
         Ok(())
     }
@@ -79,8 +80,10 @@ impl Agent {
         let normalize = |name: &str| {
             match name {
                 "Read" => "read_file",
-                "Glob" => "list_files",
-                "Grep" => "search",
+                "Glob" => "glob",
+                "Grep" => "grep",
+                // `search` was replaced by `grep`; keep old agent files working.
+                "search" => "grep",
                 "Write" => "write_file",
                 "Edit" => "edit_file",
                 "Bash" => "run_command",
@@ -91,7 +94,14 @@ impl Agent {
         let mut allowed: HashSet<String> = definition
             .tools
             .clone()
-            .unwrap_or_else(|| vec!["read_file".into(), "list_files".into(), "search".into()])
+            .unwrap_or_else(|| {
+                vec![
+                    "read_file".into(),
+                    "list_files".into(),
+                    "glob".into(),
+                    "grep".into(),
+                ]
+            })
             .iter()
             .map(|s| normalize(s))
             .collect();
@@ -113,7 +123,7 @@ impl Agent {
         );
         ensure!(
             !allowed.is_empty() && allowed.iter().all(|s| available.contains(s)),
-            "子代理 tools 含不支持/空的工具，支持 read_file/list_files/search/write_file/edit_file/run_command 及 Read/Glob/Grep/Write/Edit/Bash 别名"
+            "子代理 tools 含不支持/空的工具，支持 read_file/list_files/glob/grep/write_file/edit_file/run_command 及 Read/Glob/Grep/Write/Edit/Bash 别名（search 视为 grep）"
         );
         if let Some(parent) = &self.allowed_tools {
             ensure!(allowed.is_subset(parent), "子代理工具不能扩大父级范围");
@@ -131,10 +141,15 @@ impl Agent {
                 model: self.session.model.clone(),
                 workspace: self.session.workspace.clone(),
                 messages: vec![Message::text("system", &base)],
+                todos: Vec::new(),
             },
             session_path: None,
             max_steps: self.max_steps.min(8),
             max_context_bytes: self.max_context_bytes,
+            max_context_tokens: self.max_context_tokens,
+            last_prompt: None,
+            plan_mode: false,
+            steering: Default::default(),
             base_system: base,
             project: self.project.clone(),
             allowed_tools: Some(allowed),
@@ -159,6 +174,7 @@ impl Agent {
         }
         let mut candidate = self.session.clone();
         candidate.messages.truncate(1);
+        candidate.todos.clear();
         let path = self.session_path.as_ref().map(|path| {
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

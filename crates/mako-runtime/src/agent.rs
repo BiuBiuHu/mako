@@ -1,9 +1,17 @@
+mod compaction;
 mod extensions;
+mod init;
+mod planning;
+mod steering;
+mod usage;
+pub use compaction::CompactionReport;
 use std::sync::Arc;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
+pub(crate) use steering::{MAX_QUEUED, MAX_STEER_BYTES, Steering};
+pub use usage::{ContextUsage, ToolResultSize};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -28,6 +36,13 @@ pub struct Agent {
     session_path: Option<PathBuf>,
     max_steps: usize,
     max_context_bytes: usize,
+    max_context_tokens: usize,
+    /// Provider-reported prompt tokens of the last request and how many messages it sent.
+    last_prompt: Option<(usize, usize)>,
+    /// Read-only planning; runtime state only, never persisted.
+    plan_mode: bool,
+    /// Shared with RuntimeHandle so messages can be queued while a run holds the agent.
+    steering: Steering,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -112,6 +127,7 @@ impl Agent {
             model: model.into(),
             workspace: tools.root().to_owned(),
             messages: vec![Message::text("system", system.clone())],
+            todos: Vec::new(),
         };
         Self {
             approvals: None,
@@ -133,7 +149,16 @@ impl Agent {
             session_path: None,
             max_steps,
             max_context_bytes,
+            max_context_tokens: mako_sdk::config::DEFAULT_MAX_CONTEXT_TOKENS,
+            last_prompt: None,
+            plan_mode: false,
+            steering: Steering::default(),
         }
+    }
+
+    /// Token budget that drives automatic compaction (80% triggers it).
+    pub fn set_max_context_tokens(&mut self, tokens: usize) {
+        self.max_context_tokens = tokens;
     }
 
     pub fn set_session(&mut self, path: &Path, resume: bool) -> Result<()> {
@@ -164,6 +189,34 @@ impl Agent {
         Ok(())
     }
 
+    /// Tool definitions sent with each request; also used by `/context`.
+    pub(crate) fn tool_definitions(&self) -> Vec<Value> {
+        let mut definitions = if self.approvals.is_some() {
+            self.tools.approval_definitions()
+        } else {
+            self.tools.definitions()
+        };
+        if let Some(allowed) = &self.allowed_tools {
+            definitions.retain(|v| {
+                v["function"]["name"]
+                    .as_str()
+                    .is_some_and(|n| allowed.contains(n))
+            });
+        }
+        if self.depth == 0 {
+            definitions.extend(self.extension_definitions());
+        }
+        if self.plan_mode {
+            definitions.retain(|v| {
+                !self.blocked_by_plan_mode(v["function"]["name"].as_str().unwrap_or_default())
+            });
+        }
+        if self.depth == 0 {
+            definitions.extend(self.planning_definitions());
+        }
+        definitions
+    }
+
     pub async fn run(&mut self, prompt: &str) -> Result<RunResult> {
         self.run_with_control(prompt, &CancellationToken::new(), &|_| {})
             .await
@@ -175,7 +228,10 @@ impl Agent {
         cancellation: &CancellationToken,
         emit: &(dyn Fn(ProgressEvent) + Send + Sync),
     ) -> Result<RunResult> {
-        let result = self.run_inner(prompt, cancellation, emit).await;
+        let result = match self.run_init(prompt, cancellation, emit).await {
+            Some(result) => result,
+            None => self.run_inner(prompt, cancellation, emit).await,
+        };
         if result.is_err() {
             self.checkpoint()?;
         }
@@ -192,15 +248,32 @@ impl Agent {
         if cancellation.is_cancelled() {
             return Err(Cancelled.into());
         }
+        let prompt = match self.mode_command(prompt, emit) {
+            Some(planning::ModeCommand::Reply(text)) => {
+                return Ok(RunResult {
+                    text,
+                    steps: 0,
+                    usage: Vec::new(),
+                });
+            }
+            Some(planning::ModeCommand::Run(task)) => task,
+            None => prompt.to_owned(),
+        };
+        let prompt = prompt.as_str();
         self.refresh_system()?;
         self.delegations = 0;
+        let compact_focus = prompt
+            .strip_prefix("/compact")
+            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
         let prompt = if let Some(rest) = prompt.strip_prefix('$') {
             let (name, task) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
             format!("{}\n\nUser task: {}", self.skill(name)?, task)
         } else {
             prompt.to_owned()
         };
-        self.session.messages.push(Message::text("user", &prompt));
+        if compact_focus.is_none() {
+            self.session.messages.push(Message::text("user", &prompt));
+        }
         if let Some(rest) = prompt.strip_prefix("/agent ") {
             let (name, task) = rest.split_once(' ').context("用法：/agent NAME TASK")?;
             let result = self.delegate(name, task, cancellation, emit).await?;
@@ -210,29 +283,30 @@ impl Agent {
             self.checkpoint()?;
             return Ok(result);
         }
-        let mut definitions = if self.approvals.is_some() {
-            self.tools.approval_definitions()
-        } else {
-            self.tools.definitions()
-        };
-        if let Some(allowed) = &self.allowed_tools {
-            definitions.retain(|v| {
-                v["function"]["name"]
-                    .as_str()
-                    .is_some_and(|n| allowed.contains(n))
-            });
-        }
-        if self.depth == 0 {
-            definitions.extend(self.extension_definitions());
+        let definitions = self.tool_definitions();
+        if let Some(focus) = compact_focus {
+            return self
+                .manual_compact(focus.trim(), &definitions, cancellation, emit)
+                .await;
         }
         let mut usage = Vec::new();
         let mut child_steps = 0usize;
+        let mut compactions = 0usize;
         for step in 1..=self.max_steps {
+            self.deliver_steering(emit);
+            if compactions < compaction::MAX_AUTO_COMPACTIONS
+                && self.estimated_tokens(&definitions)? >= self.compact_threshold()
+            {
+                compactions += 1;
+                self.compact(&definitions, None, false, cancellation, emit)
+                    .await?;
+                self.emit_context_usage(emit);
+            }
             let size = serde_json::to_vec(&self.session.messages)?.len()
                 + serde_json::to_vec(&definitions)?.len();
             ensure!(
                 size <= self.max_context_bytes,
-                "上下文超过本地字节预算，请启动新会话或提高 max_context_bytes；未自动丢弃历史"
+                "上下文超过本地字节预算，自动压缩后仍然超限；请执行 /compact、启动新会话或提高 max_context_bytes"
             );
             emit(ProgressEvent::StepStarted { step });
             let delta = |text: &str| emit(ProgressEvent::ModelTextDelta { text: text.into() });
@@ -241,6 +315,8 @@ impl Agent {
                 _ = cancellation.cancelled() => return Err(Cancelled.into()),
                 response = self.provider.complete_with_progress(&self.session.messages, &definitions,&delta) => response?,
             };
+            self.record_usage(&completion.usage, self.session.messages.len());
+            self.emit_context_usage(emit);
             let message = completion.message;
             ensure!(
                 message.role == "assistant",
@@ -255,6 +331,10 @@ impl Agent {
                     .context("模型返回空回答")?;
                 self.session.messages.push(message);
                 self.checkpoint()?;
+                if self.has_steering() && step < self.max_steps {
+                    // The user wrote during the last model call: answer that too.
+                    continue;
+                }
                 return Ok(RunResult {
                     text,
                     steps: step + child_steps,
@@ -277,9 +357,46 @@ impl Agent {
             }
             let calls = message.tool_calls.clone();
             self.session.messages.push(message);
+            let mut proposed_plan = None;
             for call in calls {
                 let name = call.function.name.clone();
                 let call_id = call.id.clone();
+                // Subagents have neither tool: their whitelist path below refuses them.
+                if (self.depth == 0 && (name == planning::TODO_TOOL || name == planning::PLAN_TOOL))
+                    || self.blocked_by_plan_mode(&name)
+                {
+                    let result = if cancellation.is_cancelled() {
+                        cancelled_tool_result()
+                    } else if name == planning::TODO_TOOL {
+                        let result = self.update_todos(&call.function.arguments, emit);
+                        // Keep the system prompt's copy current for the rest of this run,
+                        // so a mid-run compaction cannot lose the list.
+                        self.refresh_system()?;
+                        result
+                    } else if name == planning::PLAN_TOOL && self.plan_mode {
+                        match planning::parse_plan(&call.function.arguments) {
+                            Ok(plan) if proposed_plan.is_none() => {
+                                proposed_plan = Some(plan);
+                                json!({"ok":true,"result":"计划已提交给用户审批；等待用户 /approve 后再实施。"})
+                            }
+                            Ok(_) => json!({"ok":false,"error":"本轮已提交过计划"}),
+                            Err(error) => json!({"ok":false,"error":format!("{error:#}")}),
+                        }
+                    } else if name == planning::PLAN_TOOL {
+                        json!({"ok":false,"error":"当前不在计划模式，present_plan 不可用"})
+                    } else {
+                        json!({"ok":false,"denied":true,"error":"计划模式只允许只读工具；请先用 present_plan 提交计划，等待用户 /approve。"})
+                    };
+                    self.session
+                        .messages
+                        .push(Message::tool(&call.id, serde_json::to_string(&result)?));
+                    emit(ProgressEvent::ToolFinished {
+                        call_id,
+                        name,
+                        result,
+                    });
+                    continue;
+                }
                 let allowed = self
                     .allowed_tools
                     .as_ref()
@@ -368,6 +485,23 @@ impl Agent {
             self.checkpoint()?;
             if cancellation.is_cancelled() {
                 return Err(Cancelled.into());
+            }
+            if let Some(plan) = proposed_plan {
+                // The plan is the answer of this turn; keep the transcript well formed.
+                self.session
+                    .messages
+                    .push(Message::text("assistant", &plan));
+                self.checkpoint()?;
+                if self.has_steering() && step < self.max_steps {
+                    // New input arrived while planning: revise instead of stopping.
+                    continue;
+                }
+                emit(ProgressEvent::PlanProposed { plan: plan.clone() });
+                return Ok(RunResult {
+                    text: plan,
+                    steps: step + child_steps,
+                    usage,
+                });
             }
         }
         bail!(

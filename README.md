@@ -161,6 +161,7 @@ default_provider = "my-provider"
 max_steps = 30
 timeout_secs = 180
 max_context_bytes = 2000000
+max_context_tokens = 128000
 
 [providers.my-provider]
 base_url = "https://your-gateway.example/v1"
@@ -198,7 +199,8 @@ max_completion_tokens = 32768
 | --- | --- |
 | `list_files` | 列出文件，默认深度 8，最多 500 个；遵循 `.gitignore`，跳过隐藏文件和常见构建目录 |
 | `read_file` | UTF-8 文本读取，带行号，支持起始行和最多 400 行分页 |
-| `search` | 字面量搜索，带文件路径与行号，最多 100 条，支持目录或单个文件 |
+| `grep` | 正则搜索文件内容（Rust regex 语法，线性时间，无回溯爆炸）；支持 `glob` 文件过滤、忽略大小写、`literal` 字面量、0–10 行上下文，输出匹配行 / 文件列表 / 按文件计数，默认最多 100 条；无法读取的条目跳过并计入 `skipped`。取代原 `search`（仍可执行以兼容旧配置），见 [grep / glob 技术方案](docs/grep-glob/04-engineering/technical-design.md) |
+| `glob` | 按模式找文件（如 `**/*.rs`；不含 `/` 的模式按文件名匹配），按修改时间从新到旧，默认最多 200 个 |
 | `write_file` | 原子创建/覆盖文件，自动创建父目录 |
 | `edit_file` | 旧文本必须唯一匹配后才写入，避免误改多处 |
 | `run_command` | 工作目录中运行 shell，返回退出码/stdout/stderr，超时 1–120 秒 |
@@ -220,7 +222,15 @@ cat task.txt | mako run --workspace /absolute/path/to/repo -
 
 HTTP 429 与 5xx 最多请求三次，使用有上限的 Retry-After/退避；鉴权错误和格式错误直接失败。错误响应会遮蔽当前 API Key。截断输出、内容过滤和非正常结束不会执行该轮工具调用。工具 ID 必须非空、唯一，单轮最多 32 个，按返回顺序串行执行以保持读写依赖。
 
-`max_steps` 限制模型调用轮数（默认 30），`max_context_bytes` 是本地序列化字节预算，不是 token 数。达到上限明确报错，不静默丢弃历史。当前不包含自动上下文压缩、流式 UI、MCP、沙箱或自动 Git 回滚。
+`max_steps` 限制模型调用轮数（默认 30）。`max_context_tokens`（默认 128000）是上下文 token 预算：以厂商返回的 `prompt_tokens` 为准、新消息按字节 ÷ 3 估算，达到 80% 时自动压缩（先裁剪旧工具输出，仍超限再由当前模型生成摘要，保留最近约 30% 原文）。压缩前的完整会话归档为 `<会话文件>.compact-N.json`。也可以用 `/compact [重点]` 手动压缩（TUI 与 chat 均可）。每个任务最多自动压缩 3 次；`max_context_bytes` 是最后的字节硬上限，超过时报错。设计说明见 [上下文压缩技术方案](docs/context-compaction/04-engineering/technical-design.md)。
+
+多步骤任务中，模型会用 `update_todos` 维护待办清单（TUI 显示 ☐ / ▶ / ☑，清单随会话保存，压缩后不丢失）。`/plan [任务]` 进入计划模式：只能读和搜索，写文件、命令和子代理都被隐藏且在执行前拦截；模型调研后用 `present_plan` 提交计划，`/approve [补充说明]` 批准并开始执行，`/plan off` 退出。设计说明见 [待办清单与计划模式技术方案](docs/todos-plan-mode/04-engineering/technical-design.md)。
+
+`/init [重点]` 让模型调研项目（README、构建清单、CI、已有的 AI 规则文件），生成或改进根目录指令文件：已有 `AGENTS.md`/`CLAUDE.md` 等生效文件时就地改进，否则新建 `AGENTS.md`。写入走正常的权限与审批，成功后自动重新加载。设计说明见 [/init 技术方案](docs/init-command/04-engineering/technical-design.md)。
+
+任务执行中可以继续输入并按 Enter **插话**：消息在下一步（下一次调用模型前）送达，不中断当前任务；模型已经答完时会多跑一轮来回应。任务被取消或失败时，未送达的插话会放回输入框。`serve` 宿主使用 `steer` 命令。设计说明见 [运行中插话技术方案](docs/mid-run-steering/04-engineering/technical-design.md)。
+
+状态栏常驻显示上下文占用（如 `上下文 23% · 29k/128k`，接近压缩阈值变黄、达到阈值变红），数字与自动压缩的判断依据一致，优先使用厂商返回的 prompt token。`/context` 查看明细：system 提示、工具定义、各类消息的估算占用，以及最大的 5 条工具结果。设计说明见 [上下文占用技术方案](docs/context-usage/04-engineering/technical-design.md)。当前不包含 MCP、沙箱或自动 Git 回滚。
 
 ## 结构与扩展
 
@@ -264,6 +274,26 @@ work/qa-venv/bin/python scripts/acceptance_tui.py --binary ./mako
 ```
 
 脚本会在 `work/tui-acceptance/workspace/index.html` 创建页面，保留终端快照与脱敏请求证据。模型响应由本地 fixture 提供，不请求真实厂商 API；Rust 任务循环、文件工具、shell、鼠标/键盘、系统 Keychain 和进程重启均使用真实实现。
+
+P1 功能的 PTY 验收（Linux/macOS，本地 fixture，无需 Key）：
+
+```sh
+for s in planning init steering context approvals workbench; do
+  work/qa-venv/bin/python scripts/acceptance_$s.py --binary target/release/mako
+done
+```
+
+## 真实模型冒烟测试
+
+以上测试都使用假模型。`scripts/smoke_real_model.py` 用 release 二进制调用真实厂商，在临时工作区跑 7 个场景：简单问答、读取文件里的随机口令、找函数定义、精确修改、多步骤待办、计划模式不改文件、`/compact` 归档。硬检查只看实际效果（文件内容、会话结构、归档），模型是否用了 `grep`、待办清单等新能力只记为警告。会产生少量 API 费用。
+
+```sh
+export DASHSCOPE_API_KEY=...        # 或 DEEPSEEK_API_KEY / ZAI_API_KEY / MOONSHOT_API_KEY / MINIMAX_API_KEY
+python3 scripts/smoke_real_model.py --binary target/release/mako --provider qwen [--model ID] [--only read,edit]
+python3 scripts/smoke_real_model.py --binary target/release/mako --self-test   # 只验证脚本本身，不花钱
+```
+
+报告写入 `work/smoke-report.json`；退出码 0 表示全部硬检查通过，1 表示有失败，2 表示缺少 Key 等准备问题。GitHub 上可以手动触发 `Real model smoke test` workflow（需要在仓库 Secrets 中配置对应 Key）。设计说明见 [真实模型冒烟测试技术方案](docs/real-model-smoke/04-engineering/technical-design.md)。
 
 ## 官方接口依据
 

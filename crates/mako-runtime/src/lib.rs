@@ -5,12 +5,12 @@ pub mod control;
 pub mod events;
 pub mod session;
 
-pub use agent::{Agent, Cancelled, RunResult};
+pub use agent::{Agent, Cancelled, CompactionReport, ContextUsage, RunResult, ToolResultSize};
 pub use approvals::{ApprovalDecision, ApprovalRequest};
 pub use control::RuntimeHandle;
 pub use events::{
     EventEnvelope, ProgressEvent, RuntimeCommand, RuntimeEvent, RuntimeReply, RuntimeSnapshot,
     RuntimeStatus, TranscriptEntry,
 };
-pub use session::Session;
+pub use session::{Session, Todo, TodoStatus};
 pub use tokio_util::sync::CancellationToken;

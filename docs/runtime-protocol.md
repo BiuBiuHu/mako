@@ -85,6 +85,20 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 {"type":"event","event":{"sequence":5,"run_id":1,"event":{"type":"completed","result":{"text":"项目结构分析完成","steps":2,"usage":[]}}}}
 ```
 
+上下文被压缩时（自动触发或 `/compact [重点]`）产生 `progress` / `context_compacted` 事件，`report` 包含 `before_tokens`、`after_tokens`（估算值）、`pruned_tool_results`、`summarized_messages` 和 `manual`。这是新增事件，`protocol_version` 仍为 1，宿主应忽略不认识的事件类型。提交 `{"type":"submit","prompt":"/compact 重点"}` 即可手动压缩，结果文本在 `completed` 中返回。
+
+待办与计划模式（同样是新增事件，`protocol_version` 仍为 1）：
+
+- `progress` / `todos_updated`：`todos` 是完整清单，每项为 `{"content":"…","status":"pending|in_progress|completed"}`。
+- `progress` / `plan_mode_changed`：`enabled` 为布尔值。
+- `progress` / `plan_proposed`：`plan` 为计划正文；随后的 `completed` 中 `result.text` 也是同一份计划。
+
+用 `submit` 提交 `/plan`、`/plan 任务`、`/plan off`、`/approve [补充说明]` 控制计划模式。`/plan`、`/plan off` 以及不在计划模式时的 `/approve` 不调用模型，直接以 `steps: 0` 的 `completed` 返回说明文字。
+
+运行中插话：任务执行期间可发送 `{"id":"req-3","command":{"type":"steer","run_id":1,"prompt":"也检查 README"}}`，响应 `{"type":"steering_queued"}`。消息在下一个步骤边界（下一次调用模型前）作为用户消息加入对话；如果模型此时已给出最终回答，任务会多跑一轮来回应。`run_id` 必须是正在执行的任务，每个任务最多排队 8 条、每条 16 KiB。相关事件：`progress` / `steering_queued {text}`、`steering_delivered {text}`；任务结束时仍未送达的消息以 `steering_dropped {texts}` 交还宿主（在终止事件之前发出）。新增命令与事件，`protocol_version` 仍为 1。
+
+上下文占用：`{"id":"req-4","command":{"type":"context"}}` 返回 `{"type":"context","usage":{...}}`，字段包括 `estimated_tokens`（与自动压缩判断相同的数字）、`max_tokens`、`compact_at`、`provider_prompt_tokens`（厂商上次报告，可能为 null）、分项估算 `system_tokens` / `tool_definition_tokens` / `user_tokens` / `assistant_tokens` / `tool_result_tokens`、`messages`，以及最多 5 条 `largest_tool_results {name, summary, tokens}`。运行中每次模型返回和自动压缩后产生 `progress` / `context_usage {usage}` 事件；快照新增可选字段 `context`。任务运行中 `context` 命令返回最近一次的值。
+
 终止类型为 `completed`、`failed`、`cancelled`；Runtime 关闭时还有 `closed` 事件。终止事件只表示任务生命周期，工具执行成功或命令退出码应读取 `tool_finished.result`。模型 token 级文本增量尚未实现。
 
 事件和请求响应可能交错；用请求 id 配对响应，用 run_id 归属任务，不要假设二者的固定先后。`sequence` 在一个子进程内递增，进程重启后从头开始。
