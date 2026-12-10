@@ -280,7 +280,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                     "/exit" | "/quit" => break,
                     "/help" => {
                         eprintln!(
-                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/exit 退出。多行任务请用 run - 从 stdin 读取。"
+                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/plan [任务] 计划模式，/approve 批准执行；/exit 退出。多行任务请用 run - 从 stdin 读取。"
                         );
                         continue;
                     }
@@ -349,6 +349,23 @@ async fn run_once(
                     "[工具失败] {}",
                     result["error"].as_str().unwrap_or("unknown")
                 ),
+                RuntimeEvent::Progress {
+                    event: ProgressEvent::TodosUpdated { todos },
+                } => {
+                    let done = todos
+                        .iter()
+                        .filter(|t| t.status == mako_runtime::TodoStatus::Completed)
+                        .count();
+                    eprintln!("[待办 {done}/{}]", todos.len());
+                    for todo in &todos {
+                        let mark = match todo.status {
+                            mako_runtime::TodoStatus::Pending => "[ ]",
+                            mako_runtime::TodoStatus::InProgress => "[>]",
+                            mako_runtime::TodoStatus::Completed => "[x]",
+                        };
+                        eprintln!("  {mark} {}", todo.content);
+                    }
+                }
                 RuntimeEvent::Completed { result } => return Ok(result),
                 RuntimeEvent::Failed { error } => anyhow::bail!("{error}"),
                 RuntimeEvent::Cancelled => return Err(Cancelled.into()),

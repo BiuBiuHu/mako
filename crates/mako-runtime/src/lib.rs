@@ -12,5 +12,5 @@ pub use events::{
     EventEnvelope, ProgressEvent, RuntimeCommand, RuntimeEvent, RuntimeReply, RuntimeSnapshot,
     RuntimeStatus, TranscriptEntry,
 };
-pub use session::Session;
+pub use session::{Session, Todo, TodoStatus};
 pub use tokio_util::sync::CancellationToken;

@@ -1,5 +1,6 @@
 mod compaction;
 mod extensions;
+mod planning;
 pub use compaction::CompactionReport;
 use std::sync::Arc;
 use std::{
@@ -33,6 +34,8 @@ pub struct Agent {
     max_context_tokens: usize,
     /// Provider-reported prompt tokens of the last request and how many messages it sent.
     last_prompt: Option<(usize, usize)>,
+    /// Read-only planning; runtime state only, never persisted.
+    plan_mode: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -117,6 +120,7 @@ impl Agent {
             model: model.into(),
             workspace: tools.root().to_owned(),
             messages: vec![Message::text("system", system.clone())],
+            todos: Vec::new(),
         };
         Self {
             approvals: None,
@@ -140,6 +144,7 @@ impl Agent {
             max_context_bytes,
             max_context_tokens: mako_sdk::config::DEFAULT_MAX_CONTEXT_TOKENS,
             last_prompt: None,
+            plan_mode: false,
         }
     }
 
@@ -204,6 +209,18 @@ impl Agent {
         if cancellation.is_cancelled() {
             return Err(Cancelled.into());
         }
+        let prompt = match self.mode_command(prompt, emit) {
+            Some(planning::ModeCommand::Reply(text)) => {
+                return Ok(RunResult {
+                    text,
+                    steps: 0,
+                    usage: Vec::new(),
+                });
+            }
+            Some(planning::ModeCommand::Run(task)) => task,
+            None => prompt.to_owned(),
+        };
+        let prompt = prompt.as_str();
         self.refresh_system()?;
         self.delegations = 0;
         let compact_focus = prompt
@@ -241,6 +258,14 @@ impl Agent {
         }
         if self.depth == 0 {
             definitions.extend(self.extension_definitions());
+        }
+        if self.plan_mode {
+            definitions.retain(|v| {
+                !self.blocked_by_plan_mode(v["function"]["name"].as_str().unwrap_or_default())
+            });
+        }
+        if self.depth == 0 {
+            definitions.extend(self.planning_definitions());
         }
         if let Some(focus) = compact_focus {
             return self
@@ -308,9 +333,46 @@ impl Agent {
             }
             let calls = message.tool_calls.clone();
             self.session.messages.push(message);
+            let mut proposed_plan = None;
             for call in calls {
                 let name = call.function.name.clone();
                 let call_id = call.id.clone();
+                // Subagents have neither tool: their whitelist path below refuses them.
+                if (self.depth == 0 && (name == planning::TODO_TOOL || name == planning::PLAN_TOOL))
+                    || self.blocked_by_plan_mode(&name)
+                {
+                    let result = if cancellation.is_cancelled() {
+                        cancelled_tool_result()
+                    } else if name == planning::TODO_TOOL {
+                        let result = self.update_todos(&call.function.arguments, emit);
+                        // Keep the system prompt's copy current for the rest of this run,
+                        // so a mid-run compaction cannot lose the list.
+                        self.refresh_system()?;
+                        result
+                    } else if name == planning::PLAN_TOOL && self.plan_mode {
+                        match planning::parse_plan(&call.function.arguments) {
+                            Ok(plan) if proposed_plan.is_none() => {
+                                proposed_plan = Some(plan);
+                                json!({"ok":true,"result":"计划已提交给用户审批；等待用户 /approve 后再实施。"})
+                            }
+                            Ok(_) => json!({"ok":false,"error":"本轮已提交过计划"}),
+                            Err(error) => json!({"ok":false,"error":format!("{error:#}")}),
+                        }
+                    } else if name == planning::PLAN_TOOL {
+                        json!({"ok":false,"error":"当前不在计划模式，present_plan 不可用"})
+                    } else {
+                        json!({"ok":false,"denied":true,"error":"计划模式只允许只读工具；请先用 present_plan 提交计划，等待用户 /approve。"})
+                    };
+                    self.session
+                        .messages
+                        .push(Message::tool(&call.id, serde_json::to_string(&result)?));
+                    emit(ProgressEvent::ToolFinished {
+                        call_id,
+                        name,
+                        result,
+                    });
+                    continue;
+                }
                 let allowed = self
                     .allowed_tools
                     .as_ref()
@@ -399,6 +461,19 @@ impl Agent {
             self.checkpoint()?;
             if cancellation.is_cancelled() {
                 return Err(Cancelled.into());
+            }
+            if let Some(plan) = proposed_plan {
+                // The plan is the answer of this turn; keep the transcript well formed.
+                self.session
+                    .messages
+                    .push(Message::text("assistant", &plan));
+                self.checkpoint()?;
+                emit(ProgressEvent::PlanProposed { plan: plan.clone() });
+                return Ok(RunResult {
+                    text: plan,
+                    steps: step + child_steps,
+                    usage,
+                });
             }
         }
         bail!(
