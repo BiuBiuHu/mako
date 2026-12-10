@@ -32,3 +32,6 @@
 ## v2 品牌实施与失败归因（2026-12-10）
 用户明确“好，就用Mako”，品牌范围延续本需求；品牌前保存点 1ca88f1319cff687a7b59bd855fea72ff17e4eb2。当前目录/包统一为 apps/mako、crates/mako-*，终端命令 mako；新项目目录 .mako，旧 .han-agent 配置/技能/会话可读且不删除，凭证服务标识不变。历史验收文档不批量改写；仓库 URL 不变，未执行 crates.io 发布。
 上一轮五平台编译/原生 Rust 测试均通过，Unix 四个平台安装/PTY 通过；Windows 安装 fixture 的 `$script:` 状态被子脚本作用域遮蔽，导致模拟 release 缺包。测试状态已改为唯一前缀测试变量并在 finally 清理，等待同一入口原生复验；不将该失败记为安装功能成功。
+
+## Runner 可用性调整（2026-12-10）
+最终候选 8544753 的 macos-15 ARM job 长时间未分配 runner（runner_name 为空），已通过官方 runner 列表确认 macos-26 ARM 可用并切换池；保留 aarch64 target 强校验与 MACOSX_DEPLOYMENT_TARGET=11.0。不是降低架构/测试门禁。Windows 原生测试持续跟踪；tag 预检网络失败必须失败关闭，不能将请求错误当成 tag 不存在。

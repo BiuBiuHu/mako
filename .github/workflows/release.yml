@@ -53,7 +53,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-15
+          - os: macos-26
             target: aarch64-apple-darwin
           - os: macos-15-intel
             target: x86_64-apple-darwin
@@ -165,7 +165,8 @@ jobs:
             echo '版本已存在；禁止覆盖。检查草稿或使用新版本。' >&2
             exit 1
           fi
-          if test -n "$(git ls-remote --tags origin "refs/tags/v$VERSION")"; then
+          existing_tag=$(git ls-remote --tags origin "refs/tags/v$VERSION")
+          if test -n "$existing_tag"; then
             echo 'tag 已存在；请核对映射，禁止复用未知来源的版本。' >&2
             exit 1
           fi
