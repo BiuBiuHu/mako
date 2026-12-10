@@ -21,6 +21,7 @@ done
 [ "${FAIL_DOWNLOAD:-0}" = 0 ] || exit 22
 exec /bin/cp "$FIXTURE/${url##*/}" "$out"
 '''); (tools/'curl').chmod(0o755)
+    (tools/'gh').write_text('#!/bin/sh\nexit 1\n'); (tools/'gh').chmod(0o755)
     env=dict(os.environ, HOME=str(home), PATH=f'{tools}:/usr/bin:/bin', SHELL='/bin/zsh', FIXTURE=str(fixture), HAN_AGENT_NO_MODIFY_PATH='1', HAN_AGENT_INSTALL_DIR=str(home/'custom bin'))
     env.pop('GH_TOKEN',None); env.pop('GITHUB_TOKEN',None)
     def install(ok=True, **extra):

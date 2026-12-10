@@ -2,7 +2,9 @@ name: Rust CI
 on:
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "**.md"]
   pull_request:
+    paths-ignore: ["docs/**", "**.md"]
 jobs:
   check:
     strategy:

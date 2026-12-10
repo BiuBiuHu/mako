@@ -8,6 +8,7 @@ on:
       - install.sh
       - install.ps1
       - scripts/package_release.py
+      - scripts/acceptance_launch.py
       - scripts/test_distribution.py
       - scripts/test_install_windows.ps1
       - .github/workflows/release.yml
@@ -111,6 +112,7 @@ jobs:
         run: |
           python3 -m venv work/qa-venv
           work/qa-venv/bin/pip install pyte==0.8.2 wcwidth==0.9.6
+          work/qa-venv/bin/python scripts/acceptance_launch.py --binary target/release/han-agent
           work/qa-venv/bin/python scripts/acceptance_approvals.py --binary target/release/han-agent
           work/qa-venv/bin/python scripts/acceptance_workbench.py --binary target/release/han-agent
       - uses: actions/upload-artifact@v4
