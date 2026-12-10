@@ -87,6 +87,14 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 
 上下文被压缩时（自动触发或 `/compact [重点]`）产生 `progress` / `context_compacted` 事件，`report` 包含 `before_tokens`、`after_tokens`（估算值）、`pruned_tool_results`、`summarized_messages` 和 `manual`。这是新增事件，`protocol_version` 仍为 1，宿主应忽略不认识的事件类型。提交 `{"type":"submit","prompt":"/compact 重点"}` 即可手动压缩，结果文本在 `completed` 中返回。
 
+待办与计划模式（同样是新增事件，`protocol_version` 仍为 1）：
+
+- `progress` / `todos_updated`：`todos` 是完整清单，每项为 `{"content":"…","status":"pending|in_progress|completed"}`。
+- `progress` / `plan_mode_changed`：`enabled` 为布尔值。
+- `progress` / `plan_proposed`：`plan` 为计划正文；随后的 `completed` 中 `result.text` 也是同一份计划。
+
+用 `submit` 提交 `/plan`、`/plan 任务`、`/plan off`、`/approve [补充说明]` 控制计划模式。`/plan`、`/plan off` 以及不在计划模式时的 `/approve` 不调用模型，直接以 `steps: 0` 的 `completed` 返回说明文字。
+
 终止类型为 `completed`、`failed`、`cancelled`；Runtime 关闭时还有 `closed` 事件。终止事件只表示任务生命周期，工具执行成功或命令退出码应读取 `tool_finished.result`。模型 token 级文本增量尚未实现。
 
 事件和请求响应可能交错；用请求 id 配对响应，用 run_id 归属任务，不要假设二者的固定先后。`sequence` 在一个子进程内递增，进程重启后从头开始。

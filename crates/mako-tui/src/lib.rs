@@ -58,6 +58,28 @@ struct View {
     tools_focused: bool,
     rendered: Option<(u16, Vec<Line<'static>>)>,
     anchor: Option<(u16, usize)>,
+    plan_mode: bool,
+    plan_pending: bool,
+}
+
+fn todo_text(todos: &[mako_runtime::Todo]) -> String {
+    if todos.is_empty() {
+        return "待办清单已清空".into();
+    }
+    let done = todos
+        .iter()
+        .filter(|t| t.status == mako_runtime::TodoStatus::Completed)
+        .count();
+    let mut text = format!("待办 {done}/{}", todos.len());
+    for todo in todos {
+        let mark = match todo.status {
+            mako_runtime::TodoStatus::Pending => "☐",
+            mako_runtime::TodoStatus::InProgress => "▶",
+            mako_runtime::TodoStatus::Completed => "☑",
+        };
+        text.push_str(&format!("\n{mark} {}", todo.content));
+    }
+    text
 }
 
 fn push(queue: &mut VecDeque<String>, value: String) {
@@ -174,6 +196,23 @@ impl View {
                         ),
                     );
                 }
+                ProgressEvent::TodosUpdated { todos } => {
+                    self.invalidate();
+                    push(&mut self.messages, todo_text(&todos));
+                }
+                ProgressEvent::PlanModeChanged { enabled } => {
+                    self.plan_mode = enabled;
+                    push(
+                        &mut self.tools,
+                        if enabled {
+                            "进入计划模式"
+                        } else {
+                            "退出计划模式"
+                        }
+                        .into(),
+                    );
+                }
+                ProgressEvent::PlanProposed { .. } => self.plan_pending = true,
                 ProgressEvent::StepStarted { step } => {
                     if !self.partial.is_empty() {
                         self.invalidate();
@@ -201,6 +240,11 @@ impl View {
                     let (ok, text) = tool_output::result_text(&name, &result);
                     self.invalidate();
                     push(&mut self.details, text.clone());
+                    // Todos and plans have their own rendering; only failures matter here.
+                    if ok && matches!(name.as_str(), "update_todos" | "present_plan") {
+                        push(&mut self.tools, format!("{name}: 成功"));
+                        return;
+                    }
                     let visible = text.lines().take(14).collect::<Vec<_>>().join("\n");
                     push(
                         &mut self.messages,
@@ -218,12 +262,18 @@ impl View {
             },
             RuntimeEvent::Completed { result } => {
                 self.partial.clear();
+                let hint = if std::mem::take(&mut self.plan_pending) {
+                    "\n\n---\n计划模式：输入 /approve [补充说明] 按此计划执行，直接输入意见继续修改计划，/plan off 退出。"
+                } else {
+                    ""
+                };
                 push(
                     &mut self.messages,
-                    format!("### Mako · {} 轮\n\n{}", result.steps, result.text),
+                    format!("### Mako · {} 轮\n\n{}{hint}", result.steps, result.text),
                 );
             }
             RuntimeEvent::Failed { error } => {
+                self.plan_pending = false;
                 if !self.partial.is_empty() {
                     push(
                         &mut self.messages,
@@ -239,6 +289,7 @@ impl View {
             }
             RuntimeEvent::Cancelled => {
                 self.partial.clear();
+                self.plan_pending = false;
                 push(
                     &mut self.messages,
                     "任务已取消；已完成的操作不会回滚。".into(),
@@ -346,7 +397,12 @@ impl View {
         };
         frame.render_widget(
             Paragraph::new(format!(
-                "{status} · #{} · {title}\n{root} · 写入:{} 命令:{} · {}{elapsed}",
+                "{status}{} · #{} · {title}\n{root} · 写入:{} 命令:{} · {}{elapsed}",
+                if self.plan_mode {
+                    " · 计划模式"
+                } else {
+                    ""
+                },
                 snapshot.run_id,
                 permission(snapshot.permissions.write),
                 permission(snapshot.permissions.shell),
@@ -834,7 +890,7 @@ where
                                         text if text.starts_with("/search ")=>{view.search=Some(text[8..].trim().into());view.editor.clear();},
                                         text if text.starts_with('/')=>{
                                             match commands::execute(&runtime,text).await {
-                                                Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill ")||text.starts_with("/compact"){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
+                                                Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill ")||text.starts_with("/compact")||text.starts_with("/plan")||text.starts_with("/approve"){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
                                                 Err(error)=>{view.invalidate();push(&mut view.messages,format!("操作未完成：{error}\n\nF3 /key 更新凭证；/model 切换模型；/retry 从实际状态继续。"));},
                                             }
                                         },

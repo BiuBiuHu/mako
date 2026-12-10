@@ -43,6 +43,17 @@ pub enum ProgressEvent {
     ContextCompacted {
         report: crate::agent::CompactionReport,
     },
+    /// The agent replaced its todo list (full list, not a diff).
+    TodosUpdated {
+        todos: Vec<crate::session::Todo>,
+    },
+    PlanModeChanged {
+        enabled: bool,
+    },
+    /// Plan mode produced a plan; the turn has ended and waits for /approve.
+    PlanProposed {
+        plan: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
