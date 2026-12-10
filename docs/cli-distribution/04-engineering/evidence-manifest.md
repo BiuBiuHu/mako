@@ -22,3 +22,5 @@ v1 · 2026-12-10 · 初始实施证据；最终结果持续补回当前文档。
 - `mako-install.log` / `mako-launch.log` / `mako-approvals.log` / `mako-workbench.log`：真实 release 程序、隔离安装/无 Cargo 启动、真实工具/本地模型/PTY 通过。
 - 前置五平台 CI：https://github.com/BiuBiuHu/codingAgent/actions/runs/48439077913；Windows fixture 失败日志 `work/distribution/ci-failed-before-brand.log` 已归因/修复，不标为通过。
 - 品牌前保存点：1ca88f1319cff687a7b59bd855fea72ff17e4eb2；现有 qwen-intro.html 仍不提交。
+
+发布校验脚本 fixture：五种包装格式/14 资产、版本固定、PowerShell 5 BOM、manifest/安装字节 SHA 与损坏 bootstrap 拒绝通过。该 fixture 复用本机程序，仅证明包装协议；架构证据来自五平台原生 CI。正式 Verify published release 工作流在发布后使用真实 API/下载/安装/update --force，无 Cargo PATH。

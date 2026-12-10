@@ -30,7 +30,7 @@
 2. 合并 Code PR；同步 main，冻结 merge SHA。从同步 main 创建仅文档 Release PR，保持 open。
 3. main 精确 SHA workflow_dispatch 0.4.0；流水线禁止其他分支/版本错配/覆盖既有版本，五平台成功才创建 draft。manifest 每行的源码 SHA 与 main SHA 相等。
 4. 下载 draft 全部资产到隔离目录，逐个核对 SHA256SUMS、manifest、五种 archive；macOS ARM 实际安装程序启动 TUI/工具 fixture；检查无 Cargo、无生产 Key。允许从 draft 下载验收，不将 draft 设置为 latest。
-5. 原 draft 发布为正式 v0.4.0；固定 tag/最新 API/commit/14 个资产核对；用授权用户从正式入口安装、--check、--force 重装并复核字节。Windows/Linux 真实原生功能由同一来源流水线覆盖，正式资产摘要必须与 preview 中构建产物一致。
+5. 原 draft 发布为正式 v0.4.0；固定 tag/最新 API/commit/14 个资产核对；用授权用户从正式入口安装、--check、--force 重装并复核字节。Windows/Linux 真实原生功能由同一来源流水线覆盖，正式资产摘要必须与本次 draft 构建产物一致；执行 Verify published release 工作流，五个平台从正式 Release 实际安装、检查更新、原生强制重装并核对已安装字节，不使用 mock 网络。
 6. 观察至少两分钟并重复只读元数据/下载/更新探针，检查副作用仅隔离用户安装目录、真实账户权限不变、没有其他版本/资产漂移。
 7. 回填测试与发布证据，合并 Release PR；验证 origin/main 包含候选，pull --ff-only，保留主工作树与原有用户文件，清理仅本次已用完分支/工作树。
 
