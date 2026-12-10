@@ -80,8 +80,10 @@ impl Agent {
         let normalize = |name: &str| {
             match name {
                 "Read" => "read_file",
-                "Glob" => "list_files",
-                "Grep" => "search",
+                "Glob" => "glob",
+                "Grep" => "grep",
+                // `search` was replaced by `grep`; keep old agent files working.
+                "search" => "grep",
                 "Write" => "write_file",
                 "Edit" => "edit_file",
                 "Bash" => "run_command",
@@ -92,7 +94,14 @@ impl Agent {
         let mut allowed: HashSet<String> = definition
             .tools
             .clone()
-            .unwrap_or_else(|| vec!["read_file".into(), "list_files".into(), "search".into()])
+            .unwrap_or_else(|| {
+                vec![
+                    "read_file".into(),
+                    "list_files".into(),
+                    "glob".into(),
+                    "grep".into(),
+                ]
+            })
             .iter()
             .map(|s| normalize(s))
             .collect();
@@ -114,7 +123,7 @@ impl Agent {
         );
         ensure!(
             !allowed.is_empty() && allowed.iter().all(|s| available.contains(s)),
-            "子代理 tools 含不支持/空的工具，支持 read_file/list_files/search/write_file/edit_file/run_command 及 Read/Glob/Grep/Write/Edit/Bash 别名"
+            "子代理 tools 含不支持/空的工具，支持 read_file/list_files/glob/grep/write_file/edit_file/run_command 及 Read/Glob/Grep/Write/Edit/Bash 别名（search 视为 grep）"
         );
         if let Some(parent) = &self.allowed_tools {
             ensure!(allowed.is_subset(parent), "子代理工具不能扩大父级范围");

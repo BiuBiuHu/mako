@@ -68,7 +68,7 @@ model: inherit
 
 `/agents` 查看定义；`/agent reviewer 审查本次变更` 直接执行，模型也可用 run_subagent 委派。
 
-每个子代理有独立对话，不复制父会话历史；使用当前模型，model 只支持 inherit 或当前模型 ID。tools 默认 read_file/list_files/search，可选 write_file/edit_file/run_command。支持 Read/Glob/Grep/Write/Edit/Bash 别名。disallowedTools 支持完整工具名列表并优先排除，不支持 `Bash(command *)` 等命令模式；不支持或空的配置会明确拒绝，不静默扩大权限。
+每个子代理有独立对话，不复制父会话历史；使用当前模型，model 只支持 inherit 或当前模型 ID。tools 默认 read_file/list_files/glob/grep，可选 write_file/edit_file/run_command。支持 Read/Glob/Grep/Write/Edit/Bash 别名（Glob→glob，Grep→grep；旧配置中的 search 视为 grep）。disallowedTools 支持完整工具名列表并优先排除，不支持 `Bash(command *)` 等命令模式；不支持或空的配置会明确拒绝，不静默扩大权限。
 
 定义子代理可以请求哪些工具，不会授予工具权限。写入与 Shell 同样经过父 Runtime 审批，弹窗显示子代理名；取消父任务会取消子任务。每任务最多 4 次委派，每次最多 8 轮模型调用，禁止子代理递归委派；无持久后台进程或 hooks。未支持的 agent frontmatter 字段产生诊断并跳过该定义，不能假定其他产品配置全部兼容。
 

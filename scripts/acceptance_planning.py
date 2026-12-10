@@ -41,6 +41,18 @@ class Handler(BaseHTTPRequestHandler):
             assert not tools & WRITERS and "run_subagent" not in tools, tools
             assert {"present_plan", "update_todos", "read_file"} <= tools, tools
             if last["role"] == "user":
+                # Investigation through the read-only finders.
+                assert {"grep", "glob"} <= tools and "search" not in tools, tools
+                message = {"role": "assistant", "content": None, "tool_calls": [
+                    call("find-1", "glob", {"pattern": "*.rs"}),
+                    call("find-2", "grep", {"pattern": r"fn \w+_marker\(", "glob": "src/**/*.rs", "context": 1}),
+                ]}
+            elif results[-1].get("result", {}).get("matches") is not None and len(results) == 2:
+                found = results[-2]["result"]["files"]
+                assert sorted(found) == ["src/deep/b.rs", "src/main.rs"], found
+                hits = [(m["path"], m["line"], m["match"]) for m in results[-1]["result"]["matches"]]
+                assert ("src/deep/b.rs", 2, True) in hits and ("src/deep/b.rs", 1, False) in hits, hits
+                assert all(p != "src/main.rs" or not m for p, _, m in hits), hits
                 message = {"role": "assistant", "content": None, "tool_calls": [
                     call("todo-1", "update_todos", {"todos": [
                         {"content": "TODO_INVESTIGATE", "status": "in_progress"},
@@ -92,6 +104,9 @@ api_key_env = "MAKO_PLANNING_FIXTURE_KEY"
 ''')
     workspace = OUT / f"workspace-{harness.RUN}"
     workspace.mkdir()
+    (workspace / "src/deep").mkdir(parents=True)
+    (workspace / "src/main.rs").write_text("fn main() {}\n")
+    (workspace / "src/deep/b.rs").write_text("// context\nfn found_marker() {}\n")
     session = workspace / "planning.session.json"
     command = [str(Path(args.binary).resolve()), "--config", str(config), "tui",
                "--workspace", str(workspace), "--session", str(session)]
@@ -135,7 +150,7 @@ api_key_env = "MAKO_PLANNING_FIXTURE_KEY"
         (OUT / "requests.json").write_text(json.dumps(REQUESTS, ensure_ascii=False, indent=2))
         (OUT / "result.json").write_text(json.dumps({"result": "PASS", "fixture": "loopback HTTP, no real model",
             "binary": str(Path(args.binary).resolve()), "requests": len(REQUESTS),
-            "checks": ["/plan local toggle", "status bar indicator", "read-only tool surface", "hidden write refused",
+            "checks": ["grep/glob in plan mode", "/plan local toggle", "status bar indicator", "read-only tool surface", "hidden write refused",
                        "todo checklist rendering", "present_plan ends turn", "approve hint", "/approve with note",
                        "write tools restored with approval gate", "todos persisted", "plan mode not persisted"]},
             ensure_ascii=False, indent=2))
