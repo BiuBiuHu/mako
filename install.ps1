@@ -52,7 +52,7 @@ try {
     $actualVersion = & $binary --version
     if ($LASTEXITCODE -ne 0 -or $actualVersion -ne ('mako ' + $release.tag_name.TrimStart('v'))) { throw '程序无法运行或版本不符，旧程序保持不变' }
     # File.Replace is atomic and preserves the old destination if Windows denies a busy exe.
-    if (Test-Path $destination) { [IO.File]::Replace($binary, $destination, $null) }
+    if (Test-Path $destination) { [IO.File]::Replace($binary, $destination, (Join-Path $stage 'previous.exe')) }
     else { [IO.File]::Move($binary, $destination) }
     if (-not $NoModifyPath -and $env:MAKO_NO_MODIFY_PATH -ne '1' -and $env:HAN_AGENT_NO_MODIFY_PATH -ne '1') {
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')

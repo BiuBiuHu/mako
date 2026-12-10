@@ -60,6 +60,7 @@ jobs:
           - os: windows-2022
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -72,7 +73,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: echo 'RUSTFLAGS=-C target-feature=+crt-static' >> "$GITHUB_ENV"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             ~/.cargo/registry
@@ -94,6 +96,8 @@ jobs:
           SOURCE_COMMIT: ${{ needs.plan.outputs.commit }}
           TARGET: ${{ matrix.target }}
         run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "$TARGET"
           binary=target/release/mako
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           test "$("$binary" --version)" = "mako $VERSION"
@@ -120,6 +124,15 @@ jobs:
           name: binary-${{ matrix.target }}
           path: dist/release/*
           if-no-files-found: error
+      - name: Cache native dependencies after validation
+        if: always() && !cancelled() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
   draft:
     if: github.event_name == 'workflow_dispatch'
     needs: [plan, build]
@@ -150,6 +163,10 @@ jobs:
         run: |
           if gh release view "v$VERSION" >/dev/null 2>&1; then
             echo '版本已存在；禁止覆盖。检查草稿或使用新版本。' >&2
+            exit 1
+          fi
+          if test -n "$(git ls-remote --tags origin "refs/tags/v$VERSION")"; then
+            echo 'tag 已存在；请核对映射，禁止复用未知来源的版本。' >&2
             exit 1
           fi
           cp docs/cli-distribution/06-ops/release-notes.md work-release-notes.md

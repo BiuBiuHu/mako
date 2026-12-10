@@ -47,13 +47,15 @@ struct Updater {
 
 impl Updater {
     fn new(api: &str, token: Option<String>) -> Result<Self> {
+        let api = Url::parse(api)?;
         Ok(Self {
             client: Client::builder()
+                .https_only(api.scheme() == "https")
                 .user_agent(concat!("mako/", env!("CARGO_PKG_VERSION")))
                 .timeout(Duration::from_secs(120))
                 .connect_timeout(Duration::from_secs(15))
                 .build()?,
-            api: Url::parse(api)?,
+            api,
             token,
         })
     }
