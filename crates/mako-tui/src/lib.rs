@@ -160,6 +160,20 @@ impl View {
                         }
                     ),
                 ),
+                ProgressEvent::ContextCompacted { report } => {
+                    self.invalidate();
+                    push(
+                        &mut self.messages,
+                        format!(
+                            "上下文已{}压缩：约 {} → {} token（裁剪 {} 条工具输出，摘要 {} 条消息）",
+                            if report.manual { "手动" } else { "自动" },
+                            report.before_tokens,
+                            report.after_tokens,
+                            report.pruned_tool_results,
+                            report.summarized_messages
+                        ),
+                    );
+                }
                 ProgressEvent::StepStarted { step } => {
                     if !self.partial.is_empty() {
                         self.invalidate();
@@ -820,7 +834,7 @@ where
                                         text if text.starts_with("/search ")=>{view.search=Some(text[8..].trim().into());view.editor.clear();},
                                         text if text.starts_with('/')=>{
                                             match commands::execute(&runtime,text).await {
-                                                Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill "){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
+                                                Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill ")||text.starts_with("/compact"){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
                                                 Err(error)=>{view.invalidate();push(&mut view.messages,format!("操作未完成：{error}\n\nF3 /key 更新凭证；/model 切换模型；/retry 从实际状态继续。"));},
                                             }
                                         },

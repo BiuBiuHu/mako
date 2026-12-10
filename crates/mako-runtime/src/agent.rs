@@ -1,4 +1,6 @@
+mod compaction;
 mod extensions;
+pub use compaction::CompactionReport;
 use std::sync::Arc;
 use std::{
     collections::HashSet,
@@ -28,6 +30,9 @@ pub struct Agent {
     session_path: Option<PathBuf>,
     max_steps: usize,
     max_context_bytes: usize,
+    max_context_tokens: usize,
+    /// Provider-reported prompt tokens of the last request and how many messages it sent.
+    last_prompt: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -133,7 +138,14 @@ impl Agent {
             session_path: None,
             max_steps,
             max_context_bytes,
+            max_context_tokens: mako_sdk::config::DEFAULT_MAX_CONTEXT_TOKENS,
+            last_prompt: None,
         }
+    }
+
+    /// Token budget that drives automatic compaction (80% triggers it).
+    pub fn set_max_context_tokens(&mut self, tokens: usize) {
+        self.max_context_tokens = tokens;
     }
 
     pub fn set_session(&mut self, path: &Path, resume: bool) -> Result<()> {
@@ -194,13 +206,18 @@ impl Agent {
         }
         self.refresh_system()?;
         self.delegations = 0;
+        let compact_focus = prompt
+            .strip_prefix("/compact")
+            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
         let prompt = if let Some(rest) = prompt.strip_prefix('$') {
             let (name, task) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
             format!("{}\n\nUser task: {}", self.skill(name)?, task)
         } else {
             prompt.to_owned()
         };
-        self.session.messages.push(Message::text("user", &prompt));
+        if compact_focus.is_none() {
+            self.session.messages.push(Message::text("user", &prompt));
+        }
         if let Some(rest) = prompt.strip_prefix("/agent ") {
             let (name, task) = rest.split_once(' ').context("用法：/agent NAME TASK")?;
             let result = self.delegate(name, task, cancellation, emit).await?;
@@ -225,14 +242,27 @@ impl Agent {
         if self.depth == 0 {
             definitions.extend(self.extension_definitions());
         }
+        if let Some(focus) = compact_focus {
+            return self
+                .manual_compact(focus.trim(), &definitions, cancellation, emit)
+                .await;
+        }
         let mut usage = Vec::new();
         let mut child_steps = 0usize;
+        let mut compactions = 0usize;
         for step in 1..=self.max_steps {
+            if compactions < compaction::MAX_AUTO_COMPACTIONS
+                && self.estimated_tokens(&definitions)? >= self.compact_threshold()
+            {
+                compactions += 1;
+                self.compact(&definitions, None, false, cancellation, emit)
+                    .await?;
+            }
             let size = serde_json::to_vec(&self.session.messages)?.len()
                 + serde_json::to_vec(&definitions)?.len();
             ensure!(
                 size <= self.max_context_bytes,
-                "上下文超过本地字节预算，请启动新会话或提高 max_context_bytes；未自动丢弃历史"
+                "上下文超过本地字节预算，自动压缩后仍然超限；请执行 /compact、启动新会话或提高 max_context_bytes"
             );
             emit(ProgressEvent::StepStarted { step });
             let delta = |text: &str| emit(ProgressEvent::ModelTextDelta { text: text.into() });
@@ -241,6 +271,7 @@ impl Agent {
                 _ = cancellation.cancelled() => return Err(Cancelled.into()),
                 response = self.provider.complete_with_progress(&self.session.messages, &definitions,&delta) => response?,
             };
+            self.record_usage(&completion.usage, self.session.messages.len());
             let message = completion.message;
             ensure!(
                 message.role == "assistant",

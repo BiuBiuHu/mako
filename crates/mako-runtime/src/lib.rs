@@ -5,7 +5,7 @@ pub mod control;
 pub mod events;
 pub mod session;
 
-pub use agent::{Agent, Cancelled, RunResult};
+pub use agent::{Agent, Cancelled, CompactionReport, RunResult};
 pub use approvals::{ApprovalDecision, ApprovalRequest};
 pub use control::RuntimeHandle;
 pub use events::{

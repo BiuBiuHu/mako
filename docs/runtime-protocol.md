@@ -85,6 +85,8 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 {"type":"event","event":{"sequence":5,"run_id":1,"event":{"type":"completed","result":{"text":"项目结构分析完成","steps":2,"usage":[]}}}}
 ```
 
+上下文被压缩时（自动触发或 `/compact [重点]`）产生 `progress` / `context_compacted` 事件，`report` 包含 `before_tokens`、`after_tokens`（估算值）、`pruned_tool_results`、`summarized_messages` 和 `manual`。这是新增事件，`protocol_version` 仍为 1，宿主应忽略不认识的事件类型。提交 `{"type":"submit","prompt":"/compact 重点"}` 即可手动压缩，结果文本在 `completed` 中返回。
+
 终止类型为 `completed`、`failed`、`cancelled`；Runtime 关闭时还有 `closed` 事件。终止事件只表示任务生命周期，工具执行成功或命令退出码应读取 `tool_finished.result`。模型 token 级文本增量尚未实现。
 
 事件和请求响应可能交错；用请求 id 配对响应，用 run_id 归属任务，不要假设二者的固定先后。`sequence` 在一个子进程内递增，进程重启后从头开始。

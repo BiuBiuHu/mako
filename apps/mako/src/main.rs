@@ -178,6 +178,7 @@ fn build_agent(
         steps,
         config.max_context_bytes,
     );
+    agent.set_max_context_tokens(config.max_context_tokens);
     if let Some(path) = &options.session {
         agent.set_session(path, options.resume)?;
     }
@@ -279,7 +280,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                     "/exit" | "/quit" => break,
                     "/help" => {
                         eprintln!(
-                            "输入任务开始执行。权限由启动参数决定；/exit 退出。多行任务请用 run - 从 stdin 读取。"
+                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/exit 退出。多行任务请用 run - 从 stdin 读取。"
                         );
                         continue;
                     }

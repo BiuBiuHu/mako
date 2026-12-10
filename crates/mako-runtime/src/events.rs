@@ -39,6 +39,10 @@ pub enum ProgressEvent {
         name: String,
         result: Value,
     },
+    /// The conversation sent to the model was compacted (automatically or via /compact).
+    ContextCompacted {
+        report: crate::agent::CompactionReport,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

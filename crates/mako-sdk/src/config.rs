@@ -23,8 +23,13 @@ pub struct Config {
     pub max_steps: usize,
     pub timeout_secs: u64,
     pub max_context_bytes: usize,
+    /// Estimated token budget; the runtime compacts the conversation at 80% of it.
+    pub max_context_tokens: usize,
     pub providers: BTreeMap<String, ProviderConfig>,
 }
+
+/// Supported by current mainstream models; raise it for larger context windows.
+pub const DEFAULT_MAX_CONTEXT_TOKENS: usize = 128_000;
 
 fn default_streaming() -> bool {
     true
@@ -49,6 +54,7 @@ impl Default for Config {
             max_steps: 30,
             timeout_secs: 180,
             max_context_bytes: 2_000_000,
+            max_context_tokens: DEFAULT_MAX_CONTEXT_TOKENS,
             providers,
         }
     }
@@ -78,6 +84,10 @@ impl Config {
         ensure!(
             self.max_context_bytes >= 1024,
             "max_context_bytes 不能小于 1024"
+        );
+        ensure!(
+            self.max_context_tokens >= 4096,
+            "max_context_tokens 不能小于 4096"
         );
         ensure!(
             self.providers.contains_key(&self.default_provider),
@@ -120,5 +130,20 @@ impl ProviderConfig {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod context_budget_tests {
+    use super::*;
+
+    #[test]
+    fn max_context_tokens_defaults_and_is_validated() {
+        let config: Config = toml::from_str("").unwrap();
+        assert_eq!(config.max_context_tokens, DEFAULT_MAX_CONTEXT_TOKENS);
+        let config: Config = toml::from_str("max_context_tokens = 262144").unwrap();
+        assert_eq!(config.max_context_tokens, 262_144);
+        let config: Config = toml::from_str("max_context_tokens = 100").unwrap();
+        assert!(config.validate().is_err());
     }
 }

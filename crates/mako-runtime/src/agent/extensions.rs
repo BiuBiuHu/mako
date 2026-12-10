@@ -135,6 +135,8 @@ impl Agent {
             session_path: None,
             max_steps: self.max_steps.min(8),
             max_context_bytes: self.max_context_bytes,
+            max_context_tokens: self.max_context_tokens,
+            last_prompt: None,
             base_system: base,
             project: self.project.clone(),
             allowed_tools: Some(allowed),

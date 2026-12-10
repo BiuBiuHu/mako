@@ -161,6 +161,7 @@ default_provider = "my-provider"
 max_steps = 30
 timeout_secs = 180
 max_context_bytes = 2000000
+max_context_tokens = 128000
 
 [providers.my-provider]
 base_url = "https://your-gateway.example/v1"
@@ -220,7 +221,7 @@ cat task.txt | mako run --workspace /absolute/path/to/repo -
 
 HTTP 429 与 5xx 最多请求三次，使用有上限的 Retry-After/退避；鉴权错误和格式错误直接失败。错误响应会遮蔽当前 API Key。截断输出、内容过滤和非正常结束不会执行该轮工具调用。工具 ID 必须非空、唯一，单轮最多 32 个，按返回顺序串行执行以保持读写依赖。
 
-`max_steps` 限制模型调用轮数（默认 30），`max_context_bytes` 是本地序列化字节预算，不是 token 数。达到上限明确报错，不静默丢弃历史。当前不包含自动上下文压缩、流式 UI、MCP、沙箱或自动 Git 回滚。
+`max_steps` 限制模型调用轮数（默认 30）。`max_context_tokens`（默认 128000）是上下文 token 预算：以厂商返回的 `prompt_tokens` 为准、新消息按字节 ÷ 3 估算，达到 80% 时自动压缩（先裁剪旧工具输出，仍超限再由当前模型生成摘要，保留最近约 30% 原文）。压缩前的完整会话归档为 `<会话文件>.compact-N.json`。也可以用 `/compact [重点]` 手动压缩（TUI 与 chat 均可）。每个任务最多自动压缩 3 次；`max_context_bytes` 是最后的字节硬上限，超过时报错。设计说明见 [上下文压缩技术方案](docs/context-compaction/04-engineering/technical-design.md)。当前不包含 MCP、沙箱或自动 Git 回滚。
 
 ## 结构与扩展
 
