@@ -241,7 +241,7 @@ SDK 和 Runtime 不依赖终端 UI。自定义工具实现 `ToolExecutor`，自�
 
 ## 开发验证
 
-CI 分工（PR 只跑托管 Linux，macOS 用自托管 Mac，发布时才跑 Windows）及 runner 注册步骤见 [自托管 Mac runner](docs/ci/self-hosted-runner.md)。
+CI 分工：PR 和 main 只跑 GitHub 托管的 Linux；macOS 与 Windows 只在手动触发的 Release binaries 流程中构建和验收。
 
 ```sh
 cargo fmt --all --check

@@ -6,17 +6,12 @@ on:
   pull_request:
     paths-ignore: ["docs/**", "**.md"]
   workflow_dispatch:
-# 私有仓库按分钟计费（macOS 10 倍、Windows 2 倍）。PR 只跑 GitHub 托管的 Linux；
-# macOS 在自托管 Mac runner 上跑（见 docs/ci/self-hosted-runner.md），
-# 只在合入 main 或手动触发时运行，Mac 离线时不会卡住 PR。
+# 私有仓库按分钟计费（macOS 10 倍、Windows 2 倍）。日常 CI 只跑 GitHub 托管的 Linux；
+# macOS 与 Windows 只在手动触发的发布流程（release.yml）里运行。
 jobs:
   check:
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"name":"linux","runner":"ubuntu-latest"}]' || '[{"name":"linux","runner":"ubuntu-latest"},{"name":"macos","runner":["self-hosted","macOS","ARM64"]}]') }}
-    name: check (${{ matrix.name }})
-    runs-on: ${{ matrix.runner }}
+    name: check (linux)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -28,10 +23,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ci-${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
+          key: ci-linux-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            ci-${{ matrix.name }}-
-            release-${{ matrix.name == 'macos' && 'aarch64-apple-darwin' || 'x86_64-unknown-linux-gnu' }}-
+            ci-linux-
+            release-x86_64-unknown-linux-gnu-
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo test --workspace --locked
@@ -48,7 +43,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: approval-evidence-${{ matrix.name }}
+          name: approval-evidence-linux
           path: |
             work/approval-acceptance
             work/workbench-acceptance
