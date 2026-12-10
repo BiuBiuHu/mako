@@ -223,3 +223,28 @@ async fn cancelling_command_future_terminates_process_group() {
     tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
     assert!(!dir.path().join("cancelled").exists());
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_shell_uses_cmd_and_captures_status() {
+    let (dir, tools) = workspace(false, true);
+    let result = call(
+        &tools,
+        "run_command",
+        json!({"command":"echo hello> output.txt & echo problem 1>&2 & exit /b 7"}),
+    )
+    .await;
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["result"]["exit_code"], 7);
+    assert!(
+        result["result"]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("problem")
+    );
+    assert!(
+        std::fs::read_to_string(dir.path().join("output.txt"))
+            .unwrap()
+            .contains("hello")
+    );
+}

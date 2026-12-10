@@ -18,6 +18,7 @@ mod preferences;
 mod secrets;
 #[cfg(feature = "tui")]
 mod ui;
+mod update;
 
 #[derive(Parser)]
 #[command(version, about = "Rust coding agent，默认使用 Qwen4-Max")]
@@ -26,11 +27,13 @@ struct Cli {
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Subcommand)]
 enum Commands {
+    /// 检查或安装 GitHub Release；不需要 Rust，不修改会话和密钥
+    Update(update::Options),
     /// 生成 TOML 配置模板（不会覆盖已有文件）
     Init {
         #[arg(long, default_value = "han-agent.toml")]
@@ -99,6 +102,24 @@ struct RunOptions {
     /// run 模式输出 JSON，便于脚本处理
     #[arg(long)]
     json: bool,
+}
+
+impl RunOptions {
+    #[cfg(feature = "tui")]
+    fn parse_default() -> Self {
+        Self {
+            provider: None,
+            model: None,
+            base_url: None,
+            workspace: PathBuf::from("."),
+            allow_write: false,
+            allow_shell: false,
+            max_steps: None,
+            session: None,
+            resume: false,
+            json: false,
+        }
+    }
 }
 
 fn select_provider(config: &Config, options: &RunOptions) -> Result<(String, ProviderConfig)> {
@@ -179,7 +200,25 @@ fn print_result(result: RunResult, json: bool) -> Result<()> {
 }
 
 async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
-    match cli.command {
+    let command = match cli.command {
+        Some(command) => command,
+        None => {
+            #[cfg(feature = "tui")]
+            {
+                Commands::Tui {
+                    options: RunOptions::parse_default(),
+                    configure_key: false,
+                    select_model: false,
+                }
+            }
+            #[cfg(not(feature = "tui"))]
+            {
+                anyhow::bail!("此构建不含 TUI，请使用 run、chat 或 serve 子命令");
+            }
+        }
+    };
+    match command {
+        Commands::Update(options) => update::run(options).await?,
         Commands::Init { path } => {
             let text = format!(
                 "# API Key 使用环境变量或 TUI 保存的系统凭证；配置文件不保存 Key。base_url/model 请按实际服务修改。\n{}",

@@ -2,9 +2,26 @@
 
 用 Rust 编写的 coding agent，采用单仓库 Cargo workspace，提供 SDK、无界面 Runtime、TUI 和 CLI。默认模型是 **Qwen4-Max**，通过配置接入其他支持 OpenAI Chat Completions 和 Function Calling 的国产模型。
 
-已实现模型 → 工具执行 → 结果回传 → 再次决策的任务循环，支持单次任务、多轮聊天、全屏终端界面、JSONL 子进程接口和会话恢复。项目面向本地开发者，当前版本为 0.2.0。未来 GUI 使用 Go + MyGo，通过子进程接口复用 Rust Runtime。
+已实现模型 → 工具执行 → 结果回传 → 再次决策的任务循环，支持单次任务、多轮聊天、全屏终端界面、JSONL 子进程接口和会话恢复。项目面向本地开发者，当前版本为 0.4.0。未来 GUI 使用 Go + MyGo，通过子进程接口复用 Rust Runtime。
 
-## 快速开始
+## 安装（无需 Rust）
+
+提供 macOS Intel/Apple Silicon、Linux x64/ARM64、Windows x64 预编译包。当前仓库私有，使用者需要获得仓库访问权；已授权 GitHub CLI 的 macOS/Linux 用户可执行：
+
+```sh
+installer=$(mktemp)
+gh release download --repo BiuBiuHu/codingAgent --pattern install.sh --output "$installer" --clobber && sh "$installer"
+rm -f "$installer"
+# 新终端中启动
+han-agent
+# 检查 / 升级
+han-agent update --check
+han-agent update
+```
+
+Windows、浏览器手动下载、自定义目录、固定版本、回滚和平台要求见 [安装与升级](docs/installation.md)。安装和更新都校验 SHA-256，普通启动不进行编译。独立 GUI 仍是后续计划。
+
+## 源码开发与快速开始
 
 日常启动使用已经构建的程序，不调用 Cargo，也不需要每次编译：
 
@@ -14,7 +31,7 @@
 ./han-agent tui --workspace /absolute/path/to/repo
 ```
 
-本机 `dist/han-agent` 是可直接运行的 macOS 程序（构建产物不入 Git）。首次从源码克隆、更换机器或更新源码后，执行一次 `./scripts/build.sh`；之后直接启动。只有构建/开发需要 Rust 1.85+ 和 Python 3，日常启动不需要 Rust/Python。已在 macOS 验证，Linux 配置了 CI。命令工具使用系统 shell。
+本机 `dist/han-agent` 是可直接运行的 macOS 程序（构建产物不入 Git）。首次从源码克隆、更换机器或更新源码后，执行一次 `./scripts/build.sh`；之后直接启动。只有构建/开发需要 Rust 1.85+ 和 Python 3，日常启动不需要 Rust/Python。跨平台发行由 GitHub Actions 原生平台构建验收。命令工具使用 Unix sh / Windows cmd。
 
 也可以选择安装到 Cargo 的全局 bin 目录（安装一次，之后直接运行）：
 
