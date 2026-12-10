@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
+mod finder;
+
 const MAX_FILE: u64 = 2 * 1024 * 1024;
 const MAX_OUTPUT: usize = 32_000;
 
@@ -160,13 +162,9 @@ impl WorkspaceTools {
                 json!({"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"max_lines":{"type":"integer","minimum":1,"maximum":400}}),
                 &["path"],
             ),
-            schema(
-                "search",
-                "Search literal text (not regex), respecting .gitignore. Returns path, line number and text, up to 100 matches.",
-                json!({"path":{"type":"string"},"query":{"type":"string","minLength":1}}),
-                &["path", "query"],
-            ),
         ];
+        // `grep` supersedes the literal-only `search`, which stays executable for compatibility.
+        tools.extend(finder::definitions());
         if self.permissions.write {
             tools.push(schema("write_file", "Create or replace a UTF-8 file atomically. Read existing files first. Creates missing parent directories.", json!({"path":{"type":"string"},"content":{"type":"string"}}), &["path","content"]));
             tools.push(schema("edit_file", "Replace exactly one occurrence of old_text with new_text. Fails if old_text is absent, empty or ambiguous. Read the file first.", json!({"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}}), &["path","old_text","new_text"]));
@@ -261,7 +259,27 @@ impl WorkspaceTools {
     }
 
     pub async fn execute(&self, name: &str, arguments: &str) -> Value {
-        match self.execute_inner(name, arguments).await {
+        let result = match name {
+            // Large walks run off the async workers so cancellation stays responsive.
+            "grep" | "glob" => {
+                let tools = Self {
+                    root: self.root.clone(),
+                    permissions: self.permissions,
+                };
+                let (name, arguments) = (name.to_owned(), arguments.to_owned());
+                tokio::task::spawn_blocking(move || {
+                    if name == "grep" {
+                        tools.grep(&arguments)
+                    } else {
+                        tools.glob(&arguments)
+                    }
+                })
+                .await
+                .unwrap_or_else(|error| Err(anyhow::anyhow!("搜索任务异常终止：{error}")))
+            }
+            _ => self.execute_inner(name, arguments).await,
+        };
+        match result {
             Ok(value) => json!({"ok": true, "result": value}),
             Err(error) => json!({"ok": false, "error": truncate(&format!("{error:#}"), 2000)}),
         }

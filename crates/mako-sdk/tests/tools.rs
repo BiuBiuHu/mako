@@ -68,7 +68,12 @@ async fn ambiguous_edits_do_not_modify_file() {
 #[tokio::test]
 async fn denies_mutation_even_if_model_invents_unauthorized_tool_call() {
     let (dir, tools) = workspace(false, false);
-    assert_eq!(tools.definitions().len(), 3);
+    let names: Vec<_> = tools
+        .definitions()
+        .iter()
+        .map(|d| d["function"]["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["list_files", "read_file", "grep", "glob"]);
     assert_eq!(
         call(&tools, "write_file", json!({"path":"a","content":"bad"})).await["ok"],
         false

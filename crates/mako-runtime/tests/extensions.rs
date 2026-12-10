@@ -306,3 +306,37 @@ async fn unsupported_disallowed_tool_patterns_fail_before_any_model_or_side_effe
     );
     rt.shutdown().await;
 }
+
+#[tokio::test]
+async fn subagent_tool_aliases_map_to_grep_and_glob() {
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        ".mako/agents/finder.md",
+        "---\nname: finder\ndescription: Find code\ntools: [Grep, Glob, search]\n---\nFINDER",
+    );
+    write(
+        root.path(),
+        ".mako/agents/default.md",
+        "---\nname: default\ndescription: Default tools\n---\nDEFAULT",
+    );
+    let names = |tools: &[Value]| {
+        let mut names: Vec<String> = tools
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    for (agent, expected) in [
+        ("finder", vec!["glob", "grep"]),
+        ("default", vec!["glob", "grep", "list_files", "read_file"]),
+    ] {
+        let (mut parent, seen) = setup(
+            root.path(),
+            vec![json!({"role":"assistant","content":"child done"})],
+        );
+        parent.run(&format!("/agent {agent} look")).await.unwrap();
+        assert_eq!(names(&seen.lock().unwrap()[0].1), expected, "{agent}");
+    }
+}

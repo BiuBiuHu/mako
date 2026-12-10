@@ -199,7 +199,8 @@ max_completion_tokens = 32768
 | --- | --- |
 | `list_files` | 列出文件，默认深度 8，最多 500 个；遵循 `.gitignore`，跳过隐藏文件和常见构建目录 |
 | `read_file` | UTF-8 文本读取，带行号，支持起始行和最多 400 行分页 |
-| `search` | 字面量搜索，带文件路径与行号，最多 100 条，支持目录或单个文件 |
+| `grep` | 正则搜索文件内容（Rust regex 语法，线性时间，无回溯爆炸）；支持 `glob` 文件过滤、忽略大小写、`literal` 字面量、0–10 行上下文，输出匹配行 / 文件列表 / 按文件计数，默认最多 100 条；无法读取的条目跳过并计入 `skipped`。取代原 `search`（仍可执行以兼容旧配置），见 [grep / glob 技术方案](docs/grep-glob/04-engineering/technical-design.md) |
+| `glob` | 按模式找文件（如 `**/*.rs`；不含 `/` 的模式按文件名匹配），按修改时间从新到旧，默认最多 200 个 |
 | `write_file` | 原子创建/覆盖文件，自动创建父目录 |
 | `edit_file` | 旧文本必须唯一匹配后才写入，避免误改多处 |
 | `run_command` | 工作目录中运行 shell，返回退出码/stdout/stderr，超时 1–120 秒 |

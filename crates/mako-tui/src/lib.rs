@@ -228,6 +228,8 @@ impl View {
                         serde_json::from_str(&arguments).unwrap_or_default();
                     let description = if let Some(command) = args["command"].as_str() {
                         format!("\n\n```sh\n{command}\n```")
+                    } else if let Some(pattern) = args["pattern"].as_str() {
+                        format!(" · `{pattern}`")
                     } else if let Some(path) = args["path"].as_str() {
                         format!(" · `{path}`")
                     } else {
