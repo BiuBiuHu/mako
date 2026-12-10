@@ -90,6 +90,13 @@ async fn rejects_path_escape_and_git_writes() {
         "/tmp/han-forbidden",
         ".git/config",
         "a/.git/config",
+        ".GIT/config",
+        ".Git/hooks/pre-commit",
+        "sub/.gIt/config",
+        ".git./config",
+        ".git /config",
+        ".git::$INDEX_ALLOCATION/config",
+        "GIT~1/config",
     ] {
         assert_eq!(
             call(&tools, "write_file", json!({"path":path,"content":"bad"})).await["ok"],
@@ -271,4 +278,106 @@ async fn windows_cancel_and_timeout_kill_delayed_descendants() {
     );
     tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
     assert!(!dir.path().join("escaped.txt").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn new_files_follow_umask_and_existing_modes_are_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, tools) = workspace(true, false);
+    let created = call(
+        &tools,
+        "write_file",
+        json!({"path":"new.txt","content":"x"}),
+    )
+    .await;
+    assert_eq!(created["ok"], true, "{created}");
+    let mode = std::fs::metadata(dir.path().join("new.txt"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    // Ordinary file creation: 0o666 filtered by umask (0o644 with the usual 022), never 0o600.
+    let umask = unsafe {
+        let old = libc::umask(0);
+        libc::umask(old);
+        old
+    } as u32;
+    assert_eq!(mode, 0o666 & !umask);
+
+    let script = dir.path().join("run.sh");
+    std::fs::write(&script, "echo old\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let edited = call(
+        &tools,
+        "edit_file",
+        json!({"path":"run.sh","old_text":"old","new_text":"new"}),
+    )
+    .await;
+    assert_eq!(edited["ok"], true, "{edited}");
+    let mode = std::fs::metadata(&script).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o755);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn finished_command_with_background_child_is_not_reported_as_timeout() {
+    let (_dir, tools) = workspace(false, true);
+    let started = std::time::Instant::now();
+    let result = call(
+        &tools,
+        "run_command",
+        json!({"command":"echo started; sleep 30 &","timeout_secs":20}),
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["result"]["timed_out"], false, "{result}");
+    assert_eq!(result["result"]["exit_code"], 0);
+    assert_eq!(result["result"]["stdout"], "started\n");
+    assert!(result["result"]["note"].is_string(), "{result}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn timeout_keeps_partial_output() {
+    let (_dir, tools) = workspace(false, true);
+    let result = call(
+        &tools,
+        "run_command",
+        json!({"command":"echo partial; sleep 5","timeout_secs":1}),
+    )
+    .await;
+    assert_eq!(result["result"]["timed_out"], true, "{result}");
+    assert_eq!(result["result"]["stdout"], "partial\n");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn search_and_list_skip_unreadable_entries() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, tools) = workspace(false, false);
+    std::fs::write(dir.path().join("a.txt"), "needle\n").unwrap();
+    let locked = dir.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::write(locked.join("b.txt"), "needle\n").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root ignores permission bits, so only assert the skip when access is really denied.
+    let denied = std::fs::read_dir(&locked).is_err();
+    let search = call(&tools, "search", json!({"path":".","query":"needle"})).await;
+    let list = call(&tools, "list_files", json!({"path":"."})).await;
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(search["ok"], true, "{search}");
+    let paths: Vec<_> = search["result"]["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["path"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(paths.contains(&"a.txt".to_owned()), "{search}");
+    assert_eq!(list["ok"], true, "{list}");
+    if denied {
+        assert_eq!(search["result"]["skipped"], 1);
+        assert_eq!(list["result"]["skipped"], 1);
+    }
 }

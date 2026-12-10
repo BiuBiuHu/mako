@@ -14,6 +14,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 const MAX_FILE: u64 = 2 * 1024 * 1024;
 const MAX_OUTPUT: usize = 32_000;
+const PIPE_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Permissions {
@@ -188,7 +189,7 @@ impl WorkspaceTools {
                 Component::CurDir => continue,
                 Component::Normal(part) => {
                     if writing {
-                        ensure!(part != ".git", "禁止修改 .git");
+                        ensure!(!is_git_dir_name(part), "禁止修改 .git");
                     }
                     result.push(part);
                     match std::fs::symlink_metadata(&result) {
@@ -234,7 +235,15 @@ impl WorkspaceTools {
         }
         let parent = path.parent().context("路径没有父目录")?;
         std::fs::create_dir_all(parent)?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        // New files get 0o666 filtered by the process umask, like any ordinary file
+        // creation; NamedTempFile's private 0o600 default would otherwise leak through.
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o666));
+        }
+        let mut temp = builder.tempfile_in(parent)?;
         temp.write_all(content.as_bytes())?;
         if let Some(metadata) = old_metadata {
             temp.as_file().set_permissions(metadata.permissions())?;
@@ -315,10 +324,15 @@ impl WorkspaceTools {
                 ensure!((1..=20).contains(&depth), "max_depth 应为 1..=20");
                 let mut files = vec![];
                 let mut scanned = 0usize;
+                let mut skipped = 0usize;
                 let mut truncated = false;
                 for entry in self.walk(&base, depth) {
                     scanned += 1;
-                    let entry = entry?;
+                    // One unreadable directory entry must not hide the rest of the listing.
+                    let Ok(entry) = entry else {
+                        skipped += 1;
+                        continue;
+                    };
                     if entry.file_type().is_some_and(|t| t.is_file()) {
                         files.push(
                             entry
@@ -334,7 +348,7 @@ impl WorkspaceTools {
                     }
                 }
                 files.sort();
-                Ok(json!({"files":files,"truncated":truncated}))
+                Ok(json!({"files":files,"truncated":truncated,"skipped":skipped}))
             }
             "read_file" => {
                 let args: ReadArgs = serde_json::from_str(arguments)?;
@@ -367,8 +381,12 @@ impl WorkspaceTools {
                 let mut scanned = 0usize;
                 let mut bytes = 0u64;
                 let mut truncated = false;
+                let mut skipped = 0usize;
                 'files: for entry in self.walk(&base, 20) {
-                    let entry = entry?;
+                    let Ok(entry) = entry else {
+                        skipped += 1;
+                        continue;
+                    };
                     scanned += 1;
                     if scanned > 10_000 {
                         truncated = true;
@@ -378,9 +396,27 @@ impl WorkspaceTools {
                         continue;
                     }
                     // Revalidate explicit paths so even a symlink supplied as walker root is rejected.
-                    let relative = entry.path().strip_prefix(&self.root)?.to_string_lossy();
-                    let path = self.resolve(&relative, false)?;
-                    bytes += std::fs::metadata(&path)?.len();
+                    // Skip entries that cannot be revalidated (non-UTF-8 names, races,
+                    // permission errors) instead of failing the whole search.
+                    let Some(relative) = entry
+                        .path()
+                        .strip_prefix(&self.root)
+                        .ok()
+                        .and_then(|p| p.to_str())
+                        .map(str::to_owned)
+                    else {
+                        skipped += 1;
+                        continue;
+                    };
+                    let Ok(path) = self.resolve(&relative, false) else {
+                        skipped += 1;
+                        continue;
+                    };
+                    let Ok(metadata) = std::fs::metadata(&path) else {
+                        skipped += 1;
+                        continue;
+                    };
+                    bytes += metadata.len();
                     if bytes > 32 * 1024 * 1024 {
                         truncated = true;
                         break;
@@ -400,7 +436,7 @@ impl WorkspaceTools {
                         }
                     }
                 }
-                Ok(json!({"matches": matches, "truncated": truncated}))
+                Ok(json!({"matches": matches, "truncated": truncated, "skipped": skipped}))
             }
             "write_file" => {
                 ensure!(self.permissions.write, "写入未授权，请使用 --allow-write");
@@ -468,16 +504,26 @@ impl WorkspaceTools {
         let native_child = &mut child;
         let stdout = native_child.stdout.take().context("无 stdout")?;
         let stderr = native_child.stderr.take().context("无 stderr")?;
-        let work =
-            async { tokio::try_join!(native_child.wait(), capture(stdout), capture(stderr)) };
-        match tokio::time::timeout(Duration::from_secs(secs), work).await {
-            Ok(result) => {
-                let (status, stdout, stderr) = result?;
-                Ok(
-                    json!({"exit_code":status.code(),"timed_out":false,"stdout":stdout,"stderr":stderr}),
-                )
-            }
+        let mut outputs =
+            tokio::spawn(async move { tokio::try_join!(capture(stdout), capture(stderr)) });
+        let status = tokio::time::timeout(Duration::from_secs(secs), native_child.wait()).await;
+        let status = match status {
+            Ok(status) => Some(status?),
+            Err(_) => None,
+        };
+        // When the shell has exited, background processes it started may still hold the
+        // pipes open. Give them a short grace period, then end the whole process group or
+        // job so a finished command is not reported as timed out. On timeout, end it now.
+        let grace = if status.is_some() {
+            PIPE_GRACE
+        } else {
+            Duration::ZERO
+        };
+        let mut background_terminated = false;
+        let joined = match tokio::time::timeout(grace, &mut outputs).await {
+            Ok(joined) => Some(joined),
             Err(_) => {
+                background_terminated = status.is_some();
                 #[cfg(unix)]
                 _group.kill();
                 #[cfg(windows)]
@@ -487,12 +533,43 @@ impl WorkspaceTools {
                 }
                 #[cfg(not(windows))]
                 let _ = child.kill().await;
-                Ok(
-                    json!({"exit_code":null,"timed_out":true,"error":format!("命令超过 {secs} 秒，已终止") }),
-                )
+                match tokio::time::timeout(PIPE_GRACE, &mut outputs).await {
+                    Ok(joined) => Some(joined),
+                    Err(_) => {
+                        outputs.abort();
+                        None
+                    }
+                }
             }
+        };
+        let (stdout, stderr) = match joined {
+            Some(joined) => joined??,
+            None => (String::new(), "[无法读取剩余输出]".to_owned()),
+        };
+        match status {
+            Some(status) => {
+                let mut result = json!({"exit_code":status.code(),"timed_out":false,"stdout":stdout,"stderr":stderr});
+                if background_terminated {
+                    result["note"] = json!("命令已结束；仍占用输出的后台进程已被终止");
+                }
+                Ok(result)
+            }
+            None => Ok(
+                json!({"exit_code":null,"timed_out":true,"stdout":stdout,"stderr":stderr,"error":format!("命令超过 {secs} 秒，已终止") }),
+            ),
         }
     }
+}
+
+/// Matches `.git` the way case-insensitive (macOS, Windows) file systems do, including
+/// Windows' trailing dot/space trimming, alternate data streams and the 8.3 short name.
+fn is_git_dir_name(part: &std::ffi::OsStr) -> bool {
+    let Some(name) = part.to_str() else {
+        return false;
+    };
+    let name = name.split(':').next().unwrap_or(name);
+    let name = name.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    name == ".git" || name == "git~1"
 }
 
 async fn capture(mut reader: impl AsyncRead + Unpin) -> std::io::Result<String> {
