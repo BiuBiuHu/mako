@@ -1,17 +1,8 @@
 name: Release binaries
+# 只手动触发：五平台矩阵按分钟计费很贵，不再随每个 PR 运行。PR 上的检查见 ci.yml。
+# macOS 两个架构都在自托管 Apple Silicon Mac 上构建，x86_64 通过 Rosetta 运行测试与验收；
+# Linux 与 Windows 仍用 GitHub 托管 runner（见 docs/ci/self-hosted-runner.md）。
 on:
-  pull_request:
-    paths:
-      - '**.rs'
-      - '**/Cargo.toml'
-      - Cargo.lock
-      - install.sh
-      - install.ps1
-      - scripts/package_release.py
-      - scripts/acceptance_launch.py
-      - scripts/test_distribution.py
-      - scripts/test_install_windows.ps1
-      - .github/workflows/release.yml
   workflow_dispatch:
     inputs:
       version:
@@ -49,23 +40,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
+          - runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-          - os: ubuntu-22.04-arm
+          - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-26
+          - runner: [self-hosted, macOS, ARM64]
             target: aarch64-apple-darwin
-          - os: macos-15-intel
+          - runner: [self-hosted, macOS, ARM64]
             target: x86_64-apple-darwin
-          - os: windows-2022
+            cross: true
+          - runner: windows-2022
             target: x86_64-pc-windows-msvc
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: ${{ matrix.target }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -82,43 +75,69 @@ jobs:
             target
           key: release-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: release-${{ matrix.target }}-
-      - name: Test native platform and build
+      - name: Test platform and build
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          CROSS: ${{ matrix.cross || false }}
         run: |
-          cargo fmt --all --check
-          cargo clippy --workspace --locked --all-targets -- -D warnings
+          if [[ "$CROSS" == true ]]; then
+            # x86_64 macOS on the Apple Silicon runner: build for the target, run under Rosetta.
+            export CARGO_BUILD_TARGET="$TARGET"
+          else
+            cargo fmt --all --check
+            cargo clippy --workspace --locked --all-targets -- -D warnings
+          fi
           cargo test --workspace --locked
           cargo build --release --locked -p mako
+          # One fixed candidate path for every platform, native or cross-built.
+          rm -rf work/candidate && mkdir -p work/candidate
+          out="target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release/mako"
+          if [[ "$RUNNER_OS" == Windows ]]; then cp "$out.exe" work/candidate/mako.exe; else cp "$out" work/candidate/mako; fi
       - name: Package exact candidate
         shell: bash
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           SOURCE_COMMIT: ${{ needs.plan.outputs.commit }}
           TARGET: ${{ matrix.target }}
+          CROSS: ${{ matrix.cross || false }}
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
-          test "$(rustc -vV | sed -n 's/^host: //p')" = "$TARGET"
-          binary=target/release/mako
+          if [[ "$CROSS" == true ]]; then
+            test "$(lipo -archs work/candidate/mako)" = x86_64
+          else
+            test "$(rustc -vV | sed -n 's/^host: //p')" = "$TARGET"
+          fi
+          binary=work/candidate/mako
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           test "$("$binary" --version)" = "mako $VERSION"
           "$binary" providers
           python scripts/package_release.py --binary "$binary" --target "$TARGET" --version "$VERSION" --commit "$SOURCE_COMMIT"
       - name: Installer acceptance without Rust
         if: runner.os != 'Windows'
-        run: python3 scripts/test_distribution.py --binary target/release/mako
+        shell: bash
+        env:
+          CROSS: ${{ matrix.cross || false }}
+        run: |
+          if [[ "$CROSS" == true ]]; then
+            # Universal system Python under Rosetta, so uname and the installer see x86_64.
+            arch -x86_64 /usr/bin/python3 scripts/test_distribution.py --binary work/candidate/mako
+          else
+            python3 scripts/test_distribution.py --binary work/candidate/mako
+          fi
       - name: Windows installer acceptance without Rust
         if: runner.os == 'Windows'
         shell: powershell
-        run: ./scripts/test_install_windows.ps1 -Binary target/release/mako.exe
+        run: ./scripts/test_install_windows.ps1 -Binary work/candidate/mako.exe
       - name: TUI acceptance on native Unix
         if: runner.os != 'Windows'
         shell: bash
         run: |
           python3 -m venv work/qa-venv
           work/qa-venv/bin/pip install pyte==0.8.2 wcwidth==0.9.6
-          work/qa-venv/bin/python scripts/acceptance_launch.py --binary target/release/mako
-          work/qa-venv/bin/python scripts/acceptance_approvals.py --binary target/release/mako
-          work/qa-venv/bin/python scripts/acceptance_workbench.py --binary target/release/mako
+          work/qa-venv/bin/python scripts/acceptance_launch.py --binary work/candidate/mako
+          work/qa-venv/bin/python scripts/acceptance_approvals.py --binary work/candidate/mako
+          work/qa-venv/bin/python scripts/acceptance_workbench.py --binary work/candidate/mako
       - uses: actions/upload-artifact@v4
         with:
           name: binary-${{ matrix.target }}

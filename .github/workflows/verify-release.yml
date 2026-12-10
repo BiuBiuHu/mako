@@ -22,10 +22,12 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-26
+          # macOS 在自托管 Apple Silicon Mac 上验证；x86_64 通过 Rosetta（arch -x86_64）运行。
+          - os: [self-hosted, macOS, ARM64]
             target: aarch64-apple-darwin
-          - os: macos-15-intel
+          - os: [self-hosted, macOS, ARM64]
             target: x86_64-apple-darwin
+            rosetta: true
           - os: windows-2022
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
@@ -34,6 +36,7 @@ jobs:
       VERSION: ${{ inputs.version }}
       SOURCE_COMMIT: ${{ inputs.commit }}
       TARGET: ${{ matrix.target }}
+      ROSETTA: ${{ matrix.rosetta || false }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -57,13 +60,16 @@ jobs:
           if command -v cargo; then echo 'Cargo must not be on user PATH' >&2; exit 1; fi
           export MAKO_INSTALL_DIR="$RUNNER_TEMP/mako-install/bin"
           export MAKO_NO_MODIFY_PATH=1
-          sh work/published-release/install.sh
+          run=()
+          if [[ "$ROSETTA" == true ]]; then run=(arch -x86_64); fi
+          "${run[@]}" sh work/published-release/install.sh
           binary="$MAKO_INSTALL_DIR/mako"
-          test "$("$binary" --version)" = "mako $VERSION"
-          "$binary" providers
-          "$binary" update --check
-          "$binary" update --version "$VERSION" --force
-          test "$("$binary" --version)" = "mako $VERSION"
+          if [[ "$ROSETTA" == true ]]; then test "$(lipo -archs "$binary")" = x86_64; fi
+          test "$("${run[@]}" "$binary" --version)" = "mako $VERSION"
+          "${run[@]}" "$binary" providers
+          "${run[@]}" "$binary" update --check
+          "${run[@]}" "$binary" update --version "$VERSION" --force
+          test "$("${run[@]}" "$binary" --version)" = "mako $VERSION"
       - name: Windows install and native self-update without Rust
         if: runner.os == 'Windows'
         shell: powershell

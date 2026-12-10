@@ -241,6 +241,8 @@ SDK 和 Runtime 不依赖终端 UI。自定义工具实现 `ToolExecutor`，自�
 
 ## 开发验证
 
+CI 分工（PR 只跑托管 Linux，macOS 用自托管 Mac，发布时才跑 Windows）及 runner 注册步骤见 [自托管 Mac runner](docs/ci/self-hosted-runner.md)。
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
