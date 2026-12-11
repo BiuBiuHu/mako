@@ -4,7 +4,8 @@ import argparse, hashlib, os, platform, shutil, subprocess, tempfile
 from pathlib import Path
 p=argparse.ArgumentParser(); p.add_argument('--binary', required=True, type=Path); a=p.parse_args()
 binary=a.binary.resolve(); root=Path(__file__).resolve().parents[1]
-target={('Darwin','arm64'):'aarch64-apple-darwin',('Darwin','x86_64'):'x86_64-apple-darwin',('Linux','x86_64'):'x86_64-unknown-linux-gnu',('Linux','aarch64'):'aarch64-unknown-linux-gnu'}[(platform.system(),platform.machine())]
+assert (platform.system(),platform.machine()) == ('Darwin','arm64'), 'installer acceptance requires macOS Apple Silicon'
+target='aarch64-apple-darwin'
 asset=f'mako-{target}.bin'
 with tempfile.TemporaryDirectory(prefix='han-install-') as directory:
     temp=Path(directory); fixture=temp/'assets'; fixture.mkdir(); tools=temp/'bin'; tools.mkdir(); home=temp/'home'; home.mkdir()
@@ -48,10 +49,18 @@ exec /bin/cp "$FIXTURE/${url##*/}" "$out"
     install(False,MAKO_VERSION='../bad')
     assert installed.read_bytes()==original
     assert not (home/'.zshrc').exists()
+    # Unsupported hosts must fail before downloading or changing the installation.
+    (tools/'uname').write_text('#!/bin/sh\ncase "$1" in -s) echo "$TEST_SYSTEM";; -m) echo "$TEST_MACHINE";; esac\n')
+    (tools/'uname').chmod(0o755)
+    for system,machine in [('Darwin','x86_64'),('Linux','aarch64'),('Linux','x86_64'),('MINGW64_NT','x86_64')]:
+        result=install(False,TEST_SYSTEM=system,TEST_MACHINE=machine)
+        assert 'macOS Apple Silicon' in result.stderr
+        assert installed.read_bytes()==original
+    (tools/'uname').unlink()
     # User-level PATH setup is idempotent and never persists a credential.
     for _ in range(2): install(MAKO_INSTALL_DIR=str(home/'.local/bin'), MAKO_NO_MODIFY_PATH='0')
     assert (home/'.zshrc').read_text().count('export PATH=')==1
     (home/'custom bin/mako').unlink()
     (home/'custom bin/mako').symlink_to(home/'.local/bin/mako')
     install(False)
-print('PASS installer: real binary, no Cargo, private-safe transport, pinned/repeat, checksum, duplicate, network, invalid version, symlink, spaces, PATH idempotency')
+print('PASS installer: real binary, no Cargo, unsupported hosts, private-safe transport, pinned/repeat, checksum, duplicate, network, invalid version, symlink, spaces, PATH idempotency')

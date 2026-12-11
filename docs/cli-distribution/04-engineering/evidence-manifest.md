@@ -1,5 +1,23 @@
 # 分发证据清单
 
+## 当前范围与验证（2026-12-11）
+
+发行范围收缩为 macOS Apple Silicon，本地构建为默认入口；下文五平台记录为历史证据，已由[当前发布方案](../06-ops/release-plan.md)替代。
+
+- `./scripts/build.sh`：本机 release 构建通过，`file dist/mako` 确认为 Mach-O arm64。
+- `python3 scripts/test_distribution.py --binary dist/mako`：隔离目录安装、无 Cargo PATH、固定版本/重复安装、摘要错误/重复摘要、网络失败、错误版本、链接目标、带空格路径、PATH 幂等均通过；新增 Intel macOS、Linux 与 Windows 平台拒绝通过。
+- 临时目录中的真实二进制包装与验证通过：五个资产、固定版本安装脚本、tar 包内容/字节、manifest/安装字节摘要；损坏二进制、非支持 target、旧平台残留文件、缺失平台均被拒绝。测试产物已随临时目录清理，不作为正式发布候选。
+- 四个 workflow YAML 解析通过，触发器均仅包含 workflow_dispatch；编译/安装验收 runner 均为 macos-26。shell 语法、Python 编译与 git diff --check 通过。
+- `./scripts/release_local.sh` 在当前含未提交修改的工作树中按预期拒绝运行。打包组成步骤已验证；完整冻结候选流程待干净提交后执行。
+
+本次没有触发 Actions、上传、修改 GitHub 付费配置或发布版本。工作流修改提交推送后才影响远端自动触发。
+
+## 主干归并验证（2026-12-11）
+
+Code PR #4 统一承载当前分支已整合功能及待提交修复。当前报告见 [test-report](../05-testing/test-report.md) 与 [code-review](code-review.md)。Rust 125 passed、0 failed、1 ignored，fmt/Clippy/release/headless/Runtime 检查、七组 PTY、安装与七个 smoke 自测均通过。日志位于 work/main-readiness-*.log。未触发 Actions，未调用真实模型。
+
+保存点：work/checkpoints/main-readiness-20261211-085118，包含 tracked.patch、原状态与未跟踪 HTML/本地发版脚本备份和 SHA-256。三个 HTML 不提交、不删除。
+
 ## 版本历史
 v1 · 2026-12-10 · 初始实施证据；最终结果持续补回当前文档。
 

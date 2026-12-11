@@ -9,6 +9,9 @@ use serde_json::{Map, Value, json};
 pub struct ProviderConfig {
     pub base_url: String,
     pub model: String,
+    /// Additional model IDs shown by the interactive model picker.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
     #[serde(default = "default_streaming")]
     pub streaming: bool,
     pub api_key_env: String,
@@ -31,6 +34,32 @@ pub struct Config {
 /// Supported by current mainstream models; raise it for larger context windows.
 pub const DEFAULT_MAX_CONTEXT_TOKENS: usize = 128_000;
 
+// Official model catalogs verified on 2026-12-11. Only chat/tool-capable models
+// are included; image, audio and embedding endpoints need different protocols.
+// https://help.aliyun.com/zh/model-studio/models
+const QWEN_MODELS: &[&str] = &[
+    "qwen4-max",
+    "qwen3.8-max",
+    "qwen3.7-plus",
+    "qwen3.8-flash",
+    "qwen3.7-flash",
+];
+// https://api-docs.deepseek.com/quick_start/pricing
+const DEEPSEEK_MODELS: &[&str] = &["deepseek-flash", "deepseek-v4-pro"];
+// https://platform.kimi.com/docs/models
+const KIMI_MODELS: &[&str] = &["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"];
+// https://platform.minimax.cn/docs/api-reference/text-openai-api
+const MINIMAX_MODELS: &[&str] = &["MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M3"];
+// https://docs.bigmodel.cn/cn/guide/start/model-overview
+const GLM_MODELS: &[&str] = &[
+    "glm-5.4",
+    "glm-5.3",
+    "glm-5.3-flash",
+    "glm-5.3-flashx",
+    "glm-5.2",
+    "glm-4.7",
+];
+
 fn default_streaming() -> bool {
     true
 }
@@ -40,14 +69,14 @@ impl Default for Config {
         let providers = [
             ("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen4-max", "DASHSCOPE_API_KEY"),
             ("deepseek", "https://api.deepseek.com/v1", "deepseek-flash", "DEEPSEEK_API_KEY"),
-            ("glm", "https://open.bigmodel.cn/api/paas/v4", "glm-4.7", "ZAI_API_KEY"),
-            ("kimi", "https://api.moonshot.cn/v1", "kimi-k2.5", "MOONSHOT_API_KEY"),
-            ("minimax", "https://api.minimaxi.com/v1", "MiniMax-M2.5", "MINIMAX_API_KEY"),
+            ("glm", "https://open.bigmodel.cn/api/paas/v4", "glm-5.4", "ZAI_API_KEY"),
+            ("kimi", "https://api.moonshot.cn/v1", "kimi-k3.1-pro", "MOONSHOT_API_KEY"),
+            ("minimax", "https://api.minimaxi.com/v1", "MiniMax-M4", "MINIMAX_API_KEY"),
         ].into_iter().map(|(name, url, model, key)| {
             let extra_body = if name == "qwen" {
                 json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone()
             } else { Map::new() };
-            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), api_key_env: key.into(), extra_body })
+            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body })
         }).collect();
         Self {
             default_provider: "qwen".into(),
@@ -108,6 +137,44 @@ impl Config {
 }
 
 impl ProviderConfig {
+    pub(crate) fn official_model_choices(&self) -> &'static [&'static str] {
+        let Ok(url) = reqwest::Url::parse(&self.base_url) else {
+            return &[];
+        };
+        match url.host_str().unwrap_or_default() {
+            "dashscope.aliyuncs.com" => QWEN_MODELS,
+            host if host.ends_with(".cn-beijing.maas.aliyuncs.com") => QWEN_MODELS,
+            "api.deepseek.com" => DEEPSEEK_MODELS,
+            "api.moonshot.cn" => KIMI_MODELS,
+            "api.minimaxi.com" | "api.minimax.cn" => MINIMAX_MODELS,
+            "open.bigmodel.cn" => GLM_MODELS,
+            _ => &[],
+        }
+    }
+
+    pub fn model_choices(&self) -> Vec<String> {
+        let mut choices = self.models.clone();
+        // Keep existing TOML configurations useful without imposing these IDs on
+        // custom gateways or unrelated providers that reuse a built-in name.
+        if choices.is_empty() {
+            choices.extend(
+                self.official_model_choices()
+                    .iter()
+                    .map(|model| (*model).to_owned()),
+            );
+        }
+        choices.push(self.model.clone());
+        let mut seen = std::collections::HashSet::new();
+        choices.retain(|model| seen.insert(model.clone()));
+        choices
+    }
+
+    pub(crate) fn omit_thinking_display(&self) -> bool {
+        // Summary/encrypted reasoning is currently a Qwen4-Max extension. Qwen3
+        // models support the other thinking controls but not this parameter.
+        self.official_model_choices() == QWEN_MODELS && self.model.starts_with("qwen3.")
+    }
+
     pub fn validate(&self) -> Result<()> {
         let url = reqwest::Url::parse(&self.base_url).context("base_url 无效")?;
         let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
@@ -123,6 +190,13 @@ impl ProviderConfig {
             "base_url 不能包含凭证、query 或 fragment"
         );
         ensure!(!self.model.trim().is_empty(), "model 不能为空");
+        ensure!(self.models.len() <= 100, "models 最多配置 100 个模型");
+        ensure!(
+            self.models.iter().all(|model| !model.is_empty()
+                && model.len() <= 256
+                && model.bytes().all(|b| (0x21..=0x7e).contains(&b))),
+            "models 中的模型 ID 必须为 1..256 字节 ASCII，不能包含空格"
+        );
         ensure!(!self.api_key_env.is_empty(), "api_key_env 不能为空");
         for key in ["model", "messages", "tools", "tool_choice", "stream", "n"] {
             if self.extra_body.contains_key(key) {
@@ -136,6 +210,84 @@ impl ProviderConfig {
 #[cfg(test)]
 mod context_budget_tests {
     use super::*;
+
+    #[test]
+    fn all_official_catalogs_have_current_defaults_and_allow_custom_overrides() {
+        let config = Config::default();
+        config.validate().unwrap();
+        for (name, default) in [
+            ("qwen", "qwen4-max"),
+            ("deepseek", "deepseek-flash"),
+            ("glm", "glm-5.4"),
+            ("kimi", "kimi-k3.1-pro"),
+            ("minimax", "MiniMax-M4"),
+        ] {
+            let mut provider = config.select(name).unwrap();
+            let choices = provider.model_choices();
+            assert!(choices.len() >= 2, "{name}");
+            assert_eq!(choices[0], default, "{name}");
+            assert_eq!(choices.iter().filter(|m| *m == default).count(), 1);
+            provider.models = vec!["private-model".into()];
+            assert_eq!(provider.model_choices(), ["private-model", default]);
+            provider.models.clear();
+            provider.base_url = format!("https://{name}.example.com/v1");
+            assert_eq!(provider.model_choices(), [default]);
+        }
+        assert!(
+            !config.providers["kimi"]
+                .model_choices()
+                .contains(&"kimi-k2.5".into())
+        );
+        let mut qwen = config.select("qwen").unwrap();
+        qwen.base_url = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1".into();
+        assert!(qwen.model_choices().contains(&"qwen3.8-flash".into()));
+        qwen.base_url = "https://dashscope.aliyuncs.com.example.org/v1".into();
+        assert_eq!(qwen.model_choices(), ["qwen4-max"]);
+    }
+
+    #[test]
+    fn model_choices_support_official_updates_old_configs_and_custom_gateways() {
+        let config = Config::default();
+        let mut glm = config.select("glm").unwrap();
+        assert_eq!(glm.model, "glm-5.4");
+        assert_eq!(glm.model_choices()[0], "glm-5.4");
+        assert!(glm.model_choices().contains(&"glm-5.3-flashx".into()));
+        // Older user configs keep their selected model and gain the updated list.
+        glm.model = "glm-4.7".into();
+        assert_eq!(
+            glm.model_choices()
+                .iter()
+                .filter(|m| *m == "glm-4.7")
+                .count(),
+            1
+        );
+        assert_eq!(glm.model_choices()[0], "glm-5.4");
+        glm.base_url = "http://127.0.0.1:1234/v1".into();
+        assert_eq!(glm.model_choices(), ["glm-4.7"]);
+        glm.models = vec!["custom-new".into(), "custom-new".into(), "glm-4.7".into()];
+        assert_eq!(glm.model_choices(), ["custom-new", "glm-4.7"]);
+        glm.validate().unwrap();
+        glm.models.push("bad model id".into());
+        assert!(glm.validate().is_err());
+    }
+
+    #[test]
+    fn example_config_keeps_model_choices_when_serialized() {
+        let text = include_str!("../../../examples/mako.example.toml");
+        let config: Config = toml::from_str(text).unwrap();
+        config.validate().unwrap();
+        let saved = toml::to_string(&config).unwrap();
+        let loaded: Config = toml::from_str(&saved).unwrap();
+        assert_eq!(
+            loaded.providers["glm"].models,
+            config.providers["glm"].models
+        );
+        assert!(
+            loaded.providers["glm"]
+                .model_choices()
+                .contains(&"glm-5.4".into())
+        );
+    }
 
     #[test]
     fn max_context_tokens_defaults_and_is_validated() {

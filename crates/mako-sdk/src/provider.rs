@@ -114,6 +114,9 @@ impl OpenAiCompatible {
         body.as_object_mut()
             .unwrap()
             .extend(self.config.extra_body.clone());
+        if self.config.omit_thinking_display() {
+            body.as_object_mut().unwrap().remove("thinking_display");
+        }
         body
     }
 

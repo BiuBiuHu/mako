@@ -82,6 +82,7 @@ fn provider_config(url: String) -> ProviderConfig {
         streaming: true,
         base_url: url,
         model: "qwen4-max".into(),
+        models: Vec::new(),
         api_key_env: "UNUSED".into(),
         extra_body: json!({"enable_thinking":true}).as_object().unwrap().clone(),
     }
@@ -220,26 +221,74 @@ async fn incomplete_output_is_rejected_before_tool_side_effects() {
 #[tokio::test]
 async fn each_provider_preset_uses_the_shared_protocol_with_its_own_model() {
     for (name, mut config) in Config::default().providers {
-        let (url, task) = server(vec![(
-            200,
-            response(json!({"role":"assistant","content":"ok"}), "stop"),
-        )])
+        let models = config.model_choices();
+        let (url, task) = server(vec![
+            (
+                200,
+                response(json!({"role":"assistant","content":"ok"}), "stop")
+            );
+            models.len()
+        ])
         .await;
         config.base_url = url;
-        let model = config.model.clone();
-        let provider = OpenAiCompatible::new(config, "test-key".into(), 5).unwrap();
-        provider
-            .complete(&[Message::text("user", "hello")], &[])
-            .await
-            .unwrap();
+        for model in &models {
+            let mut chosen = config.clone();
+            chosen.model = model.clone();
+            let provider = OpenAiCompatible::new(chosen, "test-key".into(), 5).unwrap();
+            provider
+                .complete(&[Message::text("user", "hello")], &[])
+                .await
+                .unwrap();
+        }
         let bodies = requests(task).await;
-        assert_eq!(bodies[0]["model"], model, "{name}");
-        assert_eq!(bodies[0]["stream"], false);
-        if name == "qwen" {
-            assert_eq!(bodies[0]["preserve_thinking"], true);
-            assert_eq!(bodies[0]["thinking_display"], "summarized");
+        assert_eq!(bodies.len(), models.len());
+        for (body, model) in bodies.iter().zip(models) {
+            assert_eq!(body["model"], model, "{name}");
+            assert_eq!(body["stream"], false);
+            assert!(body.get("models").is_none());
+            if name == "qwen" {
+                assert_eq!(body["preserve_thinking"], true);
+                // Loopback is an explicit custom endpoint; its configuration is retained.
+                assert_eq!(body["thinking_display"], "summarized");
+            }
         }
     }
+}
+
+#[test]
+fn model_choices_keep_catalog_metadata_out_of_api_requests_and_use_supported_parameters() {
+    for (name, config) in Config::default().providers {
+        for model in config.model_choices() {
+            let mut chosen = config.clone();
+            chosen.model = model.clone();
+            let provider = OpenAiCompatible::new(chosen, "fixture-key".into(), 5).unwrap();
+            let body = provider.request_body(&[Message::text("user", "hello")], &[]);
+            assert_eq!(body["model"], model, "{name}");
+            assert!(
+                body.get("models").is_none(),
+                "the picker catalog is not an API parameter"
+            );
+            if name == "qwen" {
+                assert_eq!(body["enable_thinking"], true);
+                assert_eq!(body["preserve_thinking"], true);
+                assert_eq!(body["max_completion_tokens"], 32768);
+                if model.starts_with("qwen3.") {
+                    assert!(body.get("thinking_display").is_none(), "{model}");
+                } else {
+                    assert_eq!(body["thinking_display"], "summarized");
+                }
+            }
+        }
+    }
+    // Explicit settings for a custom gateway stay under the user's control.
+    let mut custom = Config::default().select("qwen").unwrap();
+    custom.base_url = "http://127.0.0.1:1234/v1".into();
+    custom.model = "qwen3.8-flash".into();
+    let provider = OpenAiCompatible::new(custom, "fixture-key".into(), 5).unwrap();
+    assert_eq!(
+        provider.request_body(&[], &[])["thinking_display"],
+        "summarized"
+    );
 }
 
 struct Scripted(Mutex<VecDeque<Message>>);

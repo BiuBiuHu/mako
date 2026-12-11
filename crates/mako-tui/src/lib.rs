@@ -109,6 +109,19 @@ fn todo_text(todos: &[mako_runtime::Todo]) -> String {
     text
 }
 
+fn activity_line(snapshot: &RuntimeSnapshot, elapsed: Duration) -> Line<'static> {
+    const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    let spinner = FRAMES[(elapsed.as_millis() / 100 % FRAMES.len() as u128) as usize];
+    let phase = match snapshot.phase.as_str() {
+        "" | "等待模型" | "完成" | "失败" | "已取消" => "正在生成回复或文件内容",
+        phase => phase,
+    };
+    Line::styled(
+        format!("{spinner} {phase} · {}s · Ctrl+C 取消", elapsed.as_secs()),
+        Style::default().fg(Color::Cyan),
+    )
+}
+
 fn push(queue: &mut VecDeque<String>, value: String) {
     let mut characters = value
         .chars()
@@ -498,7 +511,18 @@ impl View {
         if panels[1].width == 0 {
             self.tools_focused = false;
         }
-        let width = panels[0].width.saturating_sub(2);
+        let busy = snapshot.status == RuntimeStatus::Running;
+        let conversation =
+            Layout::vertical([Constraint::Min(1), Constraint::Length(u16::from(busy))])
+                .split(panels[0]);
+        if busy {
+            let elapsed = self.started.map(|at| at.elapsed()).unwrap_or_default();
+            frame.render_widget(
+                Paragraph::new(activity_line(snapshot, elapsed)),
+                conversation[1],
+            );
+        }
+        let width = conversation[0].width.saturating_sub(2);
         if self
             .rendered
             .as_ref()
@@ -531,9 +555,9 @@ impl View {
                     .to_lowercase()
                     .contains(&query.to_lowercase())
             }) {
-                self.scroll = lines
-                    .len()
-                    .saturating_sub(index + usize::from(panels[0].height.saturating_sub(2)) / 2);
+                self.scroll = lines.len().saturating_sub(
+                    index + usize::from(conversation[0].height.saturating_sub(2)) / 2,
+                );
             } else {
                 push(&mut self.tools, format!("未找到：{query}"));
             }
@@ -541,7 +565,7 @@ impl View {
         let lines = &self.rendered.as_ref().unwrap().1;
         self.scroll_max = lines
             .len()
-            .saturating_sub(usize::from(panels[0].height.saturating_sub(2)));
+            .saturating_sub(usize::from(conversation[0].height.saturating_sub(2)));
         self.scroll = self.scroll.min(self.scroll_max);
         let label = if self.scroll == 0 {
             if self.tools_focused {
@@ -552,7 +576,7 @@ impl View {
         } else {
             " 对话 · 阅读历史，End 返回最新 "
         };
-        render_lines(frame, panels[0], label, lines, self.scroll);
+        render_lines(frame, conversation[0], label, lines, self.scroll);
         let logs = self.tools.iter().cloned().collect::<Vec<_>>().join("\n");
         let log_lines = wrapped(&logs, usize::from(panels[1].width.saturating_sub(2)));
         self.tool_scroll_max = log_lines
@@ -1125,6 +1149,57 @@ mod tests {
         });
         assert_eq!(view.messages.len(), 1);
         assert!(view.messages[0].contains("新消息"));
+    }
+
+    #[test]
+    fn busy_indicator_animates_without_model_events_and_disappears_when_stopped() {
+        let mut view = View::default();
+        push(&mut view.messages, "line\n".repeat(70));
+        let mut snapshot = RuntimeSnapshot {
+            status: RuntimeStatus::Running,
+            phase: "等待模型".into(),
+            ..Default::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(80, 25)).unwrap();
+        view.started = Some(std::time::Instant::now());
+        terminal
+            .draw(|f| view.draw(f, "fixture", &snapshot))
+            .unwrap();
+        let first = buffer_text(&terminal);
+        assert!(first.replace(' ', "").contains("正在生成回复或文件内容"));
+        view.scroll_by(true, 10, false);
+        let scroll = view.scroll;
+        terminal
+            .draw(|f| view.draw(f, "fixture", &snapshot))
+            .unwrap();
+        let reading = buffer_text(&terminal);
+        view.started = Some(std::time::Instant::now() - Duration::from_millis(250));
+        terminal
+            .draw(|f| view.draw(f, "fixture", &snapshot))
+            .unwrap();
+        assert_ne!(reading, buffer_text(&terminal));
+        assert_eq!(view.scroll, scroll);
+        assert_eq!(view.messages.len(), 1);
+        for status in [
+            RuntimeStatus::Completed,
+            RuntimeStatus::Failed,
+            RuntimeStatus::Cancelled,
+            RuntimeStatus::Idle,
+            RuntimeStatus::Closed,
+        ] {
+            snapshot.status = status;
+            terminal
+                .draw(|f| view.draw(f, "fixture", &snapshot))
+                .unwrap();
+            assert!(!buffer_text(&terminal).contains("Ctrl+C"));
+        }
+        snapshot.status = RuntimeStatus::Running;
+        for (width, height) in [(20, 8), (2, 2)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|f| view.draw(f, "fixture", &snapshot))
+                .unwrap();
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@
 
 ## 安装（无需 Rust）
 
-提供 macOS Intel/Apple Silicon、Linux x64/ARM64、Windows x64 预编译包。当前仓库私有，使用者需要获得仓库访问权；已授权 GitHub CLI 的 macOS/Linux 用户可执行：
+当前发行版仅支持 **macOS Apple Silicon（M 系列芯片，macOS 11+）**。当前仓库私有，使用者需要获得仓库访问权；已授权 GitHub CLI 的用户可执行：
 
 ```sh
 installer=$(mktemp)
@@ -21,7 +21,7 @@ mako update --check
 mako update
 ```
 
-Windows、浏览器手动下载、自定义目录、固定版本、回滚和平台要求见 [安装与升级](docs/installation.md)。安装和更新都校验 SHA-256，普通启动不进行编译。独立 GUI 仍是后续计划。
+浏览器手动下载、自定义目录、固定版本、回滚和平台要求见 [安装与升级](docs/installation.md)。安装和更新都校验 SHA-256，普通启动不进行编译。独立 GUI 仍是后续计划。
 
 ## 源码开发与快速开始
 
@@ -33,7 +33,7 @@ Windows、浏览器手动下载、自定义目录、固定版本、回滚和平�
 ./mako tui --workspace /absolute/path/to/repo
 ```
 
-本机 `dist/mako` 是可直接运行的 macOS 程序（构建产物不入 Git）。首次从源码克隆、更换机器或更新源码后，执行一次 `./scripts/build.sh`；之后直接启动。只有构建/开发需要 Rust 1.85+ 和 Python 3，日常启动不需要 Rust/Python。跨平台发行由 GitHub Actions 原生平台构建验收。命令工具使用 Unix sh / Windows cmd。
+本机 `dist/mako` 是可直接运行的 macOS 程序（构建产物不入 Git）。首次从源码克隆、更换机器或更新源码后，执行一次 `./scripts/build.sh`；之后直接启动。只有构建/开发需要 Rust 1.85+ 和 Python 3，日常启动不需要 Rust/Python。发行包默认在 Apple Silicon Mac 本地构建，再上传 GitHub Release，无需运行 Actions。命令工具在 macOS 使用 Unix sh。
 
 也可以选择安装到 Cargo 的全局 bin 目录（安装一次，之后直接运行）：
 
@@ -77,7 +77,7 @@ python3 examples/offline_demo.py
 
 默认以对话时间线展示工具操作与结果。命令输出包括 stdout、stderr、退出码和超时；非零退出码显示失败。F4 切换工具侧栏，F5 查看工具详情；窄屏自动保留完整对话宽度。模型支持流式增量文本，接口不支持时可在 provider 配置中设置 `streaming = false`。
 
-TUI 默认保存并恢复当前工作区会话和模型选择，位置为 `.mako/`；API Key 仍只使用系统凭证库/环境变量，权限仅保存在当前 Runtime 内存。`/new` 创建新会话并保留旧文件；`/search TEXT` 搜索、`/export result.md` 导出。CLI 显式 provider/model/session 参数优先于工作区偏好。
+TUI 每次启动默认创建新会话，并保存到当前工作区的 `.mako/`；保留上次选择的模型。恢复历史会话需显式指定 `--session PATH --resume`。API Key 仍只使用系统凭证库/环境变量，权限仅保存在当前 Runtime 内存。`/new` 创建新会话并保留旧文件；`/search TEXT` 搜索、`/export result.md` 导出。CLI 显式 provider/model/session 参数优先于工作区偏好。
 
 输入支持 Ctrl+J / Alt+Enter 换行、多行编辑、↑↓ 光标/单行历史、Ctrl+U 清空、Ctrl+Z 撤销、Ctrl+R 重做；过长粘贴会明确拒绝并保留原草稿。输入 `/` 发现命令，Tab 补全，F1 帮助，Ctrl+End 返回最新。`/status` 查看模型、工作区、API endpoint 和凭证来源，`/permissions reset` 撤销会话授权。
 
@@ -111,7 +111,7 @@ TUI 启动时优先读取环境变量，其次读取系统凭证库；都没有�
 
 TUI 默认提供交互式权限审批，无需退出或重启。弹窗显示实际工具名、工作区和完整参数（可滚动），支持仅本次允许、本次会话允许同类操作、拒绝，默认选中拒绝。会话允许只保存在当前进程内，写文件与 Shell 分开授权；重启或恢复会话后重新询问。审批期间 Ctrl+C 取消任务，Ctrl+Q 清理后退出。已有 `--allow-write` / `--allow-shell` 参数仍可预授权并跳过对应询问。
 
-切换模型或更新 Key 只允许在任务空闲时进行，已有对话和工具结果保留；旧 provider 的推理/密文扩展会清除，避免跨模型误用。取消面板保持原配置。手动更新的 Key 立即用于本次运行；下一次启动若有环境变量，它仍优先于已保存值。默认启动会记住当前工作区的模型与会话；显式 --session / --resume 仍校验文件的 provider/model。
+切换模型或更新 Key 只允许在任务空闲时进行，已有对话和工具结果保留；旧 provider 的推理/密文扩展会清除，避免跨模型误用。取消面板保持原配置。手动更新的 Key 立即用于本次运行；下一次启动若有环境变量，它仍优先于已保存值。默认启动会记住当前工作区的模型，开启新会话；显式 `--session PATH --resume` 恢复历史并校验文件的 provider/model。
 
 对话区渲染 Markdown 标题、粗体、列表、行内代码和有背景区分的代码块；长内容按终端宽度换行。阅读历史时新答案不会把视口拉走，End 返回最新。输入区固定，终端大小变化时重新排版。目前未提供完整 GFM 表格/图片渲染或代码语言级着色。部分终端无法区分 Shift+Enter，可粘贴多行任务。
 
@@ -148,13 +148,15 @@ CLI 优先读取配置指定的环境变量，也可复用 TUI 保存的系统�
 
 | provider | 内置模型示例 | API Key 环境变量 |
 | --- | --- | --- |
-| `qwen`（默认） | `qwen4-max` | `DASHSCOPE_API_KEY` |
-| `deepseek` | `deepseek-flash` | `DEEPSEEK_API_KEY` |
-| `glm` | `glm-4.7` | `ZAI_API_KEY` |
-| `kimi` | `kimi-k2.5` | `MOONSHOT_API_KEY` |
-| `minimax` | `MiniMax-M2.5` | `MINIMAX_API_KEY` |
+| `qwen`（默认） | `qwen4-max`；可选 `qwen3.8-max`、`qwen3.7-plus`、`qwen3.8-flash`、`qwen3.7-flash` | `DASHSCOPE_API_KEY` |
+| `deepseek` | `deepseek-flash`、`deepseek-v4-pro` | `DEEPSEEK_API_KEY` |
+| `glm` | `glm-5.4`；可选 `glm-5.3`、`glm-5.3-flash`、`glm-5.3-flashx`、`glm-5.2`、`glm-4.7` | `ZAI_API_KEY` |
+| `kimi` | `kimi-k3.1-pro`、`kimi-k3.1-pro-highspeed`、`kimi-k3` | `MOONSHOT_API_KEY` |
+| `minimax` | `MiniMax-M4`、`MiniMax-M3.1-Flash`、`MiniMax-M3` | `MINIMAX_API_KEY` |
 
-其他厂商条目是可修改的兼容接口预设，模型示例不表示其为厂商最新型号。已用本地协议测试验证五组预设；**尚未用真实厂商凭证完成线上联调**。可使用 `--model`、`--base-url` 覆盖入口或模型，也可在 TOML 中添加任意新 provider：
+F2 模型面板用 ↑ / ↓ 选择厂商和模型，也可直接编辑模型 ID。每个 provider 可配置 `models = ["model-a", "model-b"]` 扩展选择列表；当前配置的 `model` 始终可选。五家官方入口的内置列表核实于 2026-12-11，只列出可用于聊天与工具调用的型号，来源见文末；自定义网关使用其配置列表，不自动套用官方模型 ID。Kimi 默认值已从官方下线的 `kimi-k2.5` 更新为 `kimi-k3.1-pro`；已有偏好中的模型仍保留，可用 F2 重新选择。
+
+模型 ID 及可用权限以厂商当前文档和账户为准。已用本地协议测试验证五组预设；**尚未用真实厂商凭证完成线上联调**。可使用 `--model`、`--base-url` 覆盖入口或模型，也可在 TOML 中添加任意新 provider：
 
 ```toml
 default_provider = "my-provider"
@@ -251,7 +253,7 @@ SDK 和 Runtime 不依赖终端 UI。自定义工具实现 `ToolExecutor`，自�
 
 ## 开发验证
 
-CI 分工：PR 和 main 只跑 GitHub 托管的 Linux；macOS 与 Windows 只在手动触发的 Release binaries 流程中构建和验收。
+为控制 Actions 用量，所有工作流仅手动触发，push / PR 不自动运行。构建和验收仅针对 macOS Apple Silicon，默认在本机执行：
 
 ```sh
 cargo fmt --all --check
@@ -259,6 +261,8 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
 cargo build --workspace --release --locked
 ```
+
+本地发版：在干净的候选提交上执行 `./scripts/release_local.sh`，生成 `dist/release-<版本>/` 中的五个文件（压缩包、独立二进制、安装脚本、manifest、摘要）。脚本执行格式、Clippy、workspace 测试和安装验收，不上传、不自动发布；提交与发布步骤见[发布方案](docs/cli-distribution/06-ops/release-plan.md)。
 
 自动化测试使用本地模拟 HTTP 服务和临时目录，不需要真实 API Key。包含真实 CLI 到 HTTP 到文件修改的集成测试、思考密文回传、多工具结果配对、429 重试/401 脱敏、权限拒绝、路径越界、符号链接/硬链接、唯一替换、忽略规则、进程超时清理和会话恢复。
 
@@ -297,7 +301,14 @@ python3 scripts/smoke_real_model.py --binary target/release/mako --self-test   #
 
 ## 官方接口依据
 
-接口核实日期：2026-12-08。具体模型可用性、计费与配额以各自控制台为准。
+模型列表核实日期：2026-12-11。具体模型可用性、计费与配额以各自控制台为准。切换 Qwen3.7/3.8 时不发送 Qwen4-Max 专用的 `thinking_display` 摘要参数，其余思考控制保留。
+
+- [Qwen 模型列表](https://help.aliyun.com/zh/model-studio/models)
+- [Qwen Chat Completions 参数](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions)
+- [DeepSeek 当前模型](https://api-docs.deepseek.com/quick_start/pricing)
+- [Kimi 当前模型与下线说明](https://platform.kimi.com/docs/models)
+- [MiniMax OpenAI 兼容接口与模型](https://platform.minimax.cn/docs/api-reference/text-openai-api)
+- [智谱模型概览](https://docs.bigmodel.cn/cn/guide/start/model-overview)
 
 - [Qwen4-Max 模型与参数](https://help.aliyun.cn/zh/model-studio/qwen4-max)
 - [百炼 Chat Completions 兼容接口](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)

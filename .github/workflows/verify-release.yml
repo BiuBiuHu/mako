@@ -14,26 +14,12 @@ permissions:
   contents: read
 jobs:
   install-update:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-          - os: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-          - os: macos-26
-            target: aarch64-apple-darwin
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-          - os: windows-2022
-            target: x86_64-pc-windows-msvc
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ inputs.version }}
       SOURCE_COMMIT: ${{ inputs.commit }}
-      TARGET: ${{ matrix.target }}
+      TARGET: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,10 +31,9 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           mkdir -p work/published-release
-          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern install.sh --pattern install.ps1 --pattern SHA256SUMS --pattern release-manifest.json --dir work/published-release
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern install.sh --pattern SHA256SUMS --pattern release-manifest.json --dir work/published-release
           python scripts/verify_release.py --directory work/published-release --version "$VERSION" --commit "$SOURCE_COMMIT" --target "$TARGET"
       - name: Unix install and native self-update without Rust
-        if: runner.os != 'Windows'
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/mako-tools"
@@ -64,27 +49,8 @@ jobs:
           "$binary" update --check
           "$binary" update --version "$VERSION" --force
           test "$("$binary" --version)" = "mako $VERSION"
-      - name: Windows install and native self-update without Rust
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $ghDirectory = Split-Path (Get-Command gh).Source
-          $env:Path = "$ghDirectory;$env:SystemRoot\System32;$env:SystemRoot"
-          if (Get-Command cargo -ErrorAction SilentlyContinue) { throw 'Cargo must not be on user PATH' }
-          $installDir = Join-Path $env:RUNNER_TEMP 'mako-install\bin'
-          & ./work/published-release/install.ps1 -InstallDir $installDir -NoModifyPath
-          $binary = Join-Path $installDir 'mako.exe'
-          if ((& $binary --version) -ne "mako $env:VERSION") { throw 'wrong installed version' }
-          & $binary providers
-          if ($LASTEXITCODE -ne 0) { throw 'installed binary failed' }
-          & $binary update --check
-          if ($LASTEXITCODE -ne 0) { throw 'update check failed' }
-          & $binary update --version $env:VERSION --force
-          if ($LASTEXITCODE -ne 0) { throw 'native self-update failed' }
-          if ((& $binary --version) -ne "mako $env:VERSION") { throw 'wrong updated version' }
       - name: Verify installed bytes after update
         shell: bash
         run: |
           binary="$RUNNER_TEMP/mako-install/bin/mako"
-          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           python scripts/verify_release.py --directory work/published-release --version "$VERSION" --commit "$SOURCE_COMMIT" --target "$TARGET" --installed "$binary"

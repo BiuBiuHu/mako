@@ -1,6 +1,5 @@
 name: Release binaries
-# 只手动触发：五平台矩阵按分钟计费（macOS 10 倍、Windows 2 倍），不再随每个 PR 运行。
-# PR 上的检查见 ci.yml。
+# 可选的手动云端构建，仅支持 Apple Silicon。额度不足时使用 scripts/release_local.sh。
 on:
   workflow_dispatch:
     inputs:
@@ -35,21 +34,9 @@ jobs:
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   build:
     needs: plan
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-          - os: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-          - os: macos-26
-            target: aarch64-apple-darwin
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-          - os: windows-2022
-            target: x86_64-pc-windows-msvc
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
+    env:
+      TARGET: aarch64-apple-darwin
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -59,10 +46,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Static Windows CRT
-        if: runner.os == 'Windows'
-        shell: bash
-        run: echo 'RUSTFLAGS=-C target-feature=+crt-static' >> "$GITHUB_ENV"
       - uses: actions/cache/restore@v4
         id: cache
         with:
@@ -70,8 +53,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: release-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: release-${{ matrix.target }}-
+          key: release-aarch64-apple-darwin-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-aarch64-apple-darwin-
       - name: Test native platform and build
         shell: bash
         run: |
@@ -84,24 +67,16 @@ jobs:
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           SOURCE_COMMIT: ${{ needs.plan.outputs.commit }}
-          TARGET: ${{ matrix.target }}
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           test "$(rustc -vV | sed -n 's/^host: //p')" = "$TARGET"
           binary=target/release/mako
-          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           test "$("$binary" --version)" = "mako $VERSION"
           "$binary" providers
           python scripts/package_release.py --binary "$binary" --target "$TARGET" --version "$VERSION" --commit "$SOURCE_COMMIT"
       - name: Installer acceptance without Rust
-        if: runner.os != 'Windows'
         run: python3 scripts/test_distribution.py --binary target/release/mako
-      - name: Windows installer acceptance without Rust
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: ./scripts/test_install_windows.ps1 -Binary target/release/mako.exe
       - name: TUI acceptance on native Unix
-        if: runner.os != 'Windows'
         shell: bash
         run: |
           python3 -m venv work/qa-venv
@@ -111,7 +86,7 @@ jobs:
           work/qa-venv/bin/python scripts/acceptance_workbench.py --binary target/release/mako
       - uses: actions/upload-artifact@v4
         with:
-          name: binary-${{ matrix.target }}
+          name: binary-aarch64-apple-darwin
           path: dist/release/*
           if-no-files-found: error
       - name: Cache native dependencies after validation
@@ -122,7 +97,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: release-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          key: release-aarch64-apple-darwin-${{ hashFiles('Cargo.lock') }}
   draft:
     if: github.event_name == 'workflow_dispatch'
     needs: [plan, build]

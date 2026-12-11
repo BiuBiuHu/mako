@@ -21,7 +21,7 @@ permissions:
   contents: read
 jobs:
   smoke:
-    runs-on: ubuntu-latest
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -32,10 +32,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: smoke-linux-${{ hashFiles('Cargo.lock') }}
+          key: smoke-macos-arm64-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            ci-linux-
-            release-x86_64-unknown-linux-gnu-
+            ci-macos-arm64-
+            release-aarch64-apple-darwin-
       - run: cargo build -p mako --release --locked
       - name: Smoke test (${{ inputs.provider }})
         env:

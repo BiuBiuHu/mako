@@ -6,7 +6,7 @@ use crossterm::{
 use ratatui::{
     layout::{Constraint, Layout},
     style::{Color, Style},
-    widgets::{Block, Paragraph},
+    widgets::{Block, List, ListItem, ListState, Paragraph},
 };
 use std::io::{self, IsTerminal};
 
@@ -26,7 +26,8 @@ impl Selection {
     fn new(presets: &[ModelPreset], provider: &str, model: &str) -> Self {
         let index = presets
             .iter()
-            .position(|p| p.provider == provider)
+            .position(|p| p.provider == provider && p.model == model)
+            .or_else(|| presets.iter().position(|p| p.provider == provider))
             .unwrap_or(0);
         Self {
             presets: presets.to_vec(),
@@ -35,7 +36,7 @@ impl Selection {
             error: false,
         }
     }
-    fn move_provider(&mut self, delta: isize) {
+    fn move_model(&mut self, delta: isize) {
         self.index = (self.index as isize + delta).rem_euclid(self.presets.len() as isize) as usize;
         self.model = self.presets[self.index].model.clone();
         self.error = false;
@@ -70,6 +71,7 @@ pub async fn select_model(
     let _restore = super::Restore;
     execute!(io::stdout(), crossterm::event::EnableBracketedPaste)?;
     let mut selection = Selection::new(presets, provider, model);
+    let mut list_state = ListState::default();
     let mut editor = tui_textarea::TextArea::new(vec![selection.model.clone()]);
     loop {
         editor.set_block(Block::bordered().title(" 模型 ID · 可编辑；Ctrl+U 清空 "));
@@ -77,7 +79,10 @@ pub async fn select_model(
         terminal.draw(|frame| {
             let parts = Layout::vertical([
                 Constraint::Length(3),
-                Constraint::Length(selection.presets.len() as u16 + 2),
+                Constraint::Length(
+                    (selection.presets.len().min(12) as u16 + 2)
+                        .min(frame.area().height.saturating_sub(8)),
+                ),
                 Constraint::Length(3),
                 Constraint::Min(1),
             ])
@@ -91,20 +96,16 @@ pub async fn select_model(
             let rows = selection
                 .presets
                 .iter()
-                .enumerate()
-                .map(|(i, p)| {
-                    format!(
-                        "{} {} · {}",
-                        if i == selection.index { "▶" } else { " " },
-                        p.provider,
-                        p.model
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            frame.render_widget(
-                Paragraph::new(rows).block(Block::bordered().title(" ↑ / ↓ 选择厂商 ")),
+                .map(|p| ListItem::new(format!("{} · {}", p.provider, p.model)))
+                .collect::<Vec<_>>();
+            list_state.select(Some(selection.index));
+            frame.render_stateful_widget(
+                List::new(rows)
+                    .highlight_symbol("▶ ")
+                    .highlight_style(Style::default().fg(Color::Cyan))
+                    .block(Block::bordered().title(" ↑ / ↓ 选择厂商与模型 ")),
                 parts[1],
+                &mut list_state,
             );
             frame.render_widget(&editor, parts[2]);
             frame.render_widget(
@@ -132,11 +133,11 @@ pub async fn select_model(
                     return Ok(None);
                 }
                 KeyCode::Up => {
-                    selection.move_provider(-1);
+                    selection.move_model(-1);
                     editor = tui_textarea::TextArea::new(vec![selection.model.clone()]);
                 }
                 KeyCode::Down | KeyCode::Tab => {
-                    selection.move_provider(1);
+                    selection.move_model(1);
                     editor = tui_textarea::TextArea::new(vec![selection.model.clone()]);
                 }
                 KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -175,6 +176,22 @@ pub async fn select_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reopening_model_picker_selects_the_current_model_within_a_provider() {
+        let presets = ["glm-5.4", "glm-5.3", "glm-4.7"].map(|model| ModelPreset {
+            provider: "glm".into(),
+            model: model.into(),
+        });
+        let mut selection = Selection::new(&presets, "glm", "glm-5.3");
+        assert_eq!(selection.index, 1);
+        selection.move_model(1);
+        assert_eq!(selection.selected().unwrap().model, "glm-4.7");
+        selection.move_model(1);
+        assert_eq!(selection.selected().unwrap().model, "glm-5.4");
+        let mut custom = Selection::new(&presets, "glm", "private-model");
+        assert_eq!(custom.selected().unwrap().model, "private-model");
+    }
     #[test]
     fn provider_navigation_and_custom_model_are_independent() {
         let presets = vec![
@@ -189,7 +206,7 @@ mod tests {
         ];
         let mut s = Selection::new(&presets, "qwen", "custom");
         assert_eq!(s.selected().unwrap().model, "custom");
-        s.move_provider(1);
+        s.move_model(1);
         assert_eq!(s.selected().unwrap(), presets[1]);
         s.model = "another-model".into();
         assert_eq!(s.selected().unwrap().model, "another-model");

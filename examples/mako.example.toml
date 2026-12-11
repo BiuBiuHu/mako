@@ -9,6 +9,7 @@ max_context_tokens = 128000
 [providers.deepseek]
 base_url = "https://api.deepseek.com/v1"
 model = "deepseek-flash"
+models = ["deepseek-flash", "deepseek-v4-pro"]
 streaming = true # 服务不支持 SSE 时改为 false
 api_key_env = "DEEPSEEK_API_KEY"
 
@@ -16,7 +17,8 @@ api_key_env = "DEEPSEEK_API_KEY"
 
 [providers.glm]
 base_url = "https://open.bigmodel.cn/api/paas/v4"
-model = "glm-4.7"
+model = "glm-5.4"
+models = ["glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5.3-flashx", "glm-5.2", "glm-4.7"]
 streaming = true # 服务不支持 SSE 时改为 false
 api_key_env = "ZAI_API_KEY"
 
@@ -24,7 +26,8 @@ api_key_env = "ZAI_API_KEY"
 
 [providers.kimi]
 base_url = "https://api.moonshot.cn/v1"
-model = "kimi-k2.5"
+model = "kimi-k3.1-pro"
+models = ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"]
 streaming = true # 服务不支持 SSE 时改为 false
 api_key_env = "MOONSHOT_API_KEY"
 
@@ -32,7 +35,8 @@ api_key_env = "MOONSHOT_API_KEY"
 
 [providers.minimax]
 base_url = "https://api.minimaxi.com/v1"
-model = "MiniMax-M2.5"
+model = "MiniMax-M4"
+models = ["MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M3"]
 streaming = true # 服务不支持 SSE 时改为 false
 api_key_env = "MINIMAX_API_KEY"
 
@@ -41,6 +45,7 @@ api_key_env = "MINIMAX_API_KEY"
 [providers.qwen]
 base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 model = "qwen4-max"
+models = ["qwen4-max", "qwen3.8-max", "qwen3.7-plus", "qwen3.8-flash", "qwen3.7-flash"]
 streaming = true # 服务不支持 SSE 时改为 false
 api_key_env = "DASHSCOPE_API_KEY"
 

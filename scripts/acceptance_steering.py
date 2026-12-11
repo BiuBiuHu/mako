@@ -80,6 +80,14 @@ api_key_env = "MAKO_STEERING_FIXTURE_KEY"
         terminal.wait(lambda: "Enter 发送" in terminal.text)
         submit("original-task")
         terminal.wait(lambda: "插话 · Enter 发送" in terminal.text and len(REQUESTS) == 1)
+        terminal.wait(lambda: "正在生成回复或文件内容" in terminal.text)
+        # The model is blocked and has emitted nothing: repaint the animation locally.
+        frames = set()
+        for _ in range(4):
+            row = next(row for row in terminal.rows if "Ctrl+C 取消" in row)
+            frames.add(row[0])
+            terminal.pump(.15)
+        assert len(frames) > 1, "busy animation did not advance while waiting for the model"
         terminal.snapshot("01-running")
         submit("STEER_MARKER 也看看 README")
         terminal.pump(.5)
@@ -88,6 +96,8 @@ api_key_env = "MAKO_STEERING_FIXTURE_KEY"
         assert len(REQUESTS) == 1, "steering must not start a new request on its own"
         RELEASE.set()
         terminal.wait(lambda: "COMPLETE_WITH_STEER" in terminal.text)
+        assert "正在生成回复或文件内容" not in terminal.text
+        assert "Ctrl+C 取消" not in terminal.text
         assert "你（插话）" in terminal.text and "STEER_MARKER" in terminal.text
         terminal.snapshot("02-delivered")
         saved = json.loads(session.read_text())
@@ -95,7 +105,8 @@ api_key_env = "MAKO_STEERING_FIXTURE_KEY"
         assert roles[-3:] == ["tool", "user", "assistant"], roles
         terminal.quit()
         (OUT / "result.json").write_text(json.dumps({"result": "PASS", "fixture": "loopback HTTP, no real model",
-            "requests": len(REQUESTS), "checks": ["Enter while running steers", "editor title", "no extra request",
+            "requests": len(REQUESTS), "checks": ["busy animation without model events", "busy indicator removed on completion",
+            "Enter while running steers", "editor title", "no extra request",
             "delivered after tool results", "transcript shows steer", "session order tool→user→assistant"]},
             ensure_ascii=False, indent=2))
         print(f"PASS: steering PTY acceptance, {len(REQUESTS)} fixture requests; evidence: {OUT}")

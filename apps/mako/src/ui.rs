@@ -85,9 +85,11 @@ async fn key_for(
 fn presets(providers: &BTreeMap<String, ProviderConfig>) -> Vec<ModelPreset> {
     providers
         .iter()
-        .map(|(name, p)| ModelPreset {
-            provider: name.clone(),
-            model: p.model.clone(),
+        .flat_map(|(name, p)| {
+            p.model_choices().into_iter().map(|model| ModelPreset {
+                provider: name.clone(),
+                model,
+            })
         })
         .collect()
 }
@@ -136,29 +138,13 @@ pub async fn launch(
     if options.session.is_none() {
         let tools =
             mako_sdk::WorkspaceTools::new(&options.workspace, mako_sdk::Permissions::default())?;
-        let restored = previous
-            .as_ref()
-            .filter(|p| p.provider == name && p.model == provider.model)
-            .and_then(|p| p.session.as_ref())
-            .and_then(|path| {
-                let path = tools.validate_config_path(path.to_str()?).ok()?;
-                mako_runtime::Session::load(&path, &name, &provider.model, tools.root())
-                    .ok()
-                    .map(|_| path)
-            });
-        if let Some(path) = restored {
-            options.session = Some(path);
-            options.resume = true;
-        } else {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            options.session = Some(tools.validate_config_path(&format!(
-                ".mako/sessions/conversation-{stamp}.session.json"
-            ))?);
-            options.resume = false;
-        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = format!(".mako/sessions/conversation-{stamp}.session.json");
+        options.session = Some(tools.validate_config_path(&path)?);
+        options.resume = false;
     }
     let keys = Keys::default();
     let Some((key, source)) = key_for(&name, &provider, &keys, configure_key).await? else {

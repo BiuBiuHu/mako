@@ -13,10 +13,7 @@ case "$MAKO_VERSION" in
 esac
 case "$(uname -s)/$(uname -m)" in
   Darwin/arm64) target=aarch64-apple-darwin ;;
-  Darwin/x86_64) target=x86_64-apple-darwin ;;
-  Linux/x86_64) target=x86_64-unknown-linux-gnu ;;
-  Linux/aarch64|Linux/arm64) target=aarch64-unknown-linux-gnu ;;
-  *) fail '不支持的平台；请查看 Release 平台列表' ;;
+  *) fail '当前发行版仅支持 macOS Apple Silicon；请在原生 arm64 终端中安装' ;;
 esac
 command -v curl >/dev/null || fail '需要 curl'
 if command -v sha256sum >/dev/null; then hash_tool=sha256sum
@@ -50,7 +47,7 @@ if [ "$hash_tool" = sha256sum ]; then actual=$(sha256sum "$stage/$asset" | awk '
 else actual=$(shasum -a 256 "$stage/$asset" | awk '{print $1}'); fi
 [ "$actual" = "$expected" ] || fail 'SHA-256 不匹配，旧程序保持不变'
 chmod 755 "$stage/$asset"
-installed_version=$("$stage/$asset" --version) || fail '程序无法运行，请检查操作系统版本和 glibc；旧程序保持不变'
+installed_version=$("$stage/$asset" --version) || fail '程序无法运行，请检查 macOS 版本；旧程序保持不变'
 case "$installed_version" in 'mako '[0-9]*.[0-9]*.[0-9]*) ;; *) fail '包中的程序无效';; esac
 if [ -n "$release_tag" ]; then
   [ "$installed_version" = "mako ${release_tag#v}" ] || fail '程序版本与下载版本不符'

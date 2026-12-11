@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
-"""Build archive + raw installer binary from the exact CI candidate."""
-import argparse, hashlib, json, shutil, tarfile, zipfile
+"""Package the macOS Apple Silicon release from a frozen source candidate."""
+import argparse, hashlib, json, shutil, tarfile
 from pathlib import Path
 
-TARGETS = {
-    'aarch64-apple-darwin', 'x86_64-apple-darwin',
-    'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu',
-    'x86_64-pc-windows-msvc',
-}
+TARGETS = {'aarch64-apple-darwin'}
 p = argparse.ArgumentParser()
 p.add_argument('--binary', type=Path)
 p.add_argument('--target', choices=sorted(TARGETS))
@@ -22,29 +18,27 @@ assert re.fullmatch(r'[0-9a-f]{40}', a.commit), 'invalid commit'
 a.output.mkdir(parents=True, exist_ok=True)
 if not a.finalize:
     assert a.binary and a.target
-    windows = 'windows' in a.target
-    raw = a.output / f'mako-{a.target}{".exe" if windows else ".bin"}'
+    raw = a.output / f'mako-{a.target}.bin'
     shutil.copyfile(a.binary, raw)
     raw.chmod(0o755)
-    archive = a.output / f'mako-{a.version}-{a.target}{".zip" if windows else ".tar.gz"}'
-    entries = [(raw, 'mako.exe' if windows else 'mako'), (Path('LICENSE'), 'LICENSE'), (Path('README.md'), 'README.md')]
-    if windows:
-        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
-            for source, name in entries: z.write(source, name)
-    else:
-        with tarfile.open(archive, 'w:gz') as t:
-            for source, name in entries: t.add(source, arcname=name, recursive=False)
+    archive = a.output / f'mako-{a.version}-{a.target}.tar.gz'
+    entries = [(raw, 'mako'), (Path('LICENSE'), 'LICENSE'), (Path('README.md'), 'README.md')]
+    with tarfile.open(archive, 'w:gz') as t:
+        for source, name in entries: t.add(source, arcname=name, recursive=False)
     (a.output / f'{a.target}.json').write_text(json.dumps({'target': a.target, 'version': a.version, 'commit': a.commit, 'binary': raw.name, 'sha256': hashlib.sha256(raw.read_bytes()).hexdigest()}))
 else:
     manifests = [json.loads(f.read_text()) for f in a.output.glob('*.json') if f.name != 'release-manifest.json']
     assert {m['target'] for m in manifests} == TARGETS and len(manifests) == len(TARGETS), 'platforms missing/duplicated'
     for m in manifests:
-        archive = a.output / f"mako-{a.version}-{m['target']}{'.zip' if 'windows' in m['target'] else '.tar.gz'}"
+        archive = a.output / f"mako-{a.version}-{m['target']}.tar.gz"
         assert archive.is_file(), f'missing archive {archive}'
         assert m['commit'] == a.commit and m['version'] == a.version, 'mixed source/version'
         assert hashlib.sha256((a.output / m['binary']).read_bytes()).hexdigest() == m['sha256'], 'mixed binary'
-    for script in ['install.sh', 'install.ps1']:
-        (a.output / script).write_text(Path(script).read_text().replace(':-latest}', ':-' + a.version + '}').replace("$Version = 'latest'", "$Version = '" + a.version + "'"))
+    # Refuse stale files left by an older multi-platform build.
+    allowed = {'aarch64-apple-darwin.json', 'mako-aarch64-apple-darwin.bin',
+               f'mako-{a.version}-aarch64-apple-darwin.tar.gz'}
+    assert {f.name for f in a.output.iterdir()} == allowed, 'unexpected release files; use a fresh output directory'
+    (a.output / 'install.sh').write_text(Path('install.sh').read_text().replace(':-latest}', ':-' + a.version + '}'))
     # platform metadata is consolidated; keep release asset count predictable.
     for f in a.output.glob('*.json'):
         if f.name != 'release-manifest.json': f.unlink()

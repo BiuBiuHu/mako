@@ -1,17 +1,11 @@
 name: Rust CI
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["docs/**", "**.md"]
-  pull_request:
-    paths-ignore: ["docs/**", "**.md"]
   workflow_dispatch:
-# 私有仓库按分钟计费（macOS 10 倍、Windows 2 倍）。日常 CI 只跑 GitHub 托管的 Linux；
-# macOS 与 Windows 只在手动触发的发布流程（release.yml）里运行。
+# 不随 push / PR 自动运行；默认本地验证，保留手动云端检查。
 jobs:
   check:
-    name: check (linux)
-    runs-on: ubuntu-latest
+    name: check (macOS Apple Silicon)
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -23,10 +17,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ci-linux-${{ hashFiles('Cargo.lock') }}
+          key: ci-macos-arm64-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            ci-linux-
-            release-x86_64-unknown-linux-gnu-
+            ci-macos-arm64-
+            release-aarch64-apple-darwin-
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo test --workspace --locked
@@ -49,7 +43,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: approval-evidence-linux
+          name: approval-evidence-macos-arm64
           path: |
             work/approval-acceptance
             work/workbench-acceptance
@@ -58,7 +52,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: p1-acceptance-evidence-linux
+          name: p1-acceptance-evidence-macos-arm64
           path: |
             work/planning-acceptance
             work/init-acceptance
