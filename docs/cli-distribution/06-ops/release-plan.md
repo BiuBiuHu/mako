@@ -109,3 +109,14 @@ CLI 先从同一草稿验收并发布，再使官网指向已发布的同版本�
 - 对外路径：官网实际浏览器下载压缩包、摘要比对、解压运行 --version 成功；官网无 GitHub 登录要求。GitHub 安装器/updater 保留私有仓库权限，FAQ 与安装文档明确区分。
 - 发布矩阵：CLI/SDK/Runtime/TUI 已发布；静态官网已发布；模型/身份/数据库无部署变更；没有遗漏独立 GUI、Web 客户端或移动 App 产物。
 - 正式源码已进入远端主干；Sites 源码经 helper commit/push 保存，未从未提交工作区部署。Release PR #14 只回填安装、官网与核销文档。下一步完成观察窗口、访问策略/版本漂移核对、归并本 PR 与工作树清理。
+
+
+## 最终观察与归位（2026-12-11）
+
+公开部署 01:20:36 UTC 后，于 01:25:53 UTC 再次主动核验（超过两分钟）：首页 canonical 指向本官网、版本说明/CSS/JS/sitemap/manifest/SHA256SUMS 均匿名 200；tag/targetCommitish/版本/五资产摘要无漂移。实际浏览器下载后，使用与官网相同的 tar 解压安装命令运行成功。静态站近十分钟错误日志为空；结论同时依据主动页面/下载/安装探针，不以空日志替代链路验证。
+
+Sites audience 最终 public、站点版本 2；源提交 d7ba2ff31bf40f0a812c31834dd82796820dbf23 保存在绑定源码仓库，工作树干净。原 Rust 仓库保持 private，CI 全部手动，无自动 Actions 运行。模型凭证/用户数据/DB 无修改。
+
+本次 detached 构建 worktree 的已发布资产归档至主工作区 dist/release-0.4.0，摘要核验后已移除构建 worktree。Release 记录 worktree 在 PR #14 合并并确认祖先关系后移除；全部日志/下载/截图留在主工作区 work/，官网独立源码目录保留用于维护。主工作区的三个原始 HTML 文件保持不变；其它需求分支不清理。回滚点为 GitHub v0.4.0 与 Sites 版本记录，正式二进制保持不可变。
+
+核销结论：CLI 与官网均正式发布并完成实际验证；Release PR #14 归并后，主工作区同步 main，核对并记录最终 merge SHA、worktree 清单与公开入口状态，即完成本次发布。归位结果保存在主工作区 work/release-final-reconciliation.json。

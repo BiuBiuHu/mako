@@ -18,7 +18,7 @@ CLI 来自 main / 2ab1f7f12b64826842e5b3bad27bed6ded5b3ee7，tag v0.4.0；正式
 
 本次只在原生 Apple Silicon Mac 验收，不声称已在 macOS 11 真机验证；二进制 Mach-O 最低版本为 11.0。暂无 Developer ID 签名/公证，页面明确说明。真实付费模型未调用。官网无后端/DB/外部回调；使用匿名探针与实际浏览器下载代替健康页自测。
 
-发布记录 PR #14 需在观察、漂移与 worktree 归位完成后核销。此前本地候选/五平台报告保留为历史。
+公开部署超过两分钟后复查匿名页面/资产、canonical、tag、源码与摘要无漂移；同官网 tar 命令安装启动通过，Sites 近十分钟错误日志为空。证据 work/release-observation.json。发布记录 PR #14 待主干同步与临时 worktree 清理后核销。此前本地候选/五平台报告保留为历史。
 
 ## 当前主干候选验证（2026-12-11）
 

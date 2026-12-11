@@ -9,6 +9,8 @@
 - 所有公开二进制与 GitHub Release 同字节，源码仓库保持 private；未触发 Actions，未产生付费模型请求。
 
 
+正式观察证据：work/release-observation.json；01:20:36 → 01:25:53 UTC 超过两分钟，主动匿名页面/资源/下载与同官网 tar 安装通过，无源码/tag/摘要漂移。Sites 近十分钟错误日志为空。正式资产留存 dist/release-0.4.0；临时构建 worktree 已移除，记录 worktree 待 PR #14 合并后移除。
+
 ## 当前范围与验证（2026-12-11）
 
 发行范围收缩为 macOS Apple Silicon，本地构建为默认入口；下文五平台记录为历史证据，已由[当前发布方案](../06-ops/release-plan.md)替代。
