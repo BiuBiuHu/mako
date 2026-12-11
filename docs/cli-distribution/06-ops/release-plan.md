@@ -67,6 +67,10 @@ gh release create v0.4.0 --repo BiuBiuHu/codingAgent \
 
 草稿失败时保持未公开状态。正式已公开资产不覆盖、不移动 tag；出现严重问题时停止推广并发布修复版本。已支持的旧版本可通过固定版本安装或 `update --version 旧版 --force` 回滚。安装/更新失败保留旧程序；不删除会话、模型偏好或系统凭证。
 
+## 本地主干候选打包验证
+
+已从干净 worktree 的 7bda7b349283334accc382d1ad9a75320ac3d706 完整执行 scripts/release_local.sh，通过静态检查、125 项测试、release 构建、无 Cargo 安装与五资产 manifest/摘要核验。日志：work/main-readiness-local-release.log；预览包归档：dist/main-ready-preview-7bda7b3。此包仅验证本地发版链路，未上传；正式发版需从归并后的 main 精确提交重新生成。
+
 ## 当前状态
 
 本次为范围和构建路径调整；没有在本次修改中上传、触发云端构建或发布正式版本。发布候选 SHA、草稿下载、正式网络安装与观察证据待实际发版回填。

@@ -21,7 +21,7 @@
 
 唯一 ignored 为显式创建/删除原生 Keychain fixture 的既有单测，本次未主动操作用户凭证。无真实厂商 API 验证；模型列表维护来源和适用范围见 README。用户的 cuda-intro.html、mako-intro.html、qwen-intro.html 不纳入候选。
 
-状态：本地主干归并验收通过；GitHub Actions 不触发。完整本地发版脚本将在已提交的干净候选上验证；正式 Release、实际网络安装与更新仍属后续发布步骤，不因合入主干标记完成。
+状态：本地主干归并验收通过；GitHub Actions 不触发。完整本地发版脚本已在干净 worktree 的 7bda7b349283334accc382d1ad9a75320ac3d706 上通过，生成并验证五个资产，日志为 work/main-readiness-local-release.log；正式 Release、实际网络安装与更新仍属后续发布步骤，不因合入主干标记完成。
 
 ## 版本历史
 v1 · 2026-12-10 · 本地测试记录；CI/正式下载待回填。
