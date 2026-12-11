@@ -1,5 +1,25 @@
 # 分发测试报告
 
+## 正式 0.4.0 与官网验收（2026-12-11）
+
+CLI 来自 main / 2ab1f7f12b64826842e5b3bad27bed6ded5b3ee7，tag v0.4.0；正式发布于北京时间 09:13:26。官网固定入口 https://mako-code.cgj9m4xyjr.chatgpt.site，源码 d7ba2ff31bf40f0a812c31834dd82796820dbf23，保存版本 appgprj_6b1b4bd35f3081919076c99d546de183~appgver_6a6377f448648191b72ce69306249ac6，公开部署 appgdep_6b1b4fded1888191aed566f46c08ea9e。
+
+| 正式路径 | 结果与证据 |
+|---|---|
+| 主干冻结构建 | fmt、Clippy、125 测试、release/安装通过；work/release-0.4.0-main-build.log |
+| 草稿全资产下载/安装/启动 | 五资产摘要与源码、无 Cargo PATH 安装、启动/审批/工作台 PTY 通过；work/release-0.4.0-draft-*.log |
+| 正式 Release | tag/targetCommitish 精确映射主干，五资产正式下载与 manifest 核验通过；work/release-published-0.4.0 |
+| 正式原生 update | --check、--version 0.4.0 --force 成功，安装字节与正式 SHA 一致；work/release-0.4.0-update-retry.log |
+| 官网匿名访问/下载 | 首页与五资产无需登录，下载字节与正式 Release 完全相同；work/site-public-verification.json |
+| 浏览器实际下载/启动 | 浏览器下载同名 tar.gz，压缩包/解压程序摘要一致，程序 --version 返回 mako 0.4.0；work/mako-browser-download.tar.gz |
+| 官网功能与响应式 | 1440/390 页面无横向溢出；示例切换、安装命令复制、FAQ、锚点、静态链接正常；work/mako-site-live-mobile.png、mako-site-mobile-install-final.png |
+
+故障与复验：第一次强制更新因连接 GitHub 超时失败，重试同一正式资产后成功且安装摘要不变；无需修补或替换已发布二进制。Sites 公开权限初次传播期间匿名请求仍为 401，随后实际首页、浏览器和全部资产均恢复 200，未使用任何 bypass token，也未关闭私有代码仓库权限。
+
+本次只在原生 Apple Silicon Mac 验收，不声称已在 macOS 11 真机验证；二进制 Mach-O 最低版本为 11.0。暂无 Developer ID 签名/公证，页面明确说明。真实付费模型未调用。官网无后端/DB/外部回调；使用匿名探针与实际浏览器下载代替健康页自测。
+
+发布记录 PR #14 需在观察、漂移与 worktree 归位完成后核销。此前本地候选/五平台报告保留为历史。
+
 ## 当前主干候选验证（2026-12-11）
 
 本次目标为合入 main，Code PR #4：<https://github.com/BiuBiuHu/codingAgent/pull/4>。当前发行范围仅 macOS Apple Silicon；下文五平台记录保留为历史，不再作为当前门禁。测试使用本机原生 aarch64 工具链、release 二进制、临时目录和 loopback 模型 fixture，不调用付费模型。

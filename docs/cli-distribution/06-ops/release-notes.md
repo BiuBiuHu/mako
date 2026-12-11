@@ -21,3 +21,5 @@
 当前仓库私有，下载需要仓库访问权；安装器使用已授权 GitHub CLI；内置 updater 也支持 GH_TOKEN/GITHUB_TOKEN。安装方式见 README 和 docs/installation.md。
 
 发行包在 Apple Silicon Mac 本地构建并验收，Actions 仅保留手动入口。Intel Mac、Linux、Windows 和 GUI 暂不在发行范围。未签名说明见安装文档。
+
+官网与公开下载：https://mako-code.cgj9m4xyjr.chatgpt.site 。官网可匿名下载 Apple Silicon 压缩包与校验文件；源码仓库保持私有。普通用户可从官网覆盖安装新版，内置 update 仍需要 GitHub 仓库访问权限。

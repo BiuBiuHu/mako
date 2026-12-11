@@ -2,6 +2,23 @@
 
 当前发行版仅支持 macOS Apple Silicon（M 系列芯片，macOS 11+）。终端用户无需 Rust、Cargo、Python 或源码。请先从 [Releases](https://github.com/BiuBiuHu/codingAgent/releases) 选择正式版本。
 
+## 官网公开下载
+
+官网：<https://mako-code.cgj9m4xyjr.chatgpt.site>。无需 GitHub 登录即可下载 macOS Apple Silicon 压缩包与 SHA256SUMS；这不会授予私有代码仓库访问权。
+
+下载到默认“下载”目录后执行：
+
+```sh
+mkdir -p "$HOME/.local/bin"
+tar -xzf "$HOME/Downloads/mako-0.4.0-aarch64-apple-darwin.tar.gz" \
+  -C "$HOME/.local/bin" mako
+"$HOME/.local/bin/mako"
+```
+
+如下载目录不同，替换上面的压缩包路径。可将 ~/.local/bin 加入 PATH，以后直接运行 mako。首次启动在界面配置模型 API Key。
+
+普通用户从官网覆盖安装新包升级；内置 mako update 使用私有 GitHub API，仍需要仓库读取权限与 GitHub 登录。官网提供的 install.sh 是 GitHub 安装器原始资产，也需要 GitHub 访问权限，匿名用户使用压缩包安装步骤。
+
 ## 当前私有仓库
 
 仅获得仓库访问权的用户可以下载。分发安装命令不等于授予访问权限；管理员须先把使用者加入仓库。保持私有不会提供匿名下载。

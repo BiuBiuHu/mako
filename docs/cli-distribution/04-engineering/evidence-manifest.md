@@ -1,5 +1,14 @@
 # 分发证据清单
 
+## 正式发行与官网（2026-12-11）
+
+- GitHub Release：https://github.com/BiuBiuHu/codingAgent/releases/tag/v0.4.0；源码/tag 2ab1f7f12b64826842e5b3bad27bed6ded5b3ee7，五资产不可变。
+- 官网：https://mako-code.cgj9m4xyjr.chatgpt.site；Sites source d7ba2ff31bf40f0a812c31834dd82796820dbf23，deployment appgdep_6b1b4fded1888191aed566f46c08ea9e；版本与 CLI 同为 0.4.0。
+- 正式构建 work/release-0.4.0-main-build.log；草稿/正式/匿名镜像分别保存在 work/release-draft-0.4.0、work/release-published-0.4.0、work/site-public-downloads。
+- 实际更新日志 work/release-0.4.0-update-retry.log；公开下载校验 work/site-public-verification.json；浏览器下载 work/mako-browser-download.tar.gz；源码/站点归档 work/mako-website-deploy-v2.tar。
+- 所有公开二进制与 GitHub Release 同字节，源码仓库保持 private；未触发 Actions，未产生付费模型请求。
+
+
 ## 当前范围与验证（2026-12-11）
 
 发行范围收缩为 macOS Apple Silicon，本地构建为默认入口；下文五平台记录为历史证据，已由[当前发布方案](../06-ops/release-plan.md)替代。

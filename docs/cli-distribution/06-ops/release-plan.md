@@ -100,3 +100,12 @@ CLI 先从同一草稿验收并发布，再使官网指向已发布的同版本�
 - Sites 源码 da1588b86c5a401c7d0682455dfba9091110c6f6，保存版本 appgprj_6b1b4bd35f3081919076c99d546de183~appgver_5799867a48f48191bcedec597ddb90cc；私有预览 deployment appgdep_6b1b4dfde56c8191b882cf35e834b2f8 成功，固定入口 https://mako-code.cgj9m4xyjr.chatgpt.site。此阶段仅 owner 可见，公开切换仍待 CLI 正式发布后执行。
 - 官网本地 HTTP 验收：桌面 1440、移动 390 无横向溢出；示例切换、键盘 tab 逻辑、复制命令、FAQ、锚点与所有资源/下载链接 200；源码/构建归档 work/mako-website-deploy.tar，移动安装页截图 work/mako-site-mobile-install-final.png。
 - 官网上公开的五个资产与已验收草稿字节完全一致，不暴露模型凭证或私有源码。网站仅静态资源，无 API/DB/第三方回调，无新增客户端应用。
+
+
+## 正式部署与线上核销（2026-12-11）
+
+- CLI：GitHub 正式 v0.4.0，publishedAt 2026-12-11T01:13:26Z，targetCommitish/tag 均为 main 的 2ab1f7f12b64826842e5b3bad27bed6ded5b3ee7；五资产与草稿一致。已真实安装、--check、--force 原生重装并复核字节。首次网络超时已重试通过，不修改正式资产。
+- 官网：公开 https://mako-code.cgj9m4xyjr.chatgpt.site；Sites project appgprj_6b1b4bd35f3081919076c99d546de183，源码 d7ba2ff31bf40f0a812c31834dd82796820dbf23，version appgprj_6b1b4bd35f3081919076c99d546de183~appgver_6a6377f448648191b72ce69306249ac6，deployment appgdep_6b1b4fded1888191aed566f46c08ea9e。首次 owner-private 预览后切公开，等待权限传播后匿名首页与全部资产返回 200；无 bypass token。
+- 对外路径：官网实际浏览器下载压缩包、摘要比对、解压运行 --version 成功；官网无 GitHub 登录要求。GitHub 安装器/updater 保留私有仓库权限，FAQ 与安装文档明确区分。
+- 发布矩阵：CLI/SDK/Runtime/TUI 已发布；静态官网已发布；模型/身份/数据库无部署变更；没有遗漏独立 GUI、Web 客户端或移动 App 产物。
+- 正式源码已进入远端主干；Sites 源码经 helper commit/push 保存，未从未提交工作区部署。Release PR #14 只回填安装、官网与核销文档。下一步完成观察窗口、访问策略/版本漂移核对、归并本 PR 与工作树清理。
