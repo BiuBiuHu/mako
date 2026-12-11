@@ -8,7 +8,9 @@
 
 ## 安装（无需 Rust）
 
-当前发行版仅支持 **macOS Apple Silicon（M 系列芯片，macOS 11+）**。当前仓库私有，使用者需要获得仓库访问权；已授权 GitHub CLI 的用户可执行：
+当前发行版仅支持 **macOS Apple Silicon（M 系列芯片，macOS 11+）**。从 [Mako 官网](https://mako-code.cgj9m4xyjr.chatgpt.site) 公开下载安装包，无需 GitHub 登录或 Rust；官网提供安装步骤、版本说明和 SHA-256 校验文件。
+
+代码仓库继续保持私有。已获得仓库访问权并授权 GitHub CLI 的用户，也可以使用安装脚本：
 
 ```sh
 installer=$(mktemp)

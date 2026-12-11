@@ -19,3 +19,13 @@ v2 · 2026-12-11 · 收缩为 macOS Apple Silicon，本地构建为默认路径�
 无 Web/移动端 GUI 发布、服务端、DB、OAuth 回调、自有域名、schema/queue/cron 或生产 API 迁移。本次仅发布 aarch64-apple-darwin CLI；GUI 未来计划不能冒充已交付端。
 
 默认构建入口：`scripts/release_local.sh`。所有 Actions 工作流仅手动触发；当前云端编译与安装验收仅针对 Apple Silicon。历史多平台记录不代表当前支持范围。
+
+## 0.4.0 正式入口（2026-12-11）
+
+- 官网与公开下载：https://mako-code.cgj9m4xyjr.chatgpt.site
+- 固定公开压缩包：https://mako-code.cgj9m4xyjr.chatgpt.site/downloads/v0.4.0/mako-0.4.0-aarch64-apple-darwin.tar.gz
+- 校验：https://mako-code.cgj9m4xyjr.chatgpt.site/downloads/v0.4.0/SHA256SUMS
+- 源码/平台 manifest：https://mako-code.cgj9m4xyjr.chatgpt.site/downloads/v0.4.0/release-manifest.json
+- CLI tag v0.4.0 → 2ab1f7f12b64826842e5b3bad27bed6ded5b3ee7，GitHub Release 已正式发布，仓库保持私有。
+- Sites project appgprj_6b1b4bd35f3081919076c99d546de183，源码 905b3f78ca03307c48303617b2976265b2fc7990，公开 audience；无自有域名/DNS、更改账户付费设置或客户端服务迁移。
+- 公开包与 GitHub 资产同字节；GitHub updater 认证边界不变。官网是独立静态介绍/下载页，不是在线运行模型或执行代码的 Web 客户端。

@@ -1,5 +1,16 @@
 # 分发证据清单
 
+## 正式发行与官网（2026-12-11）
+
+- GitHub Release：https://github.com/BiuBiuHu/codingAgent/releases/tag/v0.4.0；源码/tag 2ab1f7f12b64826842e5b3bad27bed6ded5b3ee7，五资产不可变。
+- 官网：https://mako-code.cgj9m4xyjr.chatgpt.site；Sites source 905b3f78ca03307c48303617b2976265b2fc7990，deployment appgdep_6b1b522214508191ba96cf6473396832；版本与 CLI 同为 0.4.0。
+- 正式构建 work/release-0.4.0-main-build.log；草稿/正式/匿名镜像分别保存在 work/release-draft-0.4.0、work/release-published-0.4.0、work/site-public-downloads。
+- 实际更新日志 work/release-0.4.0-update-retry.log；公开下载校验 work/site-public-verification.json；浏览器下载 work/mako-browser-download.tar.gz；源码/站点归档 work/mako-website-deploy-v3.tar。
+- 所有公开二进制与 GitHub Release 同字节，源码仓库保持 private；未触发 Actions，未产生付费模型请求。
+
+
+正式观察证据：work/release-observation.json；01:20:36 → 01:25:53 UTC 超过两分钟，主动匿名页面/资源/下载与官网终端脚本安装通过，无源码/tag/摘要漂移。Sites 近十分钟错误日志为空。正式资产留存 dist/release-0.4.0；临时构建 worktree 已移除，记录 worktree 待 PR #14 合并后移除。
+
 ## 当前范围与验证（2026-12-11）
 
 发行范围收缩为 macOS Apple Silicon，本地构建为默认入口；下文五平台记录为历史证据，已由[当前发布方案](../06-ops/release-plan.md)替代。
@@ -42,3 +53,5 @@ v1 · 2026-12-10 · 初始实施证据；最终结果持续补回当前文档。
 - 品牌前保存点：1ca88f1319cff687a7b59bd855fea72ff17e4eb2；现有 qwen-intro.html 仍不提交。
 
 发布校验脚本 fixture：五种包装格式/14 资产、版本固定、PowerShell 5 BOM、manifest/安装字节 SHA 与损坏 bootstrap 拒绝通过。该 fixture 复用本机程序，仅证明包装协议；架构证据来自五平台原生 CI。正式 Verify published release 工作流在发布后使用真实 API/下载/安装/update --force，无 Cargo PATH。
+
+最终官网源 905b3f78ca03307c48303617b2976265b2fc7990 / version 3，公开 install-mako.sh 经真实匿名下载、安装、启动与原安装器 fixture 边界回归通过；浏览器 quarantine 手动确认路径单列，不自动解除隔离。最终观察 work/release-observation.json，移动安装页 work/mako-site-final-install-mobile.png。
