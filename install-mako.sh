@@ -1,0 +1,53 @@
+#!/bin/sh
+# Official website installer; same verified release binary, no Rust/Cargo/Python.
+set -eu
+MAKO_VERSION=${MAKO_VERSION:-${HAN_AGENT_VERSION:-0.4.0}}
+MAKO_INSTALL_DIR=${MAKO_INSTALL_DIR:-${HAN_AGENT_INSTALL_DIR:-"$HOME/.local/bin"}}
+download_origin=https://github.com/BiuBiuHu/mako/releases/download
+fail() { echo "安装失败：$*" >&2; exit 1; }
+release_tag=v${MAKO_VERSION#v}
+printf '%s\n' "$release_tag" | LC_ALL=C grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail '版本须为 0.4.0 形式'
+case "$(uname -s)/$(uname -m)" in
+  Darwin/arm64) target=aarch64-apple-darwin ;;
+  *) fail '当前发行版仅支持 macOS Apple Silicon；请在原生 arm64 终端中安装' ;;
+esac
+command -v curl >/dev/null || fail '需要 curl'
+if command -v sha256sum >/dev/null; then hash_tool=sha256sum
+elif command -v shasum >/dev/null; then hash_tool=shasum
+else fail '需要 sha256sum 或 shasum'; fi
+mkdir -p "$MAKO_INSTALL_DIR"
+[ ! -L "$MAKO_INSTALL_DIR/mako" ] || fail '目标是符号链接，请改用其他安装目录'
+stage=$(mktemp -d "$MAKO_INSTALL_DIR/.mako-install.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT HUP INT TERM
+fetch() {
+  fetch_name=$1
+  curl --proto '=https' --tlsv1.2 -fsSL --retry 2 --connect-timeout 15 --max-time 180 \
+    "$download_origin/$release_tag/$fetch_name" -o "$stage/$fetch_name" || fail '无法下载，请检查网络或版本'
+}
+asset=mako-$target.bin
+fetch SHA256SUMS
+fetch "$asset"
+expected=$(awk -v name="$asset" '$2 == name && NF == 2 {print $1}' "$stage/SHA256SUMS")
+[ "${#expected}" -eq 64 ] || fail '摘要缺失或重复'
+case "$expected" in *[!0-9a-fA-F]*) fail '摘要无效';; esac
+if [ "$hash_tool" = sha256sum ]; then actual=$(sha256sum "$stage/$asset" | awk '{print $1}')
+else actual=$(shasum -a 256 "$stage/$asset" | awk '{print $1}'); fi
+[ "$actual" = "$expected" ] || fail 'SHA-256 不匹配，旧程序保持不变'
+chmod 755 "$stage/$asset"
+installed_version=$("$stage/$asset" --version) || fail '程序无法运行，请检查 macOS 版本；旧程序保持不变'
+case "$installed_version" in 'mako '[0-9]*.[0-9]*.[0-9]*) ;; *) fail '包中的程序无效';; esac
+if [ -n "$release_tag" ]; then
+  [ "$installed_version" = "mako ${release_tag#v}" ] || fail '程序版本与下载版本不符'
+fi
+mv -f "$stage/$asset" "$MAKO_INSTALL_DIR/mako"
+printf '已安装 %s → %s/mako\n' "$installed_version" "$MAKO_INSTALL_DIR"
+case ":$PATH:" in *":$MAKO_INSTALL_DIR:"*) ;; *)
+  if [ "${MAKO_NO_MODIFY_PATH:-${HAN_AGENT_NO_MODIFY_PATH:-0}}" != 1 ] && [ "$MAKO_INSTALL_DIR" = "$HOME/.local/bin" ]; then
+    case "${SHELL:-}" in */zsh) profile=$HOME/.zshrc ;; */bash) profile=$HOME/.bashrc ;; *) profile=$HOME/.profile ;; esac
+    line='export PATH="$HOME/.local/bin:$PATH"'
+    if ! grep -Fqx "$line" "$profile" 2>/dev/null; then printf '\n# Mako\n%s\n' "$line" >> "$profile"; fi
+    printf '已配置 %s；新终端生效。\n' "$profile"
+  fi
+  printf '当前终端可执行：export PATH="%s:$PATH"\n' "$MAKO_INSTALL_DIR"
+;; esac
+printf '启动：mako\n升级：mako update\n检查：mako update --check\n'
