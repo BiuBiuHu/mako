@@ -8,7 +8,7 @@
 | `cargo clippy --workspace --locked --all-targets -- -D warnings` | 通过，无警告 |
 | `cargo test --workspace --locked` | 33 项测试通过（CLI/协议 14、Runtime 6、SDK 工具 10、TUI 3） |
 | `cargo build --workspace --release --locked` | 通过 |
-| `cargo check -p han-agent --no-default-features --locked` | 通过，无界面 CLI 不引入 TUI/Ratatui/Crossterm |
+| `cargo check -p mako --no-default-features --locked` | 通过，无界面 CLI 不引入 TUI/Ratatui/Crossterm |
 | Runtime 依赖树检查 | 不引入 Clap/Ratatui/Crossterm/TUI |
 | 实际 PTY 终端检查 | TUI 正常绘制，Ctrl+Q 退出，终端属性恢复 |
 | 加载生成的示例配置，运行 `providers` | 通过，输出五家厂商预设 |
@@ -30,7 +30,7 @@ GUI 方向为 Go + MyGo，本次交付跨语言 JSONL 接口与接入文档，�
 
 ## 2026-12-09：tui-usability 完整修复
 
-当前 Key 设置已升级为系统凭证库保存与更新（取代上节“仅本次”的默认行为），支持显式 Ctrl+R 临时使用。新增无需 Cargo 的 ./han-agent 启动、F2 /model 模型切换、F3 /key、Markdown 样式、鼠标/键盘/独立工具滚动及历史锚点。43 项自动测试通过，原生 macOS Keychain 测试与真实 Release/PTY/HTML 工作区场景通过。完整范围、平台限制、失败复验及快照见 docs/tui-usability/04-engineering/evidence-manifest.md。
+当前 Key 设置已升级为系统凭证库保存与更新（取代上节“仅本次”的默认行为），支持显式 Ctrl+R 临时使用。新增无需 Cargo 的 ./mako 启动、F2 /model 模型切换、F3 /key、Markdown 样式、鼠标/键盘/独立工具滚动及历史锚点。43 项自动测试通过，原生 macOS Keychain 测试与真实 Release/PTY/HTML 工作区场景通过。完整范围、平台限制、失败复验及快照见 docs/tui-usability/04-engineering/evidence-manifest.md。
 
 ## 2026-12-10：0.3 Coding Workbench
 

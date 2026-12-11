@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Workspace skills/rules/subagents + coding TUI acceptance with a real PTY and loopback model.
-Run: work/qa-venv/bin/python scripts/acceptance_workbench.py --binary dist/han-agent
+Run: work/qa-venv/bin/python scripts/acceptance_workbench.py --binary dist/mako
 No real model or credential store writes.
 """
 import argparse
@@ -52,25 +52,29 @@ class Handler(BaseHTTPRequestHandler):
         elif user=='after-reload':
             assert 'RELOADED_RULE_MARKER' in system
             message={'role':'assistant','content':'RELOAD_USED'}
+        elif user=='model-switch':
+            assert body['model']=='fixture-c', body['model']
+            message={'role':'assistant','content':'MODEL_CHOICE_USED'}
         else:message={'role':'assistant','content':'PRIVATE_PARENT_MARKER'}
         data=json.dumps(harness.completion(message)).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--binary',default=str(ROOT/'dist/han-agent'));args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--binary',default=str(ROOT/'dist/mako'));args=parser.parse_args()
     server=harness.Server(('127.0.0.1',0),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
     workspace=OUT/f'workspace-{harness.RUN}';workspace.mkdir()
     def put(path,text):
         target=workspace/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_text(text)
     put('example.txt','EXAMPLE_CONTENT\n')
     put('AGENTS.md','ROOT_GUIDE_MARKER\nFollow project conventions.')
-    put('.han-agent/rules/base.md','PROJECT_RULE_MARKER\nUse workspace tools.')
-    put('.han-agent/skills/check/SKILL.md','---\nname: check\ndescription: Check the workspace\n---\nSKILL_BODY_MARKER\nRead example.txt and report findings.')
-    put('.han-agent/agents/reviewer.md','---\nname: reviewer\ndescription: Review workspace\ntools: [Read]\n---\nREVIEWER_INSTRUCTIONS')
-    put('.han-agent/agents/writer.md','---\nname: writer\ndescription: Write approved files\ntools: [Write]\n---\nWRITER_INSTRUCTIONS')
+    put('.mako/rules/base.md','PROJECT_RULE_MARKER\nUse workspace tools.')
+    put('.mako/skills/check/SKILL.md','---\nname: check\ndescription: Check the workspace\n---\nSKILL_BODY_MARKER\nRead example.txt and report findings.')
+    put('.mako/agents/reviewer.md','---\nname: reviewer\ndescription: Review workspace\ntools: [Read]\n---\nREVIEWER_INSTRUCTIONS')
+    put('.mako/agents/writer.md','---\nname: writer\ndescription: Write approved files\ntools: [Write]\n---\nWRITER_INSTRUCTIONS')
     config=OUT/'config.toml';config.write_text(f'''default_provider = "workbench"
 [providers.workbench]
 base_url = "http://127.0.0.1:{server.server_port}/v1"
 model = "fixture-a"
+models = {json.dumps([f'fixture-{i:02}' for i in range(15)]+['fixture-b','fixture-c'])}
 api_key_env = "HAN_WORKBENCH_KEY"
 ''')
     session=workspace/'restore.session.json'
@@ -95,7 +99,7 @@ api_key_env = "HAN_WORKBENCH_KEY"
         send_task('/agent reviewer inspect source');terminal.wait(lambda:'REVIEW_DONE' in terminal.text);terminal.snapshot('05-subagent-review')
         send_task('/agent writer write child file');terminal.wait(lambda:'工具：write_file' in terminal.text);assert '子代理 writer' in terminal.text;assert not (workspace/'child.txt').exists();terminal.snapshot('06-subagent-approval');terminal.send(b'1\r');terminal.wait(lambda:'WRITER_DONE' in terminal.text);assert (workspace/'child.txt').read_text()=='CHILD_FILE_CREATED'
         send_task('/search RESTORED_HISTORY_MARKER');terminal.wait(lambda:'RESTORED_HISTORY_MARKER' in terminal.text);terminal.snapshot('search-history');terminal.send(b'\x1b[F')
-        put('.han-agent/rules/reloaded.md','RELOADED_RULE_MARKER')
+        put('.mako/rules/reloaded.md','RELOADED_RULE_MARKER')
         local('/reload','重新加载');terminal.send(b'\x1b');send_task('after-reload');terminal.wait(lambda:'RELOAD_USED' in terminal.text)
         local('/permissions reset','写入：false');terminal.snapshot('07-permissions');terminal.send(b'\x1b')
         local('/export transcript.md','已导出');terminal.send(b'\x1b');assert 'RESTORED_HISTORY_MARKER' in (workspace/'transcript.md').read_text();assert 'VISIBLE_STDERR' in (workspace/'transcript.md').read_text()
@@ -104,14 +108,23 @@ api_key_env = "HAN_WORKBENCH_KEY"
         before_new=session.read_bytes();local('/new','旧会话');terminal.send(b'\x1b');assert session.read_bytes()==before_new
         send_task('/theme');terminal.snapshot('theme-light');send_task('/theme')
         terminal.send(b'\x1bOQ');terminal.wait(lambda:'模型 ID' in terminal.text);terminal.send(b'\x15');terminal.paste('fixture-b');terminal.send(b'\r');terminal.wait(lambda:'workbench/fixture-b' in terminal.text)
-        assert json.loads((workspace/'.han-agent/ui.json').read_text())['model']=='fixture-b'
+        assert json.loads((workspace/'.mako/ui.json').read_text())['model']=='fixture-b'
         fcntl.ioctl(terminal.slave,harness.termios.TIOCSWINSZ,struct.pack('HHHH',24,80,0,0));terminal.screen.resize(lines=24,columns=80);os.kill(terminal.process.pid,signal.SIGWINCH);terminal.pump(.3);terminal.snapshot('09-narrow-layout')
         terminal.quit()
         # Cold start remembers the project model preference without CLI overrides.
-        terminal=harness.Terminal(command[:command.index('--session')]);terminal.wait(lambda:'workbench/fixture-b' in terminal.text);terminal.snapshot('10-model-preference-restored');terminal.quit()
-        for path in [session,workspace/'.han-agent/ui.json',workspace/'transcript.md']:assert KEY not in path.read_text()
+        terminal=harness.Terminal(command[:command.index('--session')]);terminal.wait(lambda:'workbench/fixture-b' in terminal.text);terminal.snapshot('10-model-preference-restored')
+        # Reopen on the saved row, scroll through a long list, and choose another
+        # model from the same provider without typing an ID or resetting its key.
+        terminal.send(b'\x1bOQ');terminal.wait(lambda:'选择厂商与模型' in terminal.text and '模型 ID' in terminal.text)
+        assert '▶ workbench · fixture-b' in terminal.text
+        terminal.send(b'\x1b[B');assert '▶ workbench · fixture-c' in terminal.text
+        terminal.send(b'\r');terminal.wait(lambda:'workbench/fixture-c' in terminal.text)
+        send_task('model-switch');terminal.wait(lambda:'MODEL_CHOICE_USED' in terminal.text)
+        assert json.loads((workspace/'.mako/ui.json').read_text())['model']=='fixture-c'
+        terminal.snapshot('11-model-choice-used');terminal.quit()
+        for path in [session,workspace/'.mako/ui.json',workspace/'transcript.md']:assert KEY not in path.read_text()
         (OUT/'requests.json').write_text(json.dumps(REQUESTS,ensure_ascii=False,indent=2))
-        (OUT/'result.json').write_text(json.dumps({'passed':True,'source':'loopback model fixture, real Rust tools and PTY','requests':len(REQUESTS),'workspace':str(workspace),'checks':['restored history','multiline edit and clear','local commands no model requests','failed command stdout stderr exit code','input recall','incremental model stream','explicit skill body activation','isolated readonly subagent','subagent write approval and real file','live project reload','permission reset','export including tool output','credential source','unknown command rejection','model preference cold restart','80-column adaptive layout','terminal restoration','no Cargo startup']},ensure_ascii=False,indent=2))
+        (OUT/'result.json').write_text(json.dumps({'passed':True,'source':'loopback model fixture, real Rust tools and PTY','requests':len(REQUESTS),'workspace':str(workspace),'checks':['restored history','multiline edit and clear','local commands no model requests','failed command stdout stderr exit code','input recall','incremental model stream','explicit skill body activation','isolated readonly subagent','subagent write approval and real file','live project reload','permission reset','export including tool output','credential source','unknown command rejection','model preference cold restart','scrollable model choices and saved selection','chosen model sent to API','80-column adaptive layout','terminal restoration','no Cargo startup']},ensure_ascii=False,indent=2))
         print(f'PASS: coding workbench acceptance; evidence: {OUT}')
     except Exception:
         if terminal:terminal.snapshot('failure')

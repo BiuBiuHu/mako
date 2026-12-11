@@ -1,19 +1,26 @@
 name: Rust CI
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
+# 不随 push / PR 自动运行；默认本地验证，保留手动云端检查。
 jobs:
   check:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
+    name: check (macOS Apple Silicon)
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ci-macos-arm64-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ci-macos-arm64-
+            release-aarch64-apple-darwin-
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo test --workspace --locked
@@ -25,14 +32,30 @@ jobs:
         run: |
           python3 -m venv work/qa-venv
           work/qa-venv/bin/pip install pyte==0.8.2 wcwidth==0.9.6
-          work/qa-venv/bin/python scripts/acceptance_approvals.py --binary target/release/han-agent
-          work/qa-venv/bin/python scripts/acceptance_workbench.py --binary target/release/han-agent
+          work/qa-venv/bin/python scripts/acceptance_approvals.py --binary target/release/mako
+          work/qa-venv/bin/python scripts/acceptance_workbench.py --binary target/release/mako
+          work/qa-venv/bin/python scripts/acceptance_planning.py --binary target/release/mako
+          work/qa-venv/bin/python scripts/acceptance_init.py --binary target/release/mako
+          work/qa-venv/bin/python scripts/acceptance_steering.py --binary target/release/mako
+          work/qa-venv/bin/python scripts/acceptance_context.py --binary target/release/mako
+          # Validates the real-model smoke script itself against a local fake model (no key, no cost).
+          python3 scripts/smoke_real_model.py --binary target/release/mako --self-test
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: approval-evidence-${{ matrix.os }}
+          name: approval-evidence-macos-arm64
           path: |
             work/approval-acceptance
             work/workbench-acceptance
-      - run: cargo check -p han-agent --no-default-features --locked
-      - run: cargo check -p han-agent-runtime --locked
+      - run: cargo check -p mako --no-default-features --locked
+      - run: cargo check -p mako-runtime --locked
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: p1-acceptance-evidence-macos-arm64
+          path: |
+            work/planning-acceptance
+            work/init-acceptance
+            work/steering-acceptance
+            work/context-acceptance
+            work/smoke-report.json

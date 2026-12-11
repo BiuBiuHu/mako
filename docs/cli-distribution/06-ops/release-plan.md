@@ -1,0 +1,76 @@
+# Mako 0.4.0 发布方案
+
+## 当前范围（2026-12-11）
+
+用户要求仅支持 macOS Apple Silicon，并说明 GitHub Actions 免费额度已用完。本方案替代 2026-12-10 的五平台云端构建方案；历史测试报告仅保留为当时的证据，不代表当前支持范围。
+
+唯一发行目标为 `aarch64-apple-darwin`，macOS 11+，命令为 `mako`。Intel Mac、Linux、Windows 和 GUI 暂不发布。保留平台源码供未来使用，不继续提供这些平台的构建、安装或更新承诺。
+
+仓库保持 BiuBiuHu/codingAgent 的既有权限；不修改仓库可见性、付费设置、系统凭证权限，也不购买签名服务。所有 Actions 工作流仅手动触发，push / PR 不自动运行。手动工作流仍使用 GitHub runner；额度不足时不触发它们。本地构建为默认发布路径。
+
+## 本次主干归并授权与范围
+
+2026-12-11 用户“好，咱们准备发布到主干吧”：批准将 codex/cli-distribution 中已整合的 0.4.0 功能、会话/模型/等待动画修复，以及 Apple Silicon 本地发行方案提交并归并 main。Code PR #4：<https://github.com/BiuBiuHu/codingAgent/pull/4>；归并前远端 main 为 5c0c991e0baf5603fa3e1e2146a998b39610a339。候选包含 SDK、Runtime、TUI 与 CLI 的同仓库变更，无其他服务仓库、数据库迁移或站点部署。GUI/Web/移动端没有本次交付实体；模型服务无部署变更。
+
+主干归并与安装包对外发布分开核销。本轮以本地 workspace/PTY/安装 fixture 和 Code PR 自审完成归并准备，不触发云端检查；正式 Release 和生产网络下载/更新待下一步。无关的三个未跟踪 HTML 文件留在原工作区，不纳入提交。
+
+0.4.0 延续此前新增完整分发/Runtime 能力的 MINOR 方案；尚未将本轮本地测试产物公开为正式版本，不为重建连续增加 PATCH。发布前仍需核对远端同版本是否被占用。
+
+## 本地构建与验收
+
+1. 整理待发版代码，更新 Cargo workspace/path version、Cargo.lock 与发布说明。提交并合入 main；在干净的 Apple Silicon Mac checkout 上冻结 40 位源码 SHA。不要把无关 HTML、用户工作文件纳入候选。
+2. 安装 Rust 1.85+（原生 aarch64 工具链）与 Python 3，执行：
+
+```sh
+./scripts/release_local.sh
+```
+
+脚本校验平台与干净工作树，设置 `MACOSX_DEPLOYMENT_TARGET=11.0`，运行 fmt、Clippy、workspace 测试、release 构建、无 Cargo PATH 安装验收，验证版本、manifest 与摘要。验证失败不生成正式输出目录；同一输出目录禁止覆盖。脚本不调用模型、不上传、不创建 tag 或 Release。
+
+输出 `dist/release-0.4.0/` 共五个文件：
+
+- `mako-0.4.0-aarch64-apple-darwin.tar.gz`：程序、LICENSE、README。
+- `mako-aarch64-apple-darwin.bin`：安装和更新使用的独立程序。
+- `install.sh`：固定目标版本的安装脚本。
+- `release-manifest.json`：源码 SHA、版本、平台、摘要和大小。
+- `SHA256SUMS`：覆盖其余四个文件。
+
+3. 对同一候选执行 TUI 验收，使用本地 fixture，不调用付费模型：
+
+```sh
+python3 -m venv work/qa-venv
+work/qa-venv/bin/pip install pyte==0.8.2 wcwidth==0.9.6
+work/qa-venv/bin/python scripts/acceptance_launch.py --binary dist/mako
+work/qa-venv/bin/python scripts/acceptance_approvals.py --binary dist/mako
+work/qa-venv/bin/python scripts/acceptance_workbench.py --binary dist/mako
+```
+
+4. 记录命令退出码、候选源码 SHA、产物摘要与测试报告。工作树含未提交修改时，先完成提交；本地开发产物不得宣称为精确提交的正式候选。
+
+## 上传与正式发布
+
+先确保冻结提交已推送至远端 main、版本/tag 没有被占用。上传同一批本地产物到 GitHub Release 草稿，无需启动 Actions。版本号与 `--target` 必须来自候选 manifest；以下以 0.4.0 为例：
+
+```sh
+release_commit=$(python3 -c 'import json; print(json.load(open("dist/release-0.4.0/release-manifest.json"))["source_commit"])')
+gh release create v0.4.0 --repo BiuBiuHu/codingAgent \
+  --target "$release_commit" --draft --title 'Mako 0.4.0' \
+  --notes-file docs/cli-distribution/06-ops/release-notes.md \
+  dist/release-0.4.0/*
+```
+
+从草稿下载全部五个文件，核对 manifest、源码 SHA、SHA256SUMS，并在隔离安装目录启动程序。验收同一草稿通过后正式发布；不重建或替换已经验证的资产。
+
+正式发布后，以有仓库访问权限的用户验证安装入口、`mako --version`、`mako update --check` 和 `mako update --version 0.4.0 --force`，确认安装字节与发布摘要一致。正式网络安装仍需实际验收；本地 fixture 成功不代替正式发布证据。回填证据后归位主干。
+
+## 回滚与失败处理
+
+草稿失败时保持未公开状态。正式已公开资产不覆盖、不移动 tag；出现严重问题时停止推广并发布修复版本。已支持的旧版本可通过固定版本安装或 `update --version 旧版 --force` 回滚。安装/更新失败保留旧程序；不删除会话、模型偏好或系统凭证。
+
+## 本地主干候选打包验证
+
+已从干净 worktree 的 7bda7b349283334accc382d1ad9a75320ac3d706 完整执行 scripts/release_local.sh，通过静态检查、125 项测试、release 构建、无 Cargo 安装与五资产 manifest/摘要核验。日志：work/main-readiness-local-release.log；预览包归档：dist/main-ready-preview-7bda7b3。此包仅验证本地发版链路，未上传；正式发版需从归并后的 main 精确提交重新生成。
+
+## 当前状态
+
+本次为范围和构建路径调整；没有在本次修改中上传、触发云端构建或发布正式版本。发布候选 SHA、草稿下载、正式网络安装与观察证据待实际发版回填。

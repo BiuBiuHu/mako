@@ -1,18 +1,18 @@
 [workspace]
-members = ["crates/han-agent-sdk", "crates/han-agent-runtime", "crates/han-agent-tui", "apps/han-agent"]
-default-members = ["apps/han-agent"]
+members = ["crates/mako-sdk", "crates/mako-runtime", "crates/mako-tui", "apps/mako"]
+default-members = ["apps/mako"]
 resolver = "2"
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
 
 [workspace.dependencies]
-han-agent-sdk = { path = "crates/han-agent-sdk", version = "0.3.0" }
-han-agent-runtime = { path = "crates/han-agent-runtime", version = "0.3.0" }
-han-agent-tui = { path = "crates/han-agent-tui", version = "0.3.0" }
+mako-sdk = { path = "crates/mako-sdk", version = "0.4.0" }
+mako-runtime = { path = "crates/mako-runtime", version = "0.4.0" }
+mako-tui = { path = "crates/mako-tui", version = "0.4.0" }
 anyhow = "1"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }

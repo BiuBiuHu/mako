@@ -1,0 +1,57 @@
+# API Key 使用环境变量或 TUI 保存的系统凭证；配置文件不保存 Key。base_url/model 请按实际服务修改。
+default_provider = "qwen"
+max_steps = 30
+timeout_secs = 180
+max_context_bytes = 2000000
+# 上下文 token 预算；达到 80% 时自动压缩。模型窗口更大时可调高。
+max_context_tokens = 128000
+
+[providers.deepseek]
+base_url = "https://api.deepseek.com/v1"
+model = "deepseek-flash"
+models = ["deepseek-flash", "deepseek-v4-pro"]
+streaming = true # 服务不支持 SSE 时改为 false
+api_key_env = "DEEPSEEK_API_KEY"
+
+[providers.deepseek.extra_body]
+
+[providers.glm]
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+model = "glm-5.4"
+models = ["glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5.3-flashx", "glm-5.2", "glm-4.7"]
+streaming = true # 服务不支持 SSE 时改为 false
+api_key_env = "ZAI_API_KEY"
+
+[providers.glm.extra_body]
+
+[providers.kimi]
+base_url = "https://api.moonshot.cn/v1"
+model = "kimi-k3.1-pro"
+models = ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"]
+streaming = true # 服务不支持 SSE 时改为 false
+api_key_env = "MOONSHOT_API_KEY"
+
+[providers.kimi.extra_body]
+
+[providers.minimax]
+base_url = "https://api.minimaxi.com/v1"
+model = "MiniMax-M4"
+models = ["MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M3"]
+streaming = true # 服务不支持 SSE 时改为 false
+api_key_env = "MINIMAX_API_KEY"
+
+[providers.minimax.extra_body]
+
+[providers.qwen]
+base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+model = "qwen4-max"
+models = ["qwen4-max", "qwen3.8-max", "qwen3.7-plus", "qwen3.8-flash", "qwen3.7-flash"]
+streaming = true # 服务不支持 SSE 时改为 false
+api_key_env = "DASHSCOPE_API_KEY"
+
+[providers.qwen.extra_body]
+enable_thinking = true
+max_completion_tokens = 32768
+preserve_thinking = true
+thinking_budget = 8192
+thinking_display = "summarized"

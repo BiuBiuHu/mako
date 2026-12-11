@@ -1,11 +1,12 @@
 /target/
 .env
-han-agent.toml
+mako.toml
 *.session.json
 /work/
 /dist/
 
 # Python terminal acceptance harness
 __pycache__/
-
+.mako/ui.json
+han-agent.toml
 .han-agent/ui.json
