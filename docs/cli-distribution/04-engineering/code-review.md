@@ -30,3 +30,10 @@ v1 · 2026-12-10 · 实现后自审，首次可安装发行。
 CLI/包/目录/TUI/提示词/安装资产统一为 Mako。旧 keyring service 有意保留；旧 `.han-agent/ui.json` 只读恢复并保留会话相对路径，新设置写 `.mako`。旧项目 skills 在新目录之前扫描，新目录同名覆盖有诊断。旧 `./han-agent` 只转发新启动器；当前手册改名，历史测试记录保持原事实。PowerShell 源码保留 BOM 以兼容 Windows PowerShell 5.1；Windows 安装测试使用系统 PowerShell，无 Cargo PATH。
 
 最终发布自审追加：每个平台打包时核对 checkout SHA 与原生 rustc host，既有版本/tag 禁止复用，updater 强制 HTTPS（仅单测 loopback 使用 HTTP）。PowerShell 5.1 将 File.Replace 第三个 `$null` 参数绑定为空字符串，真实重复安装失败；已改为同一临时目录中的有效备份路径，保留原子替换和失败保留旧文件。再次原生通过前不发布。工作流静态 actionlint 通过。
+
+
+## 官网与正式发行自审（2026-12-11）
+
+用户已确认品牌 Mako、公开二进制下载与保持源码仓库私有。官网为 Sites 静态站，源提交 da1588b86c5a401c7d0682455dfba9091110c6f6，CLI 候选为主干 2ab1f7f12b64826842e5b3bad27bed6ded5b3ee7。主 Agent 自审通过：页面无真实模型请求、收集表单、账户数据、第三方埋点或运行时 secrets；演示明确标为示例；下载版本、macOS/架构、未签名状态和 Shell 权限边界与真实程序一致。普通安装无需 GitHub；内置更新仍需私有仓库权限，FAQ 明确说明。
+
+网站下载包来自同一已验证 Release 草稿，仅复制不改写，支持 SHA256SUMS 与 manifest 下载。公开范围仅网站静态源码和编译产物；Rust 仓库与 GitHub 权限不变。站点可回退保存版本或收回 audience；正式安装包不得覆盖已发布资产，修复需新版本。私有站点预览成功，公开部署后仍需匿名下载、实际页面与安装回归，Release PR #14 在此之前保持 open。

@@ -78,7 +78,7 @@ gh release create v0.4.0 --repo BiuBiuHu/codingAgent \
 
 ## 正式发布执行（2026-12-11）
 
-授权来源：用户“可以，继续推进，然后写一个moka的官网发出来”，沿用已确认的 Mako 品牌与 Apple Silicon 范围，授权本次安装包正式发布及官网建设上线；官网品牌拼写与二进制公开下载策略另行核对。无付费 runner、域名购买、仓库公开或系统凭证迁移。
+授权来源：用户“可以，继续推进，然后写一个moka的官网发出来”，沿用已确认的 Mako 品牌与 Apple Silicon 范围，授权本次安装包正式发布及官网建设上线；用户随后确认沿用 Mako，并允许公开下载编译好的安装包；代码仓库继续私有。无付费 runner、域名购买、仓库公开或系统凭证迁移。
 
 冻结 CLI 源码：main / 2ab1f7f12b64826842e5b3bad27bed6ded5b3ee7，版本 0.4.0，target aarch64-apple-darwin。Code PR #4 已合并，主干树与已验证候选一致。已核对远端不存在 Release 和 v0.4.0 tag，禁止覆盖已发布资产。
 
@@ -91,4 +91,12 @@ gh release create v0.4.0 --repo BiuBiuHu/codingAgent \
 
 CLI 先从同一草稿验收并发布，再使官网指向已发布的同版本产物。官网与 CLI 同为 0.4.0；公开下载若获准，仅分发与 Release 摘要一致的二进制/压缩包，源码仓库继续私有。正式发布后验证固定 URL、安装/更新、字节摘要和至少两分钟观察窗口。部署记录、检查报告和清理证据持续回填本 Release PR。
 
-状态：approved（本轮发布范围已由用户授权）；CLI candidate-frozen；官网待确认品牌/下载策略并冻结源码。实际发布与线上验证尚未完成。
+状态：approved（用户确认正式发布、官网上线与公开二进制下载）；CLI candidate-frozen，草稿验收通过；官网已冻结并完成私有预览。
+
+正式执行前证据：
+
+- CLI 从干净 main / 2ab1f7f12b64826842e5b3bad27bed6ded5b3ee7 完整运行 release_local.sh，通过 fmt、Clippy、125 项测试、构建与安装；日志 work/release-0.4.0-main-build.log。
+- GitHub 草稿 v0.4.0 五个资产全部真实下载，manifest/源码/摘要核验通过；隔离 PATH 无 Cargo、真实安装和安装字节核验通过。实际草稿程序的启动/审批/工作台 PTY 通过，日志 work/release-0.4.0-draft-*.log。
+- Sites 源码 da1588b86c5a401c7d0682455dfba9091110c6f6，保存版本 appgprj_6b1b4bd35f3081919076c99d546de183~appgver_5799867a48f48191bcedec597ddb90cc；私有预览 deployment appgdep_6b1b4dfde56c8191b882cf35e834b2f8 成功，固定入口 https://mako-code.cgj9m4xyjr.chatgpt.site。此阶段仅 owner 可见，公开切换仍待 CLI 正式发布后执行。
+- 官网本地 HTTP 验收：桌面 1440、移动 390 无横向溢出；示例切换、键盘 tab 逻辑、复制命令、FAQ、锚点与所有资源/下载链接 200；源码/构建归档 work/mako-website-deploy.tar，移动安装页截图 work/mako-site-mobile-install-final.png。
+- 官网上公开的五个资产与已验收草稿字节完全一致，不暴露模型凭证或私有源码。网站仅静态资源，无 API/DB/第三方回调，无新增客户端应用。
