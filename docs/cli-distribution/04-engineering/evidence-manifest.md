@@ -53,3 +53,5 @@ v1 · 2026-12-10 · 初始实施证据；最终结果持续补回当前文档。
 - 品牌前保存点：1ca88f1319cff687a7b59bd855fea72ff17e4eb2；现有 qwen-intro.html 仍不提交。
 
 发布校验脚本 fixture：五种包装格式/14 资产、版本固定、PowerShell 5 BOM、manifest/安装字节 SHA 与损坏 bootstrap 拒绝通过。该 fixture 复用本机程序，仅证明包装协议；架构证据来自五平台原生 CI。正式 Verify published release 工作流在发布后使用真实 API/下载/安装/update --force，无 Cargo PATH。
+
+最终官网源 905b3f78ca03307c48303617b2976265b2fc7990 / version 3，公开 install-mako.sh 经真实匿名下载、安装、启动与原安装器 fixture 边界回归通过；浏览器 quarantine 手动确认路径单列，不自动解除隔离。最终观察 work/release-observation.json，移动安装页 work/mako-site-final-install-mobile.png。

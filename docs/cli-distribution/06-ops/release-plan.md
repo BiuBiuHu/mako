@@ -1,5 +1,7 @@
 # Mako 0.4.0 发布方案
 
+当前交付：CLI v0.4.0 与公开官网均已发布，官网支持匿名终端安装与压缩包下载。正式版本、使用边界与真实验证见本文末尾；发布记录通过 PR #14 归并，最终主干/工作树映射留存 work/release-final-reconciliation.json。
+
 ## 当前范围（2026-12-11）
 
 用户要求仅支持 macOS Apple Silicon，并说明 GitHub Actions 免费额度已用完。本方案替代 2026-12-10 的五平台云端构建方案；历史测试报告仅保留为当时的证据，不代表当前支持范围。
@@ -71,7 +73,7 @@ gh release create v0.4.0 --repo BiuBiuHu/codingAgent \
 
 已从干净 worktree 的 7bda7b349283334accc382d1ad9a75320ac3d706 完整执行 scripts/release_local.sh，通过静态检查、125 项测试、release 构建、无 Cargo 安装与五资产 manifest/摘要核验。日志：work/main-readiness-local-release.log；预览包归档：dist/main-ready-preview-7bda7b3。此包仅验证本地发版链路，未上传；正式发版需从归并后的 main 精确提交重新生成。
 
-## 当前状态
+## 主干归并时状态（历史）
 
 本次为范围和构建路径调整；没有在本次修改中上传、触发云端构建或发布正式版本。发布候选 SHA、草稿下载、正式网络安装与观察证据待实际发版回填。
 
@@ -127,3 +129,6 @@ Sites audience 最终 public、站点版本 3；源提交 905b3f78ca03307c483036
 精确的浏览器下载 → tar 解压测试发现 quarantine 标记触发 macOS 手动确认；该项没有记为自动启动通过，也未移除隔离标记或修改系统安全设置。官网新增 install-mako.sh 一键终端安装入口，使用 HTTPS 下载原始正式二进制与 SHA256SUMS，校验版本/摘要后原子安装，默认 ~/.local/bin。无 Rust/Cargo/Python/GitHub 登录要求。
 
 官网终端脚本已通过原安装器的失败/重复摘要/重复安装/非支持平台/链接/PATH 幂等回归，实际匿名 HTTPS 安装与 --version、正式安装字节核验通过。该调整只影响静态官网与独立网站安装器，不改写已发布的五个 CLI 资产。网站最终源码 905b3f78ca03307c48303617b2976265b2fc7990，版本 3，deployment appgdep_6b1b522214508191ba96cf6473396832。
+
+
+最终官网源码 905b3f78ca03307c48303617b2976265b2fc7990 的匿名首页、官网安装器、正式 manifest 与 SHA256SUMS 再次核验通过，命令复制完成状态与 390px 布局通过；证据 work/release-observation.json、work/mako-site-final-install-mobile.png。初始网络超时与 macOS 浏览器隔离确认均按真实结果记录，没有将未完成的子进程计为成功。官网推荐路径已通过匿名下载脚本 → 真实安装 → 程序启动 → 正式字节核验全链路。
