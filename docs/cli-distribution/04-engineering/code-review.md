@@ -37,3 +37,6 @@ CLI/包/目录/TUI/提示词/安装资产统一为 Mako。旧 keyring service �
 用户已确认品牌 Mako、公开二进制下载与保持源码仓库私有。官网为 Sites 静态站，源提交 da1588b86c5a401c7d0682455dfba9091110c6f6，CLI 候选为主干 2ab1f7f12b64826842e5b3bad27bed6ded5b3ee7。主 Agent 自审通过：页面无真实模型请求、收集表单、账户数据、第三方埋点或运行时 secrets；演示明确标为示例；下载版本、macOS/架构、未签名状态和 Shell 权限边界与真实程序一致。普通安装无需 GitHub；内置更新仍需私有仓库权限，FAQ 明确说明。
 
 网站下载包来自同一已验证 Release 草稿，仅复制不改写，支持 SHA256SUMS 与 manifest 下载。公开范围仅网站静态源码和编译产物；Rust 仓库与 GitHub 权限不变。站点可回退保存版本或收回 audience；正式安装包不得覆盖已发布资产，修复需新版本。私有站点预览成功，公开部署后仍需匿名下载、实际页面与安装回归，Release PR #14 在此之前保持 open。
+
+
+官网终端安装器补充自审：浏览器 quarantine 手动确认路径不自动放宽；独立 install-mako.sh 从固定官网/版本目录获取原始 .bin 与 SHA256SUMS，无 GitHub 认证依赖。保留原安装器的平台拒绝、严格版本、唯一摘要、旧程序保留、符号链接拒绝、临时目录清理和 PATH 幂等行为。仅改变下载 transport，不修改正式 CLI 资产。fixture 边界回归与实际 HTTPS 安装均通过；官网展示对应安装命令与手动确认说明。

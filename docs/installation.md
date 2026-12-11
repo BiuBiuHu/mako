@@ -6,7 +6,16 @@
 
 官网：<https://mako-code.cgj9m4xyjr.chatgpt.site>。无需 GitHub 登录即可下载 macOS Apple Silicon 压缩包与 SHA256SUMS；这不会授予私有代码仓库访问权。
 
-下载到默认“下载”目录后执行：
+推荐在终端中直接安装，脚本会验证 SHA-256 后安装同一正式程序：
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL \
+  https://mako-code.cgj9m4xyjr.chatgpt.site/install-mako.sh | sh
+```
+
+安装到 ~/.local/bin，并为默认用户 shell 配置 PATH；重新打开终端执行 mako。自定义目录与 MAKO_NO_MODIFY_PATH 变量同下文安装器。
+
+也可手动下载压缩包到“下载”目录后执行：
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -14,6 +23,8 @@ tar -xzf "$HOME/Downloads/mako-0.4.0-aarch64-apple-darwin.tar.gz" \
   -C "$HOME/.local/bin" mako
 "$HOME/.local/bin/mako"
 ```
+
+浏览器下载的未签名程序可能被 macOS 隔离并要求确认。先核对来源与 SHA-256，再按系统提示在“系统设置 → 隐私与安全性”中确认是否允许打开。安装器不修改系统安全设置；未自动移除浏览器下载的 quarantine 标记。
 
 如下载目录不同，替换上面的压缩包路径。可将 ~/.local/bin 加入 PATH，以后直接运行 mako。首次启动在界面配置模型 API Key。
 

@@ -27,5 +27,5 @@ v2 · 2026-12-11 · 收缩为 macOS Apple Silicon，本地构建为默认路径�
 - 校验：https://mako-code.cgj9m4xyjr.chatgpt.site/downloads/v0.4.0/SHA256SUMS
 - 源码/平台 manifest：https://mako-code.cgj9m4xyjr.chatgpt.site/downloads/v0.4.0/release-manifest.json
 - CLI tag v0.4.0 → 2ab1f7f12b64826842e5b3bad27bed6ded5b3ee7，GitHub Release 已正式发布，仓库保持私有。
-- Sites project appgprj_6b1b4bd35f3081919076c99d546de183，源码 d7ba2ff31bf40f0a812c31834dd82796820dbf23，公开 audience；无自有域名/DNS、更改账户付费设置或客户端服务迁移。
+- Sites project appgprj_6b1b4bd35f3081919076c99d546de183，源码 905b3f78ca03307c48303617b2976265b2fc7990，公开 audience；无自有域名/DNS、更改账户付费设置或客户端服务迁移。
 - 公开包与 GitHub 资产同字节；GitHub updater 认证边界不变。官网是独立静态介绍/下载页，不是在线运行模型或执行代码的 Web 客户端。

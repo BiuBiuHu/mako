@@ -105,7 +105,7 @@ CLI 先从同一草稿验收并发布，再使官网指向已发布的同版本�
 ## 正式部署与线上核销（2026-12-11）
 
 - CLI：GitHub 正式 v0.4.0，publishedAt 2026-12-11T01:13:26Z，targetCommitish/tag 均为 main 的 2ab1f7f12b64826842e5b3bad27bed6ded5b3ee7；五资产与草稿一致。已真实安装、--check、--force 原生重装并复核字节。首次网络超时已重试通过，不修改正式资产。
-- 官网：公开 https://mako-code.cgj9m4xyjr.chatgpt.site；Sites project appgprj_6b1b4bd35f3081919076c99d546de183，源码 d7ba2ff31bf40f0a812c31834dd82796820dbf23，version appgprj_6b1b4bd35f3081919076c99d546de183~appgver_6a6377f448648191b72ce69306249ac6，deployment appgdep_6b1b4fded1888191aed566f46c08ea9e。首次 owner-private 预览后切公开，等待权限传播后匿名首页与全部资产返回 200；无 bypass token。
+- 官网：公开 https://mako-code.cgj9m4xyjr.chatgpt.site；Sites project appgprj_6b1b4bd35f3081919076c99d546de183，源码 905b3f78ca03307c48303617b2976265b2fc7990，version appgprj_6b1b4bd35f3081919076c99d546de183~appgver_e764ca1e6a788191b884977cf31f7a57，deployment appgdep_6b1b522214508191ba96cf6473396832。首次 owner-private 预览后切公开，等待权限传播后匿名首页与全部资产返回 200；无 bypass token。
 - 对外路径：官网实际浏览器下载压缩包、摘要比对、解压运行 --version 成功；官网无 GitHub 登录要求。GitHub 安装器/updater 保留私有仓库权限，FAQ 与安装文档明确区分。
 - 发布矩阵：CLI/SDK/Runtime/TUI 已发布；静态官网已发布；模型/身份/数据库无部署变更；没有遗漏独立 GUI、Web 客户端或移动 App 产物。
 - 正式源码已进入远端主干；Sites 源码经 helper commit/push 保存，未从未提交工作区部署。Release PR #14 只回填安装、官网与核销文档。下一步完成观察窗口、访问策略/版本漂移核对、归并本 PR 与工作树清理。
@@ -113,10 +113,17 @@ CLI 先从同一草稿验收并发布，再使官网指向已发布的同版本�
 
 ## 最终观察与归位（2026-12-11）
 
-公开部署 01:20:36 UTC 后，于 01:25:53 UTC 再次主动核验（超过两分钟）：首页 canonical 指向本官网、版本说明/CSS/JS/sitemap/manifest/SHA256SUMS 均匿名 200；tag/targetCommitish/版本/五资产摘要无漂移。实际浏览器下载后，使用与官网相同的 tar 解压安装命令运行成功。静态站近十分钟错误日志为空；结论同时依据主动页面/下载/安装探针，不以空日志替代链路验证。
+公开部署 01:20:36 UTC 后，于 01:25:53 UTC 再次主动核验（超过两分钟）：首页 canonical 指向本官网、版本说明/CSS/JS/sitemap/manifest/SHA256SUMS 均匿名 200；tag/targetCommitish/版本/五资产摘要无漂移。实际浏览器下载字节核验通过；随后精确 tar 解压运行因浏览器 quarantine 标记等待系统确认，已停止该子进程，不将其计为启动通过。新增官网终端安装脚本，使用 HTTPS 下载同一 SHA 校验程序，实际安装、启动与正式摘要核验通过；未修改系统安全设置。静态站近十分钟错误日志为空；结论同时依据主动页面/下载/安装探针，不以空日志替代链路验证。
 
-Sites audience 最终 public、站点版本 2；源提交 d7ba2ff31bf40f0a812c31834dd82796820dbf23 保存在绑定源码仓库，工作树干净。原 Rust 仓库保持 private，CI 全部手动，无自动 Actions 运行。模型凭证/用户数据/DB 无修改。
+Sites audience 最终 public、站点版本 3；源提交 905b3f78ca03307c48303617b2976265b2fc7990 保存在绑定源码仓库，工作树干净。原 Rust 仓库保持 private，CI 全部手动，无自动 Actions 运行。模型凭证/用户数据/DB 无修改。
 
 本次 detached 构建 worktree 的已发布资产归档至主工作区 dist/release-0.4.0，摘要核验后已移除构建 worktree。Release 记录 worktree 在 PR #14 合并并确认祖先关系后移除；全部日志/下载/截图留在主工作区 work/，官网独立源码目录保留用于维护。主工作区的三个原始 HTML 文件保持不变；其它需求分支不清理。回滚点为 GitHub v0.4.0 与 Sites 版本记录，正式二进制保持不可变。
 
 核销结论：CLI 与官网均正式发布并完成实际验证；Release PR #14 归并后，主工作区同步 main，核对并记录最终 merge SHA、worktree 清单与公开入口状态，即完成本次发布。归位结果保存在主工作区 work/release-final-reconciliation.json。
+
+
+### 官网安装路径补充
+
+精确的浏览器下载 → tar 解压测试发现 quarantine 标记触发 macOS 手动确认；该项没有记为自动启动通过，也未移除隔离标记或修改系统安全设置。官网新增 install-mako.sh 一键终端安装入口，使用 HTTPS 下载原始正式二进制与 SHA256SUMS，校验版本/摘要后原子安装，默认 ~/.local/bin。无 Rust/Cargo/Python/GitHub 登录要求。
+
+官网终端脚本已通过原安装器的失败/重复摘要/重复安装/非支持平台/链接/PATH 幂等回归，实际匿名 HTTPS 安装与 --version、正式安装字节核验通过。该调整只影响静态官网与独立网站安装器，不改写已发布的五个 CLI 资产。网站最终源码 905b3f78ca03307c48303617b2976265b2fc7990，版本 3，deployment appgdep_6b1b522214508191ba96cf6473396832。
