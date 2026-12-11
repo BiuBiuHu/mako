@@ -1,16 +1,16 @@
 # 安装与升级
 
-当前发行版仅支持 macOS Apple Silicon（M 系列芯片，macOS 11+）。终端用户无需 Rust、Cargo、Python 或源码。请先从 [Releases](https://github.com/BiuBiuHu/codingAgent/releases) 选择正式版本。
+当前发行版仅支持 macOS Apple Silicon（M 系列芯片，macOS 11+）。终端用户无需 Rust、Cargo、Python 或源码。请先从 [Releases](https://github.com/BiuBiuHu/mako/releases) 选择正式版本。
 
 ## 官网公开下载
 
-官网：<https://mako-code.cgj9m4xyjr.chatgpt.site>。无需 GitHub 登录即可下载 macOS Apple Silicon 压缩包与 SHA256SUMS；这不会授予私有代码仓库访问权。
+从 [Mako 官网](https://biubiuhu.github.io/mako/) 或公开的 [GitHub Releases](https://github.com/BiuBiuHu/mako/releases) 下载，不需要登录。
 
 推荐在终端中直接安装，脚本会验证 SHA-256 后安装同一正式程序：
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL \
-  https://mako-code.cgj9m4xyjr.chatgpt.site/install-mako.sh | sh
+  https://biubiuhu.github.io/mako/install-mako.sh | sh
 ```
 
 安装到 ~/.local/bin，并为默认用户 shell 配置 PATH；重新打开终端执行 mako。自定义目录与 MAKO_NO_MODIFY_PATH 变量同下文安装器。
@@ -28,33 +28,11 @@ tar -xzf "$HOME/Downloads/mako-0.4.0-aarch64-apple-darwin.tar.gz" \
 
 如下载目录不同，替换上面的压缩包路径。可将 ~/.local/bin 加入 PATH，以后直接运行 mako。首次启动在界面配置模型 API Key。
 
-普通用户从官网覆盖安装新包升级；内置 mako update 使用私有 GitHub API，仍需要仓库读取权限与 GitHub 登录。官网提供的 install.sh 是 GitHub 安装器原始资产，也需要 GitHub 访问权限，匿名用户使用压缩包安装步骤。
-
-## 当前私有仓库
-
-仅获得仓库访问权的用户可以下载。分发安装命令不等于授予访问权限；管理员须先把使用者加入仓库。保持私有不会提供匿名下载。
-
-macOS Apple Silicon：安装 GitHub CLI，执行一次 `gh auth login`（仓库 Contents:read 权限），然后：
-
-```sh
-installer=$(mktemp)
-gh release download --repo BiuBiuHu/codingAgent --pattern install.sh --output "$installer" --clobber && sh "$installer"
-rm -f "$installer"
-```
-
-也可在已登录 GitHub 的浏览器里下载对应压缩包及 SHA256SUMS，核对摘要后解压，把可执行文件放入 PATH；这条路径不要求安装 GitHub CLI。后续自动升级可使用 GH_TOKEN/GITHUB_TOKEN（Contents:read），只在当前终端设置；令牌不会写入配置。不要把模型 API Key 当作 GitHub 令牌。
-
-## 公开仓库入口
-
-以下匿名命令仅在仓库由维护者明确改为公开后可用，当前私有仓库不要使用：
-
-```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/BiuBiuHu/codingAgent/releases/latest/download/install.sh | sh
-```
+要升级，可以从官网覆盖安装新版本。安装前会校验 SHA-256。
 
 ## 名称兼容
 
-正式命令为 `mako`；源码启动脚本 `./han-agent` 会转发到 `./mako`。旧版 `.han-agent/` 项目配置、模型偏好、会话与系统凭证保留；新项目使用 `.mako/`。旧 HAN_AGENT_INSTALL_DIR / HAN_AGENT_VERSION / HAN_AGENT_NO_MODIFY_PATH 安装变量继续兼容，新的 MAKO_* 优先。仓库地址没有改名。
+正式命令为 `mako`；源码启动脚本 `./han-agent` 会转发到 `./mako`。旧版 `.han-agent/` 项目配置、模型偏好、会话与系统凭证保留；新项目使用 `.mako/`。旧 HAN_AGENT_INSTALL_DIR / HAN_AGENT_VERSION / HAN_AGENT_NO_MODIFY_PATH 安装变量继续兼容，新的 MAKO_* 优先。仓库地址现为 [BiuBiuHu/mako](https://github.com/BiuBiuHu/mako)。
 
 ## 启动与升级
 
