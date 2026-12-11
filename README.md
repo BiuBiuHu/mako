@@ -4,7 +4,7 @@ Mako 是一个在终端里运行的 AI 编码助手。它能读代码、改文�
 
 ## 安装
 
-当前发行版支持 **Apple 芯片 Mac（macOS 11+）**，无需安装 Rust。见[安装与升级](docs/installation.md)。
+当前发行版支持 **Apple 芯片 Mac（macOS 11+）**，无需安装 Rust 或登录 GitHub。[官网下载](https://biubiuhu.github.io/mako/) · [安装与升级](docs/installation.md)
 
 ## 快速开始
 
