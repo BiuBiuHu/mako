@@ -60,8 +60,7 @@ impl Agent {
         let local = |text: &str| {
             Some(Ok(RunResult {
                 text: text.into(),
-                steps: 0,
-                usage: Vec::new(),
+                ..RunResult::default()
             }))
         };
         if self.plan_mode() {

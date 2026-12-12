@@ -342,14 +342,9 @@ async fn step_limit_checkpoints_complete_tool_batch_and_can_resume_with_new_perm
     .unwrap();
     let mut agent = Agent::new(scripted(vec![message]), tools, "test", "test", 1, 100_000);
     agent.set_session(&path, false).unwrap();
-    assert!(
-        agent
-            .run("go")
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("最大")
-    );
+    // Reaching the limit pauses the task instead of failing it.
+    let paused = agent.run("go").await.unwrap();
+    assert!(paused.paused && paused.text.contains("暂停"));
     let tools = WorkspaceTools::new(temp.path(), Permissions::default()).unwrap();
     let mut resumed = Agent::new(
         scripted(vec![json!({"role":"assistant","content":"done"})]),

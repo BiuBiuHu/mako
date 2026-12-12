@@ -45,11 +45,15 @@ pub struct Agent {
     steering: Steering,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RunResult {
     pub text: String,
     pub steps: usize,
     pub usage: Vec<Value>,
+    /// The step limit was reached: the task is unfinished but can be continued
+    /// (`RuntimeHandle::continue_run`) without repeating the user message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
 
 impl Agent {
@@ -252,8 +256,7 @@ impl Agent {
             Some(planning::ModeCommand::Reply(text)) => {
                 return Ok(RunResult {
                     text,
-                    steps: 0,
-                    usage: Vec::new(),
+                    ..RunResult::default()
                 });
             }
             Some(planning::ModeCommand::Run(task)) => task,
@@ -265,7 +268,9 @@ impl Agent {
         let compact_focus = prompt
             .strip_prefix("/compact")
             .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
-        let prompt = if let Some(rest) = prompt.strip_prefix('$') {
+        // Only the explicit `/skill NAME TASK` form activates a skill. A leading `$`
+        // is ordinary text (e.g. "$PATH is empty"), never a command.
+        let prompt = if let Some(rest) = prompt.strip_prefix("/skill ") {
             let (name, task) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
             format!("{}\n\nUser task: {}", self.skill(name)?, task)
         } else {
@@ -289,16 +294,54 @@ impl Agent {
                 .manual_compact(focus.trim(), &definitions, cancellation, emit)
                 .await;
         }
+        self.model_loop(&definitions, cancellation, emit).await
+    }
+
+    /// Continue the conversation from its current state without adding a user
+    /// message: after a pause at the step limit, a failure or a cancellation.
+    pub async fn continue_with_control(
+        &mut self,
+        cancellation: &CancellationToken,
+        emit: &(dyn Fn(ProgressEvent) + Send + Sync),
+    ) -> Result<RunResult> {
+        let result = async {
+            if cancellation.is_cancelled() {
+                return Err(Cancelled.into());
+            }
+            let last = self.session.messages.last().map(|m| m.role.as_str());
+            ensure!(
+                matches!(last, Some("user" | "tool")),
+                "没有可继续的任务：上一轮已经完成。请直接输入新的要求。"
+            );
+            self.refresh_system()?;
+            self.delegations = 0;
+            let definitions = self.tool_definitions();
+            self.model_loop(&definitions, cancellation, emit).await
+        }
+        .await;
+        if result.is_err() {
+            self.checkpoint()?;
+        }
+        result
+    }
+
+    async fn model_loop(
+        &mut self,
+        definitions: &[Value],
+        cancellation: &CancellationToken,
+        emit: &(dyn Fn(ProgressEvent) + Send + Sync),
+    ) -> Result<RunResult> {
         let mut usage = Vec::new();
         let mut child_steps = 0usize;
         let mut compactions = 0usize;
+        let mut retried_empty = false;
         for step in 1..=self.max_steps {
             self.deliver_steering(emit);
             if compactions < compaction::MAX_AUTO_COMPACTIONS
-                && self.estimated_tokens(&definitions)? >= self.compact_threshold()
+                && self.estimated_tokens(definitions)? >= self.compact_threshold()
             {
                 compactions += 1;
-                self.compact(&definitions, None, false, cancellation, emit)
+                self.compact(definitions, None, false, cancellation, emit)
                     .await?;
                 self.emit_context_usage(emit);
             }
@@ -313,7 +356,7 @@ impl Agent {
             let completion = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Err(Cancelled.into()),
-                response = self.provider.complete_with_progress(&self.session.messages, &definitions,&delta) => response?,
+                response = self.provider.complete_with_progress(&self.session.messages, definitions,&delta) => response?,
             };
             self.record_usage(&completion.usage, self.session.messages.len());
             self.emit_context_usage(emit);
@@ -324,11 +367,20 @@ impl Agent {
             );
             usage.push(completion.usage);
             if message.tool_calls.is_empty() {
-                let text = message
-                    .content
-                    .clone()
-                    .filter(|s| !s.trim().is_empty())
-                    .context("模型返回空回答")?;
+                let Some(text) = message.content.clone().filter(|s| !s.trim().is_empty()) else {
+                    // Reasoning models sometimes end a turn with thinking only. Ask
+                    // once more with the unchanged transcript, then end gracefully.
+                    if !retried_empty && step < self.max_steps {
+                        retried_empty = true;
+                        continue;
+                    }
+                    return Ok(RunResult {
+                        text: "模型这一轮没有给出正文回答（可能只输出了思考内容）。可以输入 /retry 让它继续，或换个问法。".into(),
+                        steps: step + child_steps,
+                        usage,
+                        paused: false,
+                    });
+                };
                 self.session.messages.push(message);
                 self.checkpoint()?;
                 if self.has_steering() && step < self.max_steps {
@@ -339,6 +391,7 @@ impl Agent {
                     text,
                     steps: step + child_steps,
                     usage,
+                    paused: false,
                 });
             }
             // Validate the entire batch before any side effects.
@@ -501,13 +554,27 @@ impl Agent {
                     text: plan,
                     steps: step + child_steps,
                     usage,
+                    paused: false,
                 });
             }
         }
-        bail!(
-            "已达到最大 {} 轮主任务模型调用（子任务单独限制）；已执行的操作不会回滚。会话如已指定则已保存，可用 --resume 继续",
-            self.max_steps
-        )
+        if self.depth > 0 {
+            bail!(
+                "子任务已达到最大 {} 轮模型调用；已执行的操作不会回滚",
+                self.max_steps
+            );
+        }
+        // Not a failure: the transcript ends with complete tool results, so the
+        // run can continue from here without repeating the user message.
+        Ok(RunResult {
+            text: format!(
+                "已连续执行 {} 轮模型调用，先暂停在这里；已完成的操作和会话都已保存。输入框为空时按 Enter（或 /retry）继续，也可以直接输入新的要求。",
+                self.max_steps
+            ),
+            steps: self.max_steps + child_steps,
+            usage,
+            paused: true,
+        })
     }
 }
 

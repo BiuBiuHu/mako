@@ -21,7 +21,9 @@ impl ApprovalView {
     pub fn sync(&mut self, request: &ApprovalRequest) {
         if self.id != Some(request.approval_id) {
             self.id = Some(request.approval_id);
-            self.choice = 2; // Never default to granting permission.
+            // Default to a one-time allow: the full arguments are on screen and Enter
+            // is a deliberate keypress. Session-wide grants still need an explicit choice.
+            self.choice = 0;
             self.offset = 0;
             self.cached = None;
         }
@@ -224,7 +226,7 @@ mod tests {
         assert!(!text.contains('\u{1b}'));
     }
     #[test]
-    fn new_requests_default_to_deny() {
+    fn new_requests_default_to_allow_once_and_never_to_a_session_grant() {
         let mut view = ApprovalView::default();
         let mut request = ApprovalRequest {
             approval_id: 1,
@@ -237,13 +239,15 @@ mod tests {
             arguments: "{}".into(),
         };
         view.sync(&request);
-        assert_eq!(view.decision(), ApprovalDecision::Deny);
-        view.select(0);
-        view.sync(&request);
         assert_eq!(view.decision(), ApprovalDecision::AllowOnce);
+        view.select(2);
+        view.sync(&request);
+        assert_eq!(view.decision(), ApprovalDecision::Deny);
+        // A new request resets the choice; it never inherits a previous selection.
+        view.select(1);
         request.approval_id = 2;
         view.sync(&request);
-        assert_eq!(view.decision(), ApprovalDecision::Deny);
+        assert_eq!(view.decision(), ApprovalDecision::AllowOnce);
     }
 }
 
@@ -257,7 +261,7 @@ mod rendering_tests {
         let mut view = ApprovalView::default();
         let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
         terminal.draw(|f| view.draw(f, &request)).unwrap();
-        assert_eq!(view.decision(), ApprovalDecision::Deny);
+        assert_eq!(view.decision(), ApprovalDecision::AllowOnce);
         view.scroll(true, usize::MAX);
         terminal.draw(|f| view.draw(f, &request)).unwrap();
         let rendered = terminal

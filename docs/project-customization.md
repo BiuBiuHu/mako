@@ -36,7 +36,7 @@ description: 修改 Rust 代码后检查编译与测试
 支持材料相对本 SKILL.md 所在目录查找。
 ```
 
-保存到 `.mako/skills/check/SKILL.md`。`/skills` 查看目录，`/skill check 检查本次改动` 或 `$check 检查本次改动` 显式激活；模型也能用 activate_skill 按需加载。启动上下文只放名称/描述/路径，不预先塞入所有技能正文。支持 name/description 和描述性 license/compatibility/metadata；allowed-tools、context、disable-model-invocation 等未实现的控制字段会诊断并跳过定义，避免静默忽略约束。scripts/references/assets 可放技能目录下，通过普通文件工具访问；脚本不会因加载技能自动执行。
+保存到 `.mako/skills/check/SKILL.md`。`/skills` 查看目录，`/skill check 检查本次改动` 显式激活（以 `$` 开头的普通消息不再被当作技能调用）；模型也能用 activate_skill 按需加载。启动上下文只放名称/描述/路径，不预先塞入所有技能正文。支持 name/description 和描述性 license/compatibility/metadata；allowed-tools、context、disable-model-invocation 等未实现的控制字段会诊断并跳过定义，避免静默忽略约束。scripts/references/assets 可放技能目录下，通过普通文件工具访问；脚本不会因加载技能自动执行。
 
 ## Rules
 

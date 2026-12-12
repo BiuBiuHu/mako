@@ -83,7 +83,7 @@ async fn explicit_skill_and_tool_activation_load_full_body_and_project_rules() {
         root.path(),
         vec![json!({"role":"assistant","content":"done"})],
     );
-    agent.run("$test check source").await.unwrap();
+    agent.run("/skill test check source").await.unwrap();
     let calls = seen.lock().unwrap().clone();
     let system = calls[0].0[0].content.as_ref().unwrap();
     assert!(

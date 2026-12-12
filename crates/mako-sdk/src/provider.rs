@@ -98,7 +98,10 @@ impl OpenAiCompatible {
             config.api_key_env
         );
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(timeout_secs))
+            // An idle limit, not a total one: a long streamed answer (thinking plus a
+            // large file write) may take many minutes but keeps sending data. Each
+            // successful read resets the timer; only a silent connection times out.
+            .read_timeout(Duration::from_secs(timeout_secs))
             .connect_timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;

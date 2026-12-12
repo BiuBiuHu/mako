@@ -346,6 +346,16 @@ impl RuntimeHandle {
     pub fn submit(&self, prompt: impl Into<String>) -> Result<u64> {
         let prompt = prompt.into();
         ensure!(!prompt.trim().is_empty(), "任务不能为空");
+        self.start(Some(prompt))
+    }
+
+    /// Continue the previous task from the current conversation state without a
+    /// new user message: after a pause at the step limit, a failure or a cancel.
+    pub fn continue_run(&self) -> Result<u64> {
+        self.start(None)
+    }
+
+    fn start(&self, prompt: Option<String>) -> Result<u64> {
         let executor = tokio::runtime::Handle::try_current()?;
         let token = self.lifetime.0.child_token();
         let run_id;
@@ -367,7 +377,7 @@ impl RuntimeHandle {
             self.inner.emit(
                 &mut state,
                 RuntimeEvent::Started {
-                    prompt: prompt.clone(),
+                    prompt: prompt.clone().unwrap_or_else(|| "继续上一任务".into()),
                 },
             );
         }
@@ -378,10 +388,18 @@ impl RuntimeHandle {
                 let mut state = inner.state.lock().unwrap();
                 inner.emit(&mut state, RuntimeEvent::Progress { event });
             };
-            let outcome =
-                std::panic::AssertUnwindSafe(agent.run_with_control(&prompt, &token, &progress))
-                    .catch_unwind()
-                    .await;
+            let outcome = match &prompt {
+                Some(prompt) => {
+                    std::panic::AssertUnwindSafe(agent.run_with_control(prompt, &token, &progress))
+                        .catch_unwind()
+                        .await
+                }
+                None => {
+                    std::panic::AssertUnwindSafe(agent.continue_with_control(&token, &progress))
+                        .catch_unwind()
+                        .await
+                }
+            };
             let mut state = inner.state.lock().unwrap();
             // Covers /compact, /new-like resets and runs that ended before any model reply.
             if let Ok(usage) = agent.context_usage() {
@@ -556,6 +574,9 @@ impl RuntimeHandle {
             },
             RuntimeCommand::Submit { prompt } => RuntimeReply::Started {
                 run_id: self.submit(prompt)?,
+            },
+            RuntimeCommand::Continue => RuntimeReply::Started {
+                run_id: self.continue_run()?,
             },
             RuntimeCommand::Steer { run_id, prompt } => {
                 self.steer(run_id, prompt)?;

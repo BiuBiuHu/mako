@@ -95,7 +95,7 @@ api_key_env = "HAN_APPROVAL_FIXTURE_KEY"
         submit("approval-flow")
         ask("write_file")
         assert not (workspace / "index.html").exists()
-        assert "▶ 3 拒绝" in terminal.text
+        assert "▶ 1 仅本次允许" in terminal.text  # Default: allow once, never a session grant.
         assert "index.html" in terminal.text
         terminal.snapshot("01-write-review")
         before = terminal.text
@@ -149,9 +149,9 @@ api_key_env = "HAN_APPROVAL_FIXTURE_KEY"
         terminal.wait(lambda: "Enter 发送" in terminal.text)
         submit("restart-flow")
         ask("write_file")
-        assert "▶ 3 拒绝" in terminal.text
-        terminal.snapshot("07-restart-deny-default")
-        terminal.send(b"\r")
+        assert "▶ 1 仅本次允许" in terminal.text  # Grants did not survive the restart.
+        terminal.snapshot("07-restart-allow-once-default")
+        terminal.send(b"\x1b")  # Esc denies.
         terminal.wait(lambda: "COMPLETE_restart-flow" in terminal.text)
         forbidden()
         terminal.snapshot("08-finished")
