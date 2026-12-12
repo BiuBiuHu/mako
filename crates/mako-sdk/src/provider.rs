@@ -69,8 +69,28 @@ pub struct Completion {
     pub usage: Value,
 }
 
+/// A piece of a streamed reply. Reasoning is the model's visible thinking
+/// (`reasoning_content` / `reasoning` in OpenAI-compatible streams).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamDelta<'text> {
+    Text(&'text str),
+    Reasoning(&'text str),
+}
+
 #[async_trait]
 pub trait ModelProvider: Send + Sync {
+    /// Stream answer text and reasoning. Defaults to `complete_with_progress`,
+    /// so existing providers keep working and simply report no reasoning.
+    async fn complete_streaming(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        emit: &(dyn for<'text> Fn(StreamDelta<'text>) + Send + Sync),
+    ) -> Result<Completion> {
+        let text = |chunk: &str| emit(StreamDelta::Text(chunk));
+        self.complete_with_progress(messages, tools, &text).await
+    }
+
     async fn complete_with_progress(
         &self,
         messages: &[Message],
@@ -135,6 +155,20 @@ impl ModelProvider for OpenAiCompatible {
         messages: &[Message],
         tools: &[Value],
         emit: &(dyn for<'text> Fn(&'text str) + Send + Sync),
+    ) -> Result<Completion> {
+        let text = |delta: StreamDelta| {
+            if let StreamDelta::Text(chunk) = delta {
+                emit(chunk)
+            }
+        };
+        self.complete_stream(messages, tools, &text).await
+    }
+
+    async fn complete_streaming(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        emit: &(dyn for<'text> Fn(StreamDelta<'text>) + Send + Sync),
     ) -> Result<Completion> {
         self.complete_stream(messages, tools, emit).await
     }
