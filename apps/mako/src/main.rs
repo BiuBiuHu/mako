@@ -190,13 +190,19 @@ fn print_result(result: RunResult, json: bool) -> Result<()> {
         println!(
             "{}",
             serde_json::to_string(
-                &serde_json::json!({"text":result.text,"steps":result.steps,"usage":result.usage})
+                &serde_json::json!({"text":result.text,"steps":result.steps,"usage":result.usage,"paused":result.paused})
             )?
         );
-    } else {
+    } else if !result.paused {
         println!("{}", result.text);
         eprintln!("[完成] {} 轮模型调用", result.steps);
     }
+    // Scripts must not mistake an unfinished task for success.
+    anyhow::ensure!(
+        !result.paused,
+        "已达到最大 {} 轮模型调用，任务未完成；会话如已指定则已保存，可用 --resume 继续",
+        result.steps
+    );
     Ok(())
 }
 
@@ -280,7 +286,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                     "/exit" | "/quit" => break,
                     "/help" => {
                         eprintln!(
-                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/plan [任务] 计划模式，/approve 批准执行；/init 生成项目指令；/context 上下文占用；/exit 退出。多行任务请用 run - 从 stdin 读取。"
+                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/plan [任务] 计划模式，/approve 批准执行；/init 生成项目指令；/context 上下文占用；/retry 从当前状态继续上一任务；/exit 退出。多行任务请用 run - 从 stdin 读取。"
                         );
                         continue;
                     }
@@ -304,6 +310,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                     _ => {}
                 }
                 match run_once(&runtime, &line, shutdown).await {
+                    Ok(result) if result.paused => eprintln!("{}", result.text.replace("输入框为空时按 Enter（或 /retry）", "输入 /retry ")),
                     Ok(result) => print_result(result, options.json)?,
                     Err(error) => return Err(error.context("请检查配置/预算后重启并恢复会话")),
                 }
@@ -348,7 +355,12 @@ async fn run_once(
     shutdown: &CancellationToken,
 ) -> Result<RunResult> {
     let mut events = runtime.subscribe();
-    let run_id = runtime.submit(prompt)?;
+    // `/retry` in chat continues from the current state without a new message.
+    let run_id = if prompt.trim() == "/retry" {
+        runtime.continue_run()?
+    } else {
+        runtime.submit(prompt)?
+    };
     loop {
         let event = tokio::select! {
             _ = shutdown.cancelled() => { runtime.cancel(run_id); runtime.shutdown().await; return Err(Cancelled.into()); },

@@ -80,7 +80,7 @@ impl Default for Config {
         }).collect();
         Self {
             default_provider: "qwen".into(),
-            max_steps: 30,
+            max_steps: 100,
             timeout_secs: 180,
             max_context_bytes: 2_000_000,
             max_context_tokens: DEFAULT_MAX_CONTEXT_TOKENS,

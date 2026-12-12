@@ -180,6 +180,8 @@ pub enum RuntimeCommand {
     Submit {
         prompt: String,
     },
+    /// Continue the previous task from the current state without a new user message.
+    Continue,
     /// Add a message to the active run; delivered at the next step boundary.
     Steer {
         run_id: u64,

@@ -60,6 +60,10 @@ struct View {
     anchor: Option<(u16, usize)>,
     plan_mode: bool,
     plan_pending: bool,
+    /// The last run stopped at the step limit; Enter on an empty input continues it.
+    paused: bool,
+    /// Ctrl+Q pressed once during a run; a second press within 2 s quits.
+    quit_armed: Option<std::time::Instant>,
 }
 
 /// `上下文 23% · 29k/128k`, yellow when nearing compaction, red at the threshold.
@@ -122,6 +126,43 @@ fn activity_line(snapshot: &RuntimeSnapshot, elapsed: Duration) -> Line<'static>
     )
 }
 
+/// Suggest the next step that fits the failure instead of one generic list.
+fn failure_hint(error: &str) -> &'static str {
+    let lower = error.to_lowercase();
+    if [
+        "http 401",
+        "http 403",
+        "api key",
+        "unauthorized",
+        "invalid_api_key",
+        "凭证",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+    {
+        "看起来是凭证问题：F3 /key 更新 API Key，或 F2 /model 换一个厂商。"
+    } else if ["http 429", "rate limit", "限流"]
+        .iter()
+        .any(|n| lower.contains(n))
+    {
+        "模型服务限流：稍等片刻后输入 /retry 从当前状态继续。"
+    } else if [
+        "连接失败",
+        "timed out",
+        "timeout",
+        "读取模型响应失败",
+        "中断",
+        "http 5",
+    ]
+    .iter()
+    .any(|n| lower.contains(n))
+    {
+        "网络或模型服务暂时不可用：输入 /retry 从当前状态继续，已完成的操作不会重做。"
+    } else {
+        "输入 /retry 从当前状态继续；反复出现可以 F2 /model 换模型。"
+    }
+}
+
 fn push(queue: &mut VecDeque<String>, value: String) {
     let mut characters = value
         .chars()
@@ -176,6 +217,7 @@ impl View {
                 format!("已切换模型：{provider}/{model}；保留对话上下文。"),
             ),
             RuntimeEvent::Started { prompt } => {
+                self.paused = false;
                 self.started = Some(std::time::Instant::now());
                 self.last_prompt = Some(prompt.clone());
                 push(&mut self.messages, format!("### 你\n\n{prompt}"));
@@ -281,7 +323,8 @@ impl View {
                 ProgressEvent::StepStarted { step } => {
                     if !self.partial.is_empty() {
                         self.invalidate();
-                        push(&mut self.messages, std::mem::take(&mut self.partial));
+                        let partial = std::mem::take(&mut self.partial);
+                        push(&mut self.messages, format!("### Mako\n\n{partial}"));
                     }
                     push(&mut self.tools, format!("第 {step} 轮模型调用"))
                 }
@@ -329,6 +372,7 @@ impl View {
             },
             RuntimeEvent::Completed { result } => {
                 self.partial.clear();
+                self.paused = result.paused;
                 let hint = if std::mem::take(&mut self.plan_pending) {
                     "\n\n---\n计划模式：输入 /approve [补充说明] 按此计划执行，直接输入意见继续修改计划，/plan off 退出。"
                 } else {
@@ -349,17 +393,22 @@ impl View {
                 }
                 push(
                     &mut self.messages,
-                    format!(
-                        "错误：{error}\n\nF3 /key 更新凭证 · F2 /model 换模型 · /retry 从实际状态继续"
-                    ),
+                    format!("错误：{error}\n\n{}", failure_hint(&error)),
                 );
             }
             RuntimeEvent::Cancelled => {
-                self.partial.clear();
                 self.plan_pending = false;
+                // Keep what the user already saw instead of making it disappear.
+                if !self.partial.is_empty() {
+                    let partial = std::mem::take(&mut self.partial);
+                    push(
+                        &mut self.messages,
+                        format!("### Mako · 已中断\n\n{partial}"),
+                    );
+                }
                 push(
                     &mut self.messages,
-                    "任务已取消；已完成的操作不会回滚。".into(),
+                    "任务已取消；已完成的操作不会回滚。输入 /retry 可从当前状态继续。".into(),
                 )
             }
             RuntimeEvent::Closed => {}
@@ -958,7 +1007,12 @@ where
                         Event::Key(key) if key.kind != KeyEventKind::Release => {
                             let snapshot = runtime.snapshot();
                             match key.code {
-                                KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL) => break,
+                                KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                                    // Quitting cancels the run; ask for a second press first.
+                                    if snapshot.status != RuntimeStatus::Running || view.quit_armed.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) { break; }
+                                    view.quit_armed = Some(std::time::Instant::now());
+                                    view.editor.error = Some("任务执行中，2 秒内再按一次 Ctrl+Q 退出（会取消当前任务）".into());
+                                },
                                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                                     if snapshot.status == RuntimeStatus::Running { runtime.cancel(snapshot.run_id); } else { view.editor.clear(); }
                                 },
@@ -974,6 +1028,9 @@ where
                                 KeyCode::Esc => { if view.editor.text().starts_with('/'){view.editor.clear();}else{runtime.cancel(snapshot.run_id);} },
                                 KeyCode::Enter if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) => view.insert("\n"),
                                 KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => view.insert("\n"),
+                                KeyCode::Enter if view.editor.is_empty() && view.paused && snapshot.status != RuntimeStatus::Running => {
+                                    if let Err(error) = runtime.continue_run() { view.editor.error = Some(error.to_string()); }
+                                },
                                 KeyCode::Enter if !view.editor.is_empty() => {
                                     let prompt = view.editor.text();
                                     match prompt.trim() {
@@ -982,16 +1039,22 @@ where
                                             configure(&mut terminal,&runtime,&mut view,&mut title,&mut settings,kind).await?;
                                             view.editor.clear();
                                         },
+                                        text if snapshot.status == RuntimeStatus::Running && text.starts_with('/') && !commands::allowed_while_running(text) => {
+                                            let name = text.split_whitespace().next().unwrap_or(text);
+                                            view.editor.error = Some(format!("{name} 要等当前任务结束后才能用；Esc / Ctrl+C 可取消当前任务。草稿已保留"));
+                                        },
                                         "/tools"=>{view.show_tools= !view.show_tools;view.tools_focused=false;view.editor.clear();},
                                         "/theme"=>{view.light= !view.light;view.editor.clear();},
-                                        "/retry"=>{
-                                            if let Some(previous)=view.last_prompt.clone() {match runtime.submit(format!("Continue the previous task from actual file/tool state; completed actions were not rolled back.\n{previous}")){Ok(_)=>view.editor.clear(),Err(error)=>push(&mut view.tools,error.to_string())}}else{push(&mut view.tools,"没有可重试的任务".into());}
+                                        // Continue from the actual conversation state; never resend the old prompt.
+                                        "/retry"=>match runtime.continue_run() {
+                                            Ok(_)=>{view.editor.clear();view.scroll=0;},
+                                            Err(error)=>view.editor.error=Some(format!("{error:#}")),
                                         },
                                         text if text.starts_with("/search ")=>{view.search=Some(text[8..].trim().into());view.editor.clear();},
                                         text if text.starts_with('/')=>{
                                             match commands::execute(&runtime,text).await {
                                                 Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill ")||text.starts_with("/compact")||text.starts_with("/plan")||text.starts_with("/approve")||text.starts_with("/init"){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
-                                                Err(error)=>{view.invalidate();push(&mut view.messages,format!("操作未完成：{error}\n\nF3 /key 更新凭证；/model 切换模型；/retry 从实际状态继续。"));},
+                                                Err(error)=>{view.invalidate();push(&mut view.messages,format!("操作未完成：{error:#}"));},
                                             }
                                         },
                                         // While running, Enter steers the active run; if it just ended, start a new one.
@@ -1036,6 +1099,86 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect()
+    }
+
+    #[test]
+    fn failure_hint_matches_the_cause() {
+        assert!(failure_hint("模型 API HTTP 401: invalid key").contains("F3"));
+        assert!(failure_hint("模型 API HTTP 429: slow down").contains("限流"));
+        assert!(failure_hint("模型连接失败: operation timed out").contains("/retry"));
+        assert!(!failure_hint("模型连接失败: operation timed out").contains("F3"));
+        assert!(!failure_hint("provider 返回了非 assistant 消息").contains("F3"));
+    }
+
+    #[test]
+    fn only_read_only_commands_run_during_a_task() {
+        for ok in [
+            "/help",
+            "/status",
+            "/context",
+            "/tools",
+            "/search foo",
+            "/permissions",
+        ] {
+            assert!(commands::allowed_while_running(ok), "{ok}");
+        }
+        for blocked in [
+            "/plan",
+            "/compact",
+            "/init",
+            "/skill x y",
+            "/permissions reset",
+            "/new",
+        ] {
+            assert!(!commands::allowed_while_running(blocked), "{blocked}");
+        }
+    }
+
+    #[test]
+    fn cancel_keeps_streamed_text_and_pause_enables_continue() {
+        let mut view = View::default();
+        let mut sequence = 0;
+        let mut send = |view: &mut View, event| {
+            sequence += 1;
+            view.event(EventEnvelope {
+                sequence,
+                run_id: 1,
+                event,
+            });
+        };
+        send(
+            &mut view,
+            RuntimeEvent::Progress {
+                event: ProgressEvent::ModelTextDelta {
+                    text: "半截回答".into(),
+                },
+            },
+        );
+        send(&mut view, RuntimeEvent::Cancelled);
+        assert!(
+            view.messages
+                .iter()
+                .any(|m| m.contains("已中断") && m.contains("半截回答"))
+        );
+        send(
+            &mut view,
+            RuntimeEvent::Completed {
+                result: RunResult {
+                    text: "暂停".into(),
+                    steps: 100,
+                    paused: true,
+                    ..RunResult::default()
+                },
+            },
+        );
+        assert!(view.paused);
+        send(
+            &mut view,
+            RuntimeEvent::Started {
+                prompt: "继续上一任务".into(),
+            },
+        );
+        assert!(!view.paused);
     }
 
     #[test]
@@ -1102,6 +1245,7 @@ mod tests {
                     text: "new answer".into(),
                     steps: 1,
                     usage: vec![],
+                    paused: false,
                 },
             },
         });
@@ -1231,6 +1375,7 @@ mod tests {
                     text: "修复完成".into(),
                     steps: 2,
                     usage: vec![],
+                    paused: false,
                 },
             },
         });

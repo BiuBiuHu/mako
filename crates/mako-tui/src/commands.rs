@@ -28,8 +28,17 @@ pub const NAMES: &[&str] = &[
     "/retry",
 ];
 pub fn help() -> String {
-    "# 命令与快捷键\n\n/model · F2　选择厂商/模型\n/key · F3　保存 API Key；系统钥匙串授权使用 Mac 登录密码\n/status　当前项目、模型和权限\n/new　新会话，保留已有会话文件\n/compact [重点]　压缩上下文，可指定摘要重点\n/context　查看上下文占用明细\n/plan [任务]　进入计划模式（只读，先出计划）；/plan off 退出\n/approve [补充]　批准计划并开始执行\n/init [重点]　分析项目并生成/改进 AGENTS.md（写入前审批）\n/history　显示本会话历史\n/search TEXT　搜索对话\n/export PATH.md　导出到工作区新文件\n/tools · F4　切换工具侧栏；F5 完整工具详情\n/permissions　查看权限；/permissions reset 撤销会话授权\n/project　项目指令与配置来源、诊断\n/skills · /rules · /agents　项目工作流目录\n/skill NAME TASK　显式使用技能\n/agent NAME TASK　运行项目子代理\n/reload　重新读取项目配置\n/theme　切换终端/浅色主题\n/retry　根据实际状态重试上一任务\n\nEnter 发送 · Ctrl+J / Alt+Enter / Shift+Enter 换行 · Ctrl+U 清空\n↑↓ 多行编辑/单行历史 · Ctrl+Z 撤销 · Ctrl+R 重做\nPgUp/PgDn/滚轮 阅读 · Ctrl+End 返回最新\nCtrl+C 取消运行；空闲时清空草稿 · Ctrl+Q 退出\n审批：1/2/3 选择，Enter 确认，Esc 拒绝\n".into()
+    "# 命令与快捷键\n\n/model · F2　选择厂商/模型\n/key · F3　保存 API Key；系统钥匙串授权使用 Mac 登录密码\n/status　当前项目、模型和权限\n/new　新会话，保留已有会话文件\n/compact [重点]　压缩上下文，可指定摘要重点\n/context　查看上下文占用明细\n/plan [任务]　进入计划模式（只读，先出计划）；/plan off 退出\n/approve [补充]　批准计划并开始执行\n/init [重点]　分析项目并生成/改进 AGENTS.md（写入前审批）\n/history　显示本会话历史\n/search TEXT　搜索对话\n/export PATH.md　导出到工作区新文件\n/tools · F4　切换工具侧栏；F5 完整工具详情\n/permissions　查看权限；/permissions reset 撤销会话授权\n/project　项目指令与配置来源、诊断\n/skills · /rules · /agents　项目工作流目录\n/skill NAME TASK　显式使用技能\n/agent NAME TASK　运行项目子代理\n/reload　重新读取项目配置\n/theme　切换终端/浅色主题\n/retry　从当前状态继续上一任务（不重发消息）；达到轮数上限暂停后，空输入按 Enter 也可继续\n\nEnter 发送 · Ctrl+J / Alt+Enter / Shift+Enter 换行 · Ctrl+U 清空\n↑↓ 多行编辑/单行历史 · Ctrl+Z 撤销 · Ctrl+R 重做\nPgUp/PgDn/滚轮 阅读 · Ctrl+End 返回最新\nEsc / Ctrl+C 取消运行（保留已输出内容）；空闲时 Ctrl+C 清空草稿 · Ctrl+Q 退出（运行中需按两次）\n审批：1/2/3 选择（默认允许本次），Enter 确认，Esc 拒绝\n".into()
 }
+/// Read-only commands that also work while a task is running.
+pub fn allowed_while_running(text: &str) -> bool {
+    let (command, args) = text.trim().split_once(' ').unwrap_or((text.trim(), ""));
+    matches!(
+        command,
+        "/help" | "/status" | "/context" | "/tools" | "/theme" | "/search" | "/model" | "/key"
+    ) || (command == "/permissions" && args.trim().is_empty())
+}
+
 pub async fn execute(runtime: &RuntimeHandle, prompt: &str) -> Result<String> {
     let (command, args) = prompt.trim().split_once(' ').unwrap_or((prompt.trim(), ""));
     match command {
@@ -128,7 +137,7 @@ pub async fn execute(runtime: &RuntimeHandle, prompt: &str) -> Result<String> {
                 .context("用法：/skill NAME TASK；/skills 查看列表")?;
             let project = runtime.project()?;
             anyhow::ensure!(project.skills.contains_key(name), "找不到 skill：{name}");
-            runtime.submit(format!("${name} {task}"))?;
+            runtime.submit(format!("/skill {name} {task}"))?;
             Ok(format!("已启动 skill：{name}"))
         }
         "/compact" => {

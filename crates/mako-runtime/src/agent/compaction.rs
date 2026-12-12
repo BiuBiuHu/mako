@@ -178,8 +178,7 @@ impl Agent {
         };
         Ok(RunResult {
             text,
-            steps: 0,
-            usage: Vec::new(),
+            ..RunResult::default()
         })
     }
 }
