@@ -115,6 +115,14 @@ api_key_env = "MAKO_FOLDING_FIXTURE_KEY"
         terminal.wait(lambda: "选择模式" in terminal.text)
         terminal.send(b"\x1b[17~")
         terminal.wait(lambda: "F6 选择复制" in terminal.text)
+        # Settings restore mouse capture, so their footer must leave selection mode.
+        terminal.send(b"\x1b[17~")
+        terminal.wait(lambda: "选择模式" in terminal.text)
+        terminal.paste("/model")
+        terminal.send(b"\r")
+        terminal.wait(lambda: "模型 ID" in terminal.text)
+        terminal.send(b"\x1b")
+        terminal.wait(lambda: "F6 选择复制" in terminal.text)
         # /copy sends the last answer to the clipboard via OSC 52.
         terminal.raw = bytearray()
         terminal.paste("/copy")
@@ -136,7 +144,7 @@ api_key_env = "MAKO_FOLDING_FIXTURE_KEY"
             "requests": len(REQUESTS), "checks": ["live reasoning tail", "activity says thinking",
             "tool call folded to one line", "reasoning folded", "Ctrl+O expands and collapses",
             "F6 selection mode toggles", "/copy emits OSC 52 with the last answer",
-            "new session cannot copy a previous answer"]}, ensure_ascii=False, indent=2))
+            "new session cannot copy a previous answer", "settings restore normal mouse mode"]}, ensure_ascii=False, indent=2))
         print(f"PASS: folding/reasoning/copy PTY acceptance, {len(REQUESTS)} fixture requests; evidence: {OUT}")
     except Exception:
         if terminal is not None:

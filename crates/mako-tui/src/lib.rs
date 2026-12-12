@@ -910,6 +910,7 @@ where
         EnableBracketedPaste,
         EnableMouseCapture
     )?;
+    view.select_mode = false;
     terminal.clear()?;
     match result {
         Ok(Some(updated)) => *title = updated,
