@@ -11,6 +11,10 @@ pub enum ProgressEvent {
     ModelTextDelta {
         text: String,
     },
+    /// The model's visible reasoning, streamed before its answer or tool calls.
+    ReasoningDelta {
+        text: String,
+    },
     SubagentStarted {
         name: String,
     },

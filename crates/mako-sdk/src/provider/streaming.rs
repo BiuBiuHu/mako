@@ -13,7 +13,7 @@ impl Accumulator {
     fn event(
         &mut self,
         data: &str,
-        emit: &(dyn for<'text> Fn(&'text str) + Send + Sync),
+        emit: &(dyn for<'text> Fn(StreamDelta<'text>) + Send + Sync),
     ) -> Result<()> {
         if data.trim() == "[DONE]" {
             self.done = true;
@@ -36,7 +36,7 @@ impl Accumulator {
         }
         if let Some(text) = delta["content"].as_str() {
             self.content.push_str(text);
-            emit(text);
+            emit(StreamDelta::Text(text));
         }
         if let Some(calls) = delta["tool_calls"].as_array() {
             for part in calls {
@@ -68,6 +68,11 @@ impl Accumulator {
             for (key, value) in fields {
                 if matches!(key.as_str(), "role" | "content" | "tool_calls") || value.is_null() {
                     continue;
+                }
+                if let ("reasoning_content" | "reasoning", Some(text)) =
+                    (key.as_str(), value.as_str())
+                {
+                    emit(StreamDelta::Reasoning(text));
                 }
                 if let (Some(Value::String(previous)), Some(text)) =
                     (self.extra.get_mut(key), value.as_str())
@@ -112,7 +117,7 @@ impl OpenAiCompatible {
         &self,
         messages: &[Message],
         tools: &[Value],
-        emit: &(dyn for<'text> Fn(&'text str) + Send + Sync),
+        emit: &(dyn for<'text> Fn(StreamDelta<'text>) + Send + Sync),
     ) -> Result<Completion> {
         if !self.config.streaming {
             return self.complete(messages, tools).await;
@@ -221,5 +226,29 @@ mod tests {
             a.complete().unwrap().message.content.as_deref(),
             Some("你好")
         );
+    }
+
+    #[test]
+    fn reasoning_is_streamed_separately_and_still_kept_for_replay() {
+        let seen = std::sync::Mutex::new(Vec::new());
+        let emit = |delta: StreamDelta| {
+            seen.lock().unwrap().push(match delta {
+                StreamDelta::Text(t) => format!("T:{t}"),
+                StreamDelta::Reasoning(r) => format!("R:{r}"),
+            })
+        };
+        let mut a = Accumulator::default();
+        for data in [
+            r#"{"choices":[{"delta":{"role":"assistant","reasoning_content":"先看"}}]}"#,
+            r#"{"choices":[{"delta":{"reasoning_content":"文件"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"答案"},"finish_reason":"stop"}]}"#,
+            "[DONE]",
+        ] {
+            a.event(data, &emit).unwrap();
+        }
+        assert_eq!(*seen.lock().unwrap(), ["R:先看", "R:文件", "T:答案"]);
+        let message = a.complete().unwrap().message;
+        assert_eq!(message.extra["reasoning_content"], "先看文件");
+        assert_eq!(message.content.as_deref(), Some("答案"));
     }
 }

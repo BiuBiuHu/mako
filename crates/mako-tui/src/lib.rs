@@ -1,11 +1,13 @@
 //! Terminal frontend. All execution is delegated to mako-runtime.
 mod approvals;
 mod commands;
+mod conversation;
 mod credentials;
 mod editor;
 mod models;
 mod tool_output;
 use anyhow::{Result, ensure};
+use conversation::{Entry, ToolEntry};
 pub use credentials::prompt_api_key_persisted;
 use crossterm::{
     event::{
@@ -48,7 +50,15 @@ struct View {
     light: bool,
     last_prompt: Option<String>,
     partial: String,
-    messages: VecDeque<String>,
+    /// Reasoning of the current model step, shown live and folded when it ends.
+    thinking: String,
+    messages: VecDeque<Entry>,
+    /// Ctrl+O: show tool output under each tool call; folded by default.
+    expand_tools: bool,
+    /// F6: mouse capture released so the terminal can select and copy text.
+    select_mode: bool,
+    /// Text of the last final answer, for `/copy`.
+    last_answer: Option<String>,
     tools: VecDeque<String>,
     scroll: usize,
     scroll_max: usize,
@@ -113,10 +123,11 @@ fn todo_text(todos: &[mako_runtime::Todo]) -> String {
     text
 }
 
-fn activity_line(snapshot: &RuntimeSnapshot, elapsed: Duration) -> Line<'static> {
+fn activity_line(snapshot: &RuntimeSnapshot, elapsed: Duration, thinking: bool) -> Line<'static> {
     const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
     let spinner = FRAMES[(elapsed.as_millis() / 100 % FRAMES.len() as u128) as usize];
     let phase = match snapshot.phase.as_str() {
+        "" | "等待模型" | "完成" | "失败" | "已取消" if thinking => "正在思考",
         "" | "等待模型" | "完成" | "失败" | "已取消" => "正在生成回复或文件内容",
         phase => phase,
     };
@@ -163,7 +174,7 @@ fn failure_hint(error: &str) -> &'static str {
     }
 }
 
-fn push(queue: &mut VecDeque<String>, value: String) {
+fn push<T: From<String>>(queue: &mut VecDeque<T>, value: String) {
     let mut characters = value
         .chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'));
@@ -171,7 +182,7 @@ fn push(queue: &mut VecDeque<String>, value: String) {
     if characters.next().is_some() {
         value.push_str("\n[界面显示已截断]");
     }
-    queue.push_back(value);
+    queue.push_back(value.into());
     while queue.len() > 200 {
         queue.pop_front();
     }
@@ -188,6 +199,16 @@ impl View {
             }
         }
     }
+    /// Fold the finished step's reasoning into the conversation.
+    fn flush_thinking(&mut self) {
+        if !self.thinking.trim().is_empty() {
+            self.invalidate();
+            self.messages
+                .push_back(Entry::Thinking(std::mem::take(&mut self.thinking)));
+        }
+        self.thinking.clear();
+    }
+
     fn event(&mut self, event: EventEnvelope) {
         if event.sequence <= self.last_sequence {
             return;
@@ -206,6 +227,7 @@ impl View {
             RuntimeEvent::SessionReset => {
                 self.messages.clear();
                 self.tools.clear();
+                self.last_answer = None;
                 self.scroll = 0;
                 push(
                     &mut self.messages,
@@ -223,7 +245,15 @@ impl View {
                 push(&mut self.messages, format!("### 你\n\n{prompt}"));
             }
             RuntimeEvent::Progress { event } => match event {
+                ProgressEvent::ReasoningDelta { text } => {
+                    self.invalidate();
+                    if self.thinking.chars().count() < 64000 {
+                        self.thinking.push_str(&text);
+                    }
+                }
                 ProgressEvent::ModelTextDelta { text } => {
+                    // The answer starts: its reasoning is complete.
+                    self.flush_thinking();
                     self.invalidate();
                     if self.partial.chars().count() < 64000 {
                         self.partial.extend(
@@ -321,6 +351,7 @@ impl View {
                     }
                 }
                 ProgressEvent::StepStarted { step } => {
+                    self.flush_thinking();
                     if !self.partial.is_empty() {
                         self.invalidate();
                         let partial = std::mem::take(&mut self.partial);
@@ -329,49 +360,53 @@ impl View {
                     push(&mut self.tools, format!("第 {step} 轮模型调用"))
                 }
                 ProgressEvent::ToolStarted {
-                    name, arguments, ..
+                    name,
+                    arguments,
+                    call_id,
                 } => {
+                    self.flush_thinking();
                     self.invalidate();
-                    let args: serde_json::Value =
-                        serde_json::from_str(&arguments).unwrap_or_default();
-                    let description = if let Some(command) = args["command"].as_str() {
-                        format!("\n\n```sh\n{command}\n```")
-                    } else if let Some(pattern) = args["pattern"].as_str() {
-                        format!(" · `{pattern}`")
-                    } else if let Some(path) = args["path"].as_str() {
-                        format!(" · `{path}`")
-                    } else {
-                        String::new()
-                    };
-                    push(&mut self.messages, format!("操作：`{name}`{description}"));
-                    push(&mut self.tools, format!("▶ {name}"))
+                    push(&mut self.tools, format!("▶ {name}"));
+                    self.messages
+                        .push_back(Entry::Tool(ToolEntry::started(call_id, name, &arguments)));
                 }
-                ProgressEvent::ToolFinished { name, result, .. } => {
+                ProgressEvent::ToolFinished {
+                    name,
+                    result,
+                    call_id,
+                } => {
                     let (ok, text) = tool_output::result_text(&name, &result);
                     self.invalidate();
                     push(&mut self.details, text.clone());
-                    // Todos and plans have their own rendering; only failures matter here.
-                    if ok && matches!(name.as_str(), "update_todos" | "present_plan") {
-                        push(&mut self.tools, format!("{name}: 成功"));
-                        return;
-                    }
-                    let visible = text.lines().take(14).collect::<Vec<_>>().join("\n");
-                    push(
-                        &mut self.messages,
-                        if text.lines().count() > 14 {
-                            format!("{visible}\n\n[F5 查看完整工具结果]")
-                        } else {
-                            visible
-                        },
-                    );
                     push(
                         &mut self.tools,
                         format!("{name}: {}", if ok { "成功" } else { "失败 / 已拒绝" }),
                     );
+                    let started = self
+                        .messages
+                        .iter_mut()
+                        .rev()
+                        .find_map(|entry| match entry {
+                            Entry::Tool(tool) if tool.call_id == call_id => Some(tool),
+                            _ => None,
+                        });
+                    if let Some(tool) = started {
+                        tool.finish(ok, &result, text);
+                    } else if !(ok && matches!(name.as_str(), "update_todos" | "present_plan")) {
+                        // No start event (planning tools, denials before execution):
+                        // todos and plans render themselves, so only failures show here.
+                        let mut tool = ToolEntry::started(call_id, name, "{}");
+                        tool.finish(ok, &result, text);
+                        self.messages.push_back(Entry::Tool(tool));
+                    }
                 }
             },
             RuntimeEvent::Completed { result } => {
+                self.flush_thinking();
                 self.partial.clear();
+                if result.steps > 0 && !result.paused {
+                    self.last_answer = Some(result.text.clone());
+                }
                 self.paused = result.paused;
                 let hint = if std::mem::take(&mut self.plan_pending) {
                     "\n\n---\n计划模式：输入 /approve [补充说明] 按此计划执行，直接输入意见继续修改计划，/plan off 退出。"
@@ -384,6 +419,7 @@ impl View {
                 );
             }
             RuntimeEvent::Failed { error } => {
+                self.flush_thinking();
                 self.plan_pending = false;
                 if !self.partial.is_empty() {
                     push(
@@ -397,6 +433,7 @@ impl View {
                 );
             }
             RuntimeEvent::Cancelled => {
+                self.flush_thinking();
                 self.plan_pending = false;
                 // Keep what the user already saw instead of making it disappear.
                 if !self.partial.is_empty() {
@@ -567,7 +604,7 @@ impl View {
         if busy {
             let elapsed = self.started.map(|at| at.elapsed()).unwrap_or_default();
             frame.render_widget(
-                Paragraph::new(activity_line(snapshot, elapsed)),
+                Paragraph::new(activity_line(snapshot, elapsed, !self.thinking.is_empty())),
                 conversation[1],
             );
         }
@@ -579,7 +616,13 @@ impl View {
         {
             self.rendered = Some((
                 width,
-                render_conversation(&self.messages, &self.partial, usize::from(width)),
+                render_conversation(
+                    &self.messages,
+                    &self.thinking,
+                    &self.partial,
+                    usize::from(width),
+                    self.expand_tools,
+                ),
             ));
             if let Some((old_width, old_length)) = self.anchor.take() {
                 if old_width == width && self.scroll > 0 {
@@ -649,7 +692,14 @@ impl View {
             .draw(frame, areas[2], snapshot.status == RuntimeStatus::Running);
         frame.render_widget(
             Paragraph::new(
-                "Enter 发送 · Ctrl+Q 退出 · F2 模型 · F3 Key · F4 日志 · PgUp/PgDn · Ctrl+End 最新",
+                if self.select_mode {
+                    "选择模式：用鼠标拖选文字复制 · F6 返回（此时滚轮交给终端）".to_owned()
+                } else {
+                    format!(
+                        "Enter 发送 · Ctrl+O {}工具详情 · F6 选择复制 · F2 模型 · F3 Key · F4 日志 · Ctrl+Q 退出",
+                        if self.expand_tools { "收起" } else { "展开" }
+                    )
+                },
             ),
             areas[3],
         );
@@ -681,14 +731,40 @@ impl View {
 }
 
 fn render_conversation(
-    messages: &VecDeque<String>,
+    messages: &VecDeque<Entry>,
+    thinking: &str,
     partial: &str,
     width: usize,
+    expand_tools: bool,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
-    for message in messages {
-        lines.extend(wrap_styled(markdown(message), width));
-        lines.push(Line::raw(""));
+    for (index, message) in messages.iter().enumerate() {
+        match message {
+            Entry::Text(text) => lines.extend(wrap_styled(markdown(text), width)),
+            Entry::Thinking(text) => lines.extend(wrap_styled(
+                Text::from(conversation::thinking_lines(text, expand_tools, false)),
+                width,
+            )),
+            Entry::Tool(tool) => {
+                lines.extend(wrap_styled(Text::from(tool.header(expand_tools)), width));
+                if expand_tools {
+                    lines.extend(wrap_styled(markdown(&tool.body()), width));
+                }
+            }
+        }
+        // Consecutive folded tool calls read as one compact list.
+        let folded = |entry: Option<&Entry>| {
+            matches!(entry, Some(Entry::Tool(_) | Entry::Thinking(_))) && !expand_tools
+        };
+        if !(folded(Some(message)) && folded(messages.get(index + 1))) {
+            lines.push(Line::raw(""));
+        }
+    }
+    if !thinking.trim().is_empty() {
+        lines.extend(wrap_styled(
+            Text::from(conversation::thinking_lines(thinking, expand_tools, true)),
+            width,
+        ));
     }
     if !partial.is_empty() {
         lines.extend(wrap_styled(
@@ -834,6 +910,7 @@ where
         EnableBracketedPaste,
         EnableMouseCapture
     )?;
+    view.select_mode = false;
     terminal.clear()?;
     match result {
         Ok(Some(updated)) => *title = updated,
@@ -908,12 +985,17 @@ where
     }
     for entry in runtime.transcript().unwrap_or_default() {
         if let Some(name) = entry.role.strip_prefix("tool:") {
-            if let Ok(value) = serde_json::from_str(&entry.content) {
-                let (_, text) = tool_output::result_text(name, &value);
-                push(&mut view.messages, text.clone());
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&entry.content) {
+                let (ok, text) = tool_output::result_text(name, &value);
+                let mut tool = ToolEntry::started(String::new(), name.into(), "{}");
+                tool.finish(ok, &value, text.clone());
+                view.messages.push_back(Entry::Tool(tool));
                 push(&mut view.details, text);
             }
         } else {
+            if entry.role == "assistant" {
+                view.last_answer = Some(entry.content.clone());
+            }
             push(
                 &mut view.messages,
                 format!(
@@ -1016,6 +1098,14 @@ where
                                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                                     if snapshot.status == RuntimeStatus::Running { runtime.cancel(snapshot.run_id); } else { view.editor.clear(); }
                                 },
+                                KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                                    view.expand_tools = !view.expand_tools;
+                                    view.invalidate();
+                                },
+                                KeyCode::F(6) => {
+                                    view.select_mode = !view.select_mode;
+                                    if view.select_mode { execute!(io::stdout(), DisableMouseCapture)?; } else { execute!(io::stdout(), EnableMouseCapture)?; }
+                                },
                                 KeyCode::F(2) | KeyCode::F(3) => {
                                     let kind=if key.code==KeyCode::F(2){SettingsKind::Model}else{SettingsKind::Credential};
                                     configure(&mut terminal,&runtime,&mut view,&mut title,&mut settings,kind).await?;
@@ -1044,6 +1134,20 @@ where
                                             view.editor.error = Some(format!("{name} 要等当前任务结束后才能用；Esc / Ctrl+C 可取消当前任务。草稿已保留"));
                                         },
                                         "/tools"=>{view.show_tools= !view.show_tools;view.tools_focused=false;view.editor.clear();},
+                                        "/copy"=>{
+                                            view.editor.clear();
+                                            view.invalidate();
+                                            match view.last_answer.clone() {
+                                                Some(answer) => {
+                                                    use std::io::Write;
+                                                    let mut out = io::stdout();
+                                                    out.write_all(conversation::osc52(&answer).as_bytes())?;
+                                                    out.flush()?;
+                                                    push(&mut view.messages, format!("已把最后一条回答（{} 字）发送到剪贴板。终端不支持时（如 macOS 自带终端），按 F6 进入选择模式后用鼠标拖选复制。", answer.chars().count()));
+                                                }
+                                                None => push(&mut view.messages, "还没有可复制的回答。".into()),
+                                            }
+                                        },
                                         "/theme"=>{view.light= !view.light;view.editor.clear();},
                                         // Continue from the actual conversation state; never resend the old prompt.
                                         "/retry"=>match runtime.continue_run() {
@@ -1099,6 +1203,134 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect()
+    }
+
+    fn rendered(view: &View) -> String {
+        render_conversation(
+            &view.messages,
+            &view.thinking,
+            &view.partial,
+            120,
+            view.expand_tools,
+        )
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+    }
+
+    #[test]
+    fn copy_keeps_the_last_answer_on_pause_and_clears_it_for_a_new_session() {
+        let mut view = View {
+            last_answer: Some("上一条回答".into()),
+            ..View::default()
+        };
+        view.event(EventEnvelope {
+            sequence: 1,
+            run_id: 1,
+            event: RuntimeEvent::Completed {
+                result: RunResult {
+                    text: "轮数上限暂停提示".into(),
+                    steps: 100,
+                    paused: true,
+                    ..RunResult::default()
+                },
+            },
+        });
+        assert_eq!(view.last_answer.as_deref(), Some("上一条回答"));
+        view.event(EventEnvelope {
+            sequence: 2,
+            run_id: 1,
+            event: RuntimeEvent::SessionReset,
+        });
+        assert!(view.last_answer.is_none());
+    }
+
+    #[test]
+    fn tool_calls_fold_to_one_line_and_ctrl_o_expands_them() {
+        let mut view = View::default();
+        let events = [
+            ProgressEvent::ToolStarted {
+                call_id: "a".into(),
+                name: "read_file".into(),
+                arguments: r#"{"path":"src/main.rs"}"#.into(),
+            },
+            ProgressEvent::ToolFinished {
+                call_id: "a".into(),
+                name: "read_file".into(),
+                result: serde_json::json!({"ok":true,"result":{"content":"FILE_BODY_LINE"}}),
+            },
+            ProgressEvent::ToolStarted {
+                call_id: "b".into(),
+                name: "run_command".into(),
+                arguments: r#"{"command":"cargo test"}"#.into(),
+            },
+        ];
+        for (sequence, event) in events.into_iter().enumerate() {
+            view.event(EventEnvelope {
+                sequence: sequence as u64 + 1,
+                run_id: 1,
+                event: RuntimeEvent::Progress { event },
+            });
+        }
+        assert_eq!(view.messages.len(), 2, "result is attached to its call");
+        let folded = rendered(&view);
+        assert!(folded.contains("▸ ✓ read_file · src/main.rs"), "{folded}");
+        assert!(folded.contains("▸ … run_command · cargo test"), "{folded}");
+        assert!(!folded.contains("FILE_BODY_LINE"));
+        view.expand_tools = true;
+        let expanded = rendered(&view);
+        assert!(expanded.contains("▾ ✓ read_file") && expanded.contains("FILE_BODY_LINE"));
+    }
+
+    #[test]
+    fn reasoning_streams_live_then_folds_before_the_answer() {
+        let mut view = View::default();
+        let mut sequence = 0;
+        let mut send = |view: &mut View, event| {
+            sequence += 1;
+            view.event(EventEnvelope {
+                sequence,
+                run_id: 1,
+                event: RuntimeEvent::Progress { event },
+            });
+        };
+        send(
+            &mut view,
+            ProgressEvent::ReasoningDelta {
+                text: "先读 README\n".into(),
+            },
+        );
+        send(
+            &mut view,
+            ProgressEvent::ReasoningDelta {
+                text: "再看测试".into(),
+            },
+        );
+        let live = rendered(&view);
+        assert!(
+            live.contains("思考中") && live.contains("再看测试"),
+            "{live}"
+        );
+        send(
+            &mut view,
+            ProgressEvent::ModelTextDelta {
+                text: "答案".into(),
+            },
+        );
+        assert!(view.thinking.is_empty());
+        assert!(
+            matches!(view.messages.back(), Some(Entry::Thinking(t)) if t.contains("先读 README"))
+        );
+        let folded = rendered(&view);
+        assert!(
+            folded.contains("▸ 思考") && !folded.contains("再看测试") && folded.contains("答案")
+        );
     }
 
     #[test]
@@ -1184,10 +1416,10 @@ mod tests {
     #[test]
     fn unclosed_tool_or_user_fence_does_not_corrupt_following_message() {
         let messages = VecDeque::from([
-            "```text\ntruncated output\n[F5 details]".into(),
-            "**DONE_BOLD**".into(),
+            Entry::from("```text\ntruncated output\n[F5 details]".to_owned()),
+            Entry::from("**DONE_BOLD**".to_owned()),
         ]);
-        let lines = render_conversation(&messages, "", 100);
+        let lines = render_conversation(&messages, "", "", 100, false);
         assert!(lines.iter().flat_map(|l| l.spans.iter()).any(|s| {
             s.content.contains("DONE_BOLD")
                 && s.style

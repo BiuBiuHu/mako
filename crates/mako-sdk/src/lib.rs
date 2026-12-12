@@ -5,7 +5,7 @@ pub mod provider;
 pub mod tools;
 
 pub use config::{Config, ProviderConfig};
-pub use provider::{Completion, Message, ModelProvider, OpenAiCompatible};
+pub use provider::{Completion, Message, ModelProvider, OpenAiCompatible, StreamDelta};
 pub use tools::{PermissionKind, Permissions, ToolExecutor, WorkspaceTools};
 
 pub use project::{ProjectContext, ProjectItem};

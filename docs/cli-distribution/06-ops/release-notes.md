@@ -1,3 +1,19 @@
+## Mako 0.5.0
+
+新增工具调用折叠、思考过程实时显示和回答复制，继续支持 macOS Apple Silicon（macOS 11+）。
+
+- 工具调用默认折叠为一行，直接显示状态、命令或路径及失败摘要；Ctrl+O 展开/收起详情，F5 查看完整输出。
+- 流式服务返回的 reasoning_content / reasoning 可见思考会实时显示，正文或工具执行开始后折叠。该能力取决于所选服务是否返回这些字段。
+- F6 进入终端原生选择模式，可拖选复制；再按 F6 恢复鼠标滚轮操作。
+- `/copy` 通过 OSC 52 复制当前会话最后一条回答；终端不支持时可使用 F6。新会话不会复制旧会话的回答。
+- SDK 新增带默认实现的 complete_streaming 和 StreamDelta，保持已有 provider 实现兼容；Runtime 增加 ReasoningDelta 进度事件。
+- 保留 0.4.1 的任务暂停继续、空闲超时、审批与中断行为。
+
+安装与升级：https://biubiuhu.github.io/mako/ 。已有安装可执行 `mako update`。
+本版本未进行 Developer ID 签名与公证，安装与更新不修改系统安全设置。
+
+---
+
 ## Mako 0.4.1
 
 修复终端交互与长任务稳定性，继续支持 macOS Apple Silicon（macOS 11+）。

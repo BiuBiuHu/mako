@@ -352,11 +352,20 @@ impl Agent {
                 "上下文超过本地字节预算，自动压缩后仍然超限；请执行 /compact、启动新会话或提高 max_context_bytes"
             );
             emit(ProgressEvent::StepStarted { step });
-            let delta = |text: &str| emit(ProgressEvent::ModelTextDelta { text: text.into() });
+            let delta = |delta: mako_sdk::StreamDelta| {
+                emit(match delta {
+                    mako_sdk::StreamDelta::Text(text) => {
+                        ProgressEvent::ModelTextDelta { text: text.into() }
+                    }
+                    mako_sdk::StreamDelta::Reasoning(text) => {
+                        ProgressEvent::ReasoningDelta { text: text.into() }
+                    }
+                })
+            };
             let completion = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Err(Cancelled.into()),
-                response = self.provider.complete_with_progress(&self.session.messages, definitions,&delta) => response?,
+                response = self.provider.complete_streaming(&self.session.messages, definitions, &delta) => response?,
             };
             self.record_usage(&completion.usage, self.session.messages.len());
             self.emit_context_usage(emit);

@@ -137,3 +137,8 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 提交 `prompt:"/agent NAME TASK"` 会直接运行项目子代理；`prompt:"/skill NAME TASK"` 显式加载技能（`$` 开头的文本按普通消息处理）；`{"type":"continue"}` 不追加用户消息，从当前会话状态继续上一任务（轮数上限暂停、失败或取消之后），普通模型可调用 activate_skill/run_subagent。history 只用于 UI 还原，不含 system 或 provider 推理/签名；完整 Session 原文件仍由宿主保管。默认 CLI 不启用审批时，子代理也不能增加已有启动权限。
 
 成功委派的子任务模型轮次和 usage 合并到主任务 RunResult，避免只统计父模型调用。父任务和子任务预算分别受限。
+
+
+## 0.5.0 可见思考进度
+
+流式服务提供 `reasoning_content` 或 `reasoning` 时，Runtime 发出 progress / reasoning_delta，携带 `text` 字段；正文仍使用 model_text_delta。新增事件不改变请求、工具或会话存储格式。客户端可按需显示或忽略 reasoning_delta，旧 provider 的默认实现仍仅产生正文进度。
