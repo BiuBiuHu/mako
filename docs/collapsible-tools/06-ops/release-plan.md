@@ -36,3 +36,22 @@
 候选/source、PR merge、官网 commit、草稿资产摘要、production Release/Pages、测试报告、完整门禁和归位证据随实际执行回填。当前未公开 0.5.0。
 
 冻结 CLI source：4f89ff4d75d60cbe692ea1c7a428ee25fea41684，原始用户功能 ff8729c，发布版本与边界修复已包含；官网候选 c5e250db85306ffa29eb0ac2c5c0d3fc47b103a0。同一授权内的必要修复已自审并加入回归，范围仍为原功能的正式发布。
+
+
+## 草稿验收与主干映射
+
+实际冻结构建来源 984824f0a847b31e4f9152b1886e5699892600db（以 manifest 为准；前述 4f89ff4 仅为中间修正，正式构建包含其后文档提交）。Code PR #18 merge bd3e7949c6180665e81c5376d1048a9d2cebb1fe。候选为远端 main 祖先，Cargo、apps、crates、install.sh 逐树相同；其后仅验收脚本调整底栏等待文案。9 组 PTY、141 项测试、P0 和恢复会话探针通过；草稿五资产实际下载、校验、隔离安装、folding 与 P0 均通过。测试报告见 ../05-testing/test-report.md。
+
+官网候选 c5e250db85306ffa29eb0ac2c5c0d3fc47b103a0，仅在既有 gh-pages 发布分支维护，无托管迁移。主 Agent 自审通过，本次生产授权沿用用户发布 ff8729c 功能的指令。
+
+
+## 生产核销
+
+v0.5.0 于 2026-12-12T16:30:45Z 公开，资产 source 984824f0a847b31e4f9152b1886e5699892600db 与主干 merge bd3e7949c6180665e81c5376d1048a9d2cebb1fe 映射一致；官网 built c5e250db85306ffa29eb0ac2c5c0d3fc47b103a0。实际匿名下载、tar 解压运行、官网安装、0.4.1 原生升级与 0.5.0 强制重装通过，所有安装字节与 manifest 一致。正式程序 folding/P0/resume 和启动/审批/工作台 PTY 通过。
+
+2026-12-12T16:34:28.170586+00:00 主动观察，官网部署后超过 199 秒，Release/tag/资产 ID 与摘要、Pages source、首页/安装器/manifest 无漂移。Release PR #19 承载证据，完整门禁通过后归并，再同步 main。未扩大到其它需求分支。
+
+
+## 完整门禁结果
+
+带 --release-matrix 的 check_release_integrity.sh --stage complete 已退出 0，passed=true、completionAllowed=true。发布矩阵和回归/观察/来源/工作树证据全部通过，状态 complete。Release PR #19 归并后在同步的 main 上再次检查，并恢复本地 info/exclude；最终仅保留原有三个用户 HTML 未跟踪文件。原始完成回执 work/release-0.5.0/completion-gate.json，最终归位回执 final-reconciliation.json。
