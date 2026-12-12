@@ -413,7 +413,13 @@ impl View {
         let areas = Layout::vertical([
             Constraint::Length(4),
             Constraint::Min(1),
-            Constraint::Length((self.editor.lines() as u16 + 2).clamp(3, 8)),
+            Constraint::Length(
+                (self
+                    .editor
+                    .visual_rows(frame.area().width.saturating_sub(2)) as u16
+                    + 2)
+                .clamp(3, 8),
+            ),
             Constraint::Length(1),
         ])
         .split(frame.area());
