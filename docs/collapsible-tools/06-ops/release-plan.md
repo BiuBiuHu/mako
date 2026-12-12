@@ -43,3 +43,10 @@
 实际冻结构建来源 984824f0a847b31e4f9152b1886e5699892600db（以 manifest 为准；前述 4f89ff4 仅为中间修正，正式构建包含其后文档提交）。Code PR #18 merge bd3e7949c6180665e81c5376d1048a9d2cebb1fe。候选为远端 main 祖先，Cargo、apps、crates、install.sh 逐树相同；其后仅验收脚本调整底栏等待文案。9 组 PTY、141 项测试、P0 和恢复会话探针通过；草稿五资产实际下载、校验、隔离安装、folding 与 P0 均通过。测试报告见 ../05-testing/test-report.md。
 
 官网候选 c5e250db85306ffa29eb0ac2c5c0d3fc47b103a0，仅在既有 gh-pages 发布分支维护，无托管迁移。主 Agent 自审通过，本次生产授权沿用用户发布 ff8729c 功能的指令。
+
+
+## 生产核销
+
+v0.5.0 于 2026-12-12T16:30:45Z 公开，资产 source 984824f0a847b31e4f9152b1886e5699892600db 与主干 merge bd3e7949c6180665e81c5376d1048a9d2cebb1fe 映射一致；官网 built c5e250db85306ffa29eb0ac2c5c0d3fc47b103a0。实际匿名下载、tar 解压运行、官网安装、0.4.1 原生升级与 0.5.0 强制重装通过，所有安装字节与 manifest 一致。正式程序 folding/P0/resume 和启动/审批/工作台 PTY 通过。
+
+2026-12-12T16:34:28.170586+00:00 主动观察，官网部署后超过 199 秒，Release/tag/资产 ID 与摘要、Pages source、首页/安装器/manifest 无漂移。Release PR #19 承载证据，完整门禁通过后归并，再同步 main。未扩大到其它需求分支。

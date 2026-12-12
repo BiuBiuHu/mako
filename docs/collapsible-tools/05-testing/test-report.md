@@ -59,4 +59,16 @@ OSC 52 验证实际输出的控制序列；终端是否接受系统剪贴板写�
 
 ## 生产验收
 
-当前为草稿验收通过，尚未公开；生产安装/升级、正式二进制 folding/P0/恢复会话/核心 PTY、观察和来源核销待回填。
+版本于 2026-12-12T16:30:45Z 公开：https://github.com/BiuBiuHu/mako/releases/tag/v0.5.0。五资产匿名 HTTPS 下载，与已验收草稿和本地候选逐字节一致；来源 984824f0a847b31e4f9152b1886e5699892600db。
+
+| 真实生产路径 | 结果 | 证据 |
+|---|---|---|
+| 匿名五资产下载、manifest、SHA-256 | 通过，资产不变 | work/release-0.5.0/public/ |
+| 压缩包解压运行 | mako 0.5.0，二进制摘要相同 | tar-installed/ |
+| 官网安装脚本 | 实际匿名下载并隔离安装 0.5.0，摘要一致 | website-install.log |
+| 旧版内置升级 | 0.4.1 → 0.5.0，随后固定版本强制重装，字节一致 | update.log |
+| 新功能与核心路径 | 正式程序 folding/launch/approvals/workbench/P0/resume 全通过 | public-*.log |
+| 官网来源 | Pages built c5e250db85306ffa29eb0ac2c5c0d3fc47b103a0，首页/版本说明/安装器与冻结源码相同 | pages-build.json、website-verified.log |
+| 观察与漂移 | 2026-12-12T16:34:28.170586+00:00，官网构建后 199 秒，版本/资产/源码/页面无漂移 | ../06-ops/observation.json |
+
+无 DB/队列/第三方迁移，数据 after 不适用；受控副作用仅 fixture 目录和测试专用钥匙串。CLI 没有服务端 runtime 日志，使用真实下载客户端输出、PTY 和受控探针主动验证；未用空日志代替验证。未做真实付费模型测试，终端剪贴板最终接受行为由终端决定。
