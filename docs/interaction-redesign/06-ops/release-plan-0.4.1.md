@@ -61,3 +61,8 @@ v0.4.1 于 2026-12-12T09:22:28Z 正式发布，五资产未重建、未替换。
 2026-12-12T09:25:13.339727+00:00，官网部署后 139 秒再次主动复核，公开入口、源码映射、Release/tag/五资产和 Pages 内容无漂移；旧版升级与新版本重装通过。数据检查不适用（无服务端/DB），受控客户端使用真实下载资产与本地模型 fixture，测试副作用仅在隔离目录。未调用真实付费模型。
 
 最终核销文件：release-matrix-0.4.1.json、artifact-evidence-0.4.1.json、observation-0.4.1.json、reconciliation-0.4.1.md。发布记录合并后回到 main，保留原始三个用户 HTML。
+
+
+## 完整门禁结果
+
+带 --release-matrix 的 check_release_integrity.sh --stage complete 已退出 0，报告 passed=true、completionAllowed=true；本次完整矩阵证据通过，状态 complete。发布记录 PR #17 随后归并并同步 main，再在最终 main 上复验同一完整门禁。原始报告：work/release-0.4.1/completion-gate.json。

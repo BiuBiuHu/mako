@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "environment": "production",
-  "status": "worktrees-cleaned",
+  "status": "complete",
   "candidateCommit": "2488cecee938372e77239b1ef0536a6e94cd361f",
   "userVisibleChange": true,
   "behaviorId": "mako-0.4.1-interaction-p0",
