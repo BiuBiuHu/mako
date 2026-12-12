@@ -227,6 +227,7 @@ impl View {
             RuntimeEvent::SessionReset => {
                 self.messages.clear();
                 self.tools.clear();
+                self.last_answer = None;
                 self.scroll = 0;
                 push(
                     &mut self.messages,
@@ -403,7 +404,7 @@ impl View {
             RuntimeEvent::Completed { result } => {
                 self.flush_thinking();
                 self.partial.clear();
-                if result.steps > 0 {
+                if result.steps > 0 && !result.paused {
                     self.last_answer = Some(result.text.clone());
                 }
                 self.paused = result.paused;
@@ -1220,6 +1221,33 @@ mod tests {
         })
         .collect::<Vec<_>>()
         .join("\n")
+    }
+
+    #[test]
+    fn copy_keeps_the_last_answer_on_pause_and_clears_it_for_a_new_session() {
+        let mut view = View {
+            last_answer: Some("上一条回答".into()),
+            ..View::default()
+        };
+        view.event(EventEnvelope {
+            sequence: 1,
+            run_id: 1,
+            event: RuntimeEvent::Completed {
+                result: RunResult {
+                    text: "轮数上限暂停提示".into(),
+                    steps: 100,
+                    paused: true,
+                    ..RunResult::default()
+                },
+            },
+        });
+        assert_eq!(view.last_answer.as_deref(), Some("上一条回答"));
+        view.event(EventEnvelope {
+            sequence: 2,
+            run_id: 1,
+            event: RuntimeEvent::SessionReset,
+        });
+        assert!(view.last_answer.is_none());
     }
 
     #[test]

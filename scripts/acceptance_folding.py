@@ -123,11 +123,20 @@ api_key_env = "MAKO_FOLDING_FIXTURE_KEY"
         expected = base64.b64encode("FOLD_DONE 文件里有 NOTE_BODY".encode()).decode()
         assert f"\x1b]52;c;{expected}\x07".encode() in terminal.raw, "OSC 52 sequence missing"
         terminal.snapshot("04-copied")
+        terminal.paste("/new")
+        terminal.send(b"\r")
+        terminal.wait(lambda: "已开始新会话" in terminal.text)
+        terminal.raw = bytearray()
+        terminal.paste("/copy")
+        terminal.send(b"\r")
+        terminal.wait(lambda: "还没有可复制的回答" in terminal.text)
+        assert b"\x1b]52;" not in terminal.raw, "new session copied the previous session's answer"
         terminal.quit()
         (OUT / "result.json").write_text(json.dumps({"result": "PASS", "fixture": "loopback SSE, no real model",
             "requests": len(REQUESTS), "checks": ["live reasoning tail", "activity says thinking",
             "tool call folded to one line", "reasoning folded", "Ctrl+O expands and collapses",
-            "F6 selection mode toggles", "/copy emits OSC 52 with the last answer"]}, ensure_ascii=False, indent=2))
+            "F6 selection mode toggles", "/copy emits OSC 52 with the last answer",
+            "new session cannot copy a previous answer"]}, ensure_ascii=False, indent=2))
         print(f"PASS: folding/reasoning/copy PTY acceptance, {len(REQUESTS)} fixture requests; evidence: {OUT}")
     except Exception:
         if terminal is not None:
