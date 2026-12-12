@@ -34,7 +34,9 @@ impl Accumulator {
         if let Some(role) = delta["role"].as_str() {
             ensure!(role == "assistant", "流式消息不是 assistant");
         }
-        if let Some(text) = delta["content"].as_str() {
+        // Some providers (e.g. Qwen) send `"content": ""` in every reasoning chunk.
+        // An empty fragment is not the start of the answer: do not report it.
+        if let Some(text) = delta["content"].as_str().filter(|t| !t.is_empty()) {
             self.content.push_str(text);
             emit(StreamDelta::Text(text));
         }
@@ -70,7 +72,7 @@ impl Accumulator {
                     continue;
                 }
                 if let ("reasoning_content" | "reasoning", Some(text)) =
-                    (key.as_str(), value.as_str())
+                    (key.as_str(), value.as_str().filter(|t| !t.is_empty()))
                 {
                     emit(StreamDelta::Reasoning(text));
                 }
@@ -240,7 +242,9 @@ mod tests {
         let mut a = Accumulator::default();
         for data in [
             r#"{"choices":[{"delta":{"role":"assistant","reasoning_content":"先看"}}]}"#,
-            r#"{"choices":[{"delta":{"reasoning_content":"文件"}}]}"#,
+            // Qwen style: an empty answer fragment rides along with each reasoning chunk.
+            r#"{"choices":[{"delta":{"content":"","reasoning_content":"文件"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"","reasoning_content":""}}]}"#,
             r#"{"choices":[{"delta":{"content":"答案"},"finish_reason":"stop"}]}"#,
             "[DONE]",
         ] {

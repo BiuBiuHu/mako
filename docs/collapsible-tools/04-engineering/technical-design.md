@@ -43,6 +43,7 @@ OpenAI 兼容流把思考内容放在 `delta.reasoning_content`（部分厂商�
 
 ### 为什么这样做
 
+- Qwen（DashScope 兼容模式）在每个思考片段里都带一个 `"content": ""`。如果把空字符串当作“正文开始”，思考会在每个片段处被切断、折叠成几十条“思考 · 3 字”。SDK 不转发空的正文/思考片段；TUI 只在出现非空白正文时才结束思考块，两层都防住。`scripts/acceptance_qwen_reasoning.py` 用仿 Qwen 的 SSE 流（细碎思考片段、空 content、`reasoning_content: null` 切换、分片的工具参数、`choices: []` 的 usage 块）在真实 PTY 里验证：思考始终只有一块，字数与发送的一致，会话里保存的思考全文可回放。
 - 不改 `complete_with_progress` 的签名：它是公开 trait 方法，直接改会破坏下游实现。新增带默认实现的方法可以向后兼容。
 - 实时只显示末尾几行：长思考可能有几千字，全部展开会把正文挤出屏幕；Ctrl+O 可以看全部。
 - 思考内容不写进会话的可见历史（`/history`、导出）：它本来就只在 `extra` 里供同一厂商回放，切换模型时会被清除，这一点不变。
