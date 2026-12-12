@@ -1,6 +1,6 @@
 # 0.5.0 发布自审
 
-范围：main 48aac2d...9fde361e7ad857891fc35745542c70849bff9d4d，Code PR #18。主 Agent 自审，无外部评审结论。
+范围：main 48aac2d...4f89ff4d75d60cbe692ea1c7a428ee25fea41684，Code PR #18。主 Agent 自审，无外部评审结论。
 
 - SDK 添加默认实现的 complete_streaming，原 provider 可继续只提供正文；Reasoning 与 Text 分离，思考字段仍保留在 provider extra 供同厂商回放。
 - Runtime 将 reasoning_delta 作为进度事件，不伪造用户输入，不改变工具权限、请求格式或会话存储。

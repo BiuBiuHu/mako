@@ -35,4 +35,4 @@
 
 候选/source、PR merge、官网 commit、草稿资产摘要、production Release/Pages、测试报告、完整门禁和归位证据随实际执行回填。当前未公开 0.5.0。
 
-冻结 CLI source：9fde361e7ad857891fc35745542c70849bff9d4d，原始用户功能 ff8729c，发布版本与边界修复已包含；官网候选 c5e250db85306ffa29eb0ac2c5c0d3fc47b103a0。同一授权内的必要修复已自审并加入回归，范围仍为原功能的正式发布。
+冻结 CLI source：4f89ff4d75d60cbe692ea1c7a428ee25fea41684，原始用户功能 ff8729c，发布版本与边界修复已包含；官网候选 c5e250db85306ffa29eb0ac2c5c0d3fc47b103a0。同一授权内的必要修复已自审并加入回归，范围仍为原功能的正式发布。
