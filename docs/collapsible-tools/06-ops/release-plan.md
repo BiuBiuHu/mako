@@ -36,3 +36,10 @@
 候选/source、PR merge、官网 commit、草稿资产摘要、production Release/Pages、测试报告、完整门禁和归位证据随实际执行回填。当前未公开 0.5.0。
 
 冻结 CLI source：4f89ff4d75d60cbe692ea1c7a428ee25fea41684，原始用户功能 ff8729c，发布版本与边界修复已包含；官网候选 c5e250db85306ffa29eb0ac2c5c0d3fc47b103a0。同一授权内的必要修复已自审并加入回归，范围仍为原功能的正式发布。
+
+
+## 草稿验收与主干映射
+
+实际冻结构建来源 984824f0a847b31e4f9152b1886e5699892600db（以 manifest 为准；前述 4f89ff4 仅为中间修正，正式构建包含其后文档提交）。Code PR #18 merge bd3e7949c6180665e81c5376d1048a9d2cebb1fe。候选为远端 main 祖先，Cargo、apps、crates、install.sh 逐树相同；其后仅验收脚本调整底栏等待文案。9 组 PTY、141 项测试、P0 和恢复会话探针通过；草稿五资产实际下载、校验、隔离安装、folding 与 P0 均通过。测试报告见 ../05-testing/test-report.md。
+
+官网候选 c5e250db85306ffa29eb0ac2c5c0d3fc47b103a0，仅在既有 gh-pages 发布分支维护，无托管迁移。主 Agent 自审通过，本次生产授权沿用用户发布 ff8729c 功能的指令。
