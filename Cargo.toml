@@ -4,15 +4,15 @@ default-members = ["apps/mako"]
 resolver = "2"
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
 
 [workspace.dependencies]
-mako-sdk = { path = "crates/mako-sdk", version = "0.4.0" }
-mako-runtime = { path = "crates/mako-runtime", version = "0.4.0" }
-mako-tui = { path = "crates/mako-tui", version = "0.4.0" }
+mako-sdk = { path = "crates/mako-sdk", version = "0.4.1" }
+mako-runtime = { path = "crates/mako-runtime", version = "0.4.1" }
+mako-tui = { path = "crates/mako-tui", version = "0.4.1" }
 anyhow = "1"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }

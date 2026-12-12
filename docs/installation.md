@@ -19,7 +19,7 @@ curl --proto '=https' --tlsv1.2 -fsSL \
 
 ```sh
 mkdir -p "$HOME/.local/bin"
-tar -xzf "$HOME/Downloads/mako-0.4.0-aarch64-apple-darwin.tar.gz" \
+tar -xzf "$HOME/Downloads/mako-0.4.1-aarch64-apple-darwin.tar.gz" \
   -C "$HOME/.local/bin" mako
 "$HOME/.local/bin/mako"
 ```
@@ -44,7 +44,7 @@ mako tui --workspace /path/to/project
 mako --version
 mako update --check   # 仅显示本地和发布版本
 mako update           # 校验并升级当前二进制，无需编译
-mako update --version 0.4.0 --force  # 固定版本/重装/显式回滚
+mako update --version 0.4.1 --force  # 固定版本/重装/显式回滚
 ```
 
 更新不会删除会话、模型偏好或系统凭证。下载失败、摘要不符、目标不支持、版本无法启动时保留当前程序。当前版本相同不会重复下载，低版本需要 `--force`。不要从源码构建目录使用 update，建议更新安装目录中的副本；包管理器安装的程序应由对应管理器更新。安装器可重复运行以更新。
@@ -53,7 +53,7 @@ macOS 默认安装到 `~/.local/bin`；缺少 PATH 时为 zsh/bash/其它 shell 
 
 ```sh
 MAKO_INSTALL_DIR="$HOME/tools/bin" sh install.sh
-MAKO_VERSION=0.4.0 MAKO_NO_MODIFY_PATH=1 sh install.sh
+MAKO_VERSION=0.4.1 MAKO_NO_MODIFY_PATH=1 sh install.sh
 ```
 
 ## 平台与依赖
