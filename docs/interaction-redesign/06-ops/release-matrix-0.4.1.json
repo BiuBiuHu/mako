@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 1,
+  "environment": "production",
+  "status": "preview-verified",
+  "candidateCommit": "2488cecee938372e77239b1ef0536a6e94cd361f",
+  "userVisibleChange": true,
+  "behaviorId": "mako-0.4.1-interaction-p0",
+  "inventory": "docs/interaction-redesign/06-ops/release-entry-inventory-0.4.1.json",
+  "impactEvidence": [
+    "docs/interaction-redesign/06-ops/release-plan-0.4.1.md"
+  ],
+  "approval": {
+    "status": "approved",
+    "source": "user",
+    "candidateCommit": "2488cecee938372e77239b1ef0536a6e94cd361f",
+    "environment": "production",
+    "evidence": [
+      "docs/interaction-redesign/06-ops/release-plan-0.4.1.md"
+    ]
+  },
+  "systems": [
+    {
+      "id": "web",
+      "decision": "unchanged",
+      "reason": "仓库无 Web 应用；官网为静态介绍下载页",
+      "evidence": [
+        "docs/interaction-redesign/06-ops/release-plan-0.4.1.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": [
+          "docs/interaction-redesign/05-testing/test-report-0.4.1.md"
+        ]
+      }
+    },
+    {
+      "id": "desktop",
+      "decision": "publish",
+      "reason": "macOS 终端客户端含 CLI/SDK/Runtime/TUI，发布本次修复",
+      "evidence": [
+        "docs/interaction-redesign/06-ops/release-plan-0.4.1.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": [
+          "docs/interaction-redesign/05-testing/test-report-0.4.1.md"
+        ]
+      },
+      "repository": "https://github.com/BiuBiuHu/mako",
+      "sourceCommit": "2488cecee938372e77239b1ef0536a6e94cd361f",
+      "version": "0.4.1",
+      "entrypoint": "https://github.com/BiuBiuHu/mako/releases/tag/v0.4.1",
+      "rollbackEvidence": [
+        "docs/interaction-redesign/06-ops/release-plan-0.4.1.md"
+      ],
+      "regression": {
+        "status": "pending",
+        "evidence": [
+          "docs/interaction-redesign/05-testing/test-report-0.4.1.md"
+        ]
+      }
+    },
+    {
+      "id": "mobile",
+      "decision": "unchanged",
+      "reason": "仓库无移动 App 或商店发行入口",
+      "evidence": [
+        "docs/interaction-redesign/06-ops/release-plan-0.4.1.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": [
+          "docs/interaction-redesign/05-testing/test-report-0.4.1.md"
+        ]
+      }
+    },
+    {
+      "id": "website",
+      "decision": "publish",
+      "reason": "官网固定版本链接与安装脚本同步 0.4.1",
+      "evidence": [
+        "docs/interaction-redesign/06-ops/release-plan-0.4.1.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": [
+          "docs/interaction-redesign/05-testing/test-report-0.4.1.md"
+        ]
+      },
+      "repository": "https://github.com/BiuBiuHu/mako",
+      "sourceCommit": "ccb75ac9a3c58cf74eeac7b8fa60958bb9ba7758",
+      "version": "0.4.1",
+      "entrypoint": "https://biubiuhu.github.io/mako/",
+      "rollbackEvidence": [
+        "docs/interaction-redesign/06-ops/release-plan-0.4.1.md"
+      ],
+      "regression": {
+        "status": "pending",
+        "evidence": [
+          "docs/interaction-redesign/05-testing/test-report-0.4.1.md"
+        ]
+      }
+    },
+    {
+      "id": "gui",
+      "decision": "unchanged",
+      "reason": "apps/mako-gui/README.md 明确尚未实现 GUI",
+      "evidence": [
+        "docs/interaction-redesign/06-ops/release-plan-0.4.1.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": [
+          "docs/interaction-redesign/05-testing/test-report-0.4.1.md"
+        ]
+      }
+    },
+    {
+      "id": "providers",
+      "decision": "unchanged",
+      "reason": "仅用户配置的模型服务；供应商无部署与配置变化，无数据库或认证服务",
+      "evidence": [
+        "docs/interaction-redesign/06-ops/release-plan-0.4.1.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": [
+          "docs/interaction-redesign/05-testing/test-report-0.4.1.md"
+        ]
+      }
+    }
+  ],
+  "checks": {
+    "preview": {
+      "status": "passed",
+      "evidence": [
+        "docs/interaction-redesign/05-testing/test-report-0.4.1.md"
+      ]
+    },
+    "codeReview": {
+      "status": "passed",
+      "evidence": [
+        "docs/interaction-redesign/04-engineering/code-review.md"
+      ]
+    },
+    "defaultBranch": {
+      "status": "passed",
+      "evidence": [
+        "docs/interaction-redesign/06-ops/release-plan-0.4.1.md"
+      ]
+    }
+  }
+}
