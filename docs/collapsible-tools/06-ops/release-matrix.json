@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "environment": "production",
-  "status": "worktrees-cleaned",
+  "status": "complete",
   "candidateCommit": "984824f0a847b31e4f9152b1886e5699892600db",
   "userVisibleChange": true,
   "behaviorId": "mako-0.5.0-folding-reasoning-copy",

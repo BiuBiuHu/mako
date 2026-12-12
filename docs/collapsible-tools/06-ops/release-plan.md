@@ -50,3 +50,8 @@
 v0.5.0 于 2026-12-12T16:30:45Z 公开，资产 source 984824f0a847b31e4f9152b1886e5699892600db 与主干 merge bd3e7949c6180665e81c5376d1048a9d2cebb1fe 映射一致；官网 built c5e250db85306ffa29eb0ac2c5c0d3fc47b103a0。实际匿名下载、tar 解压运行、官网安装、0.4.1 原生升级与 0.5.0 强制重装通过，所有安装字节与 manifest 一致。正式程序 folding/P0/resume 和启动/审批/工作台 PTY 通过。
 
 2026-12-12T16:34:28.170586+00:00 主动观察，官网部署后超过 199 秒，Release/tag/资产 ID 与摘要、Pages source、首页/安装器/manifest 无漂移。Release PR #19 承载证据，完整门禁通过后归并，再同步 main。未扩大到其它需求分支。
+
+
+## 完整门禁结果
+
+带 --release-matrix 的 check_release_integrity.sh --stage complete 已退出 0，passed=true、completionAllowed=true。发布矩阵和回归/观察/来源/工作树证据全部通过，状态 complete。Release PR #19 归并后在同步的 main 上再次检查，并恢复本地 info/exclude；最终仅保留原有三个用户 HTML 未跟踪文件。原始完成回执 work/release-0.5.0/completion-gate.json，最终归位回执 final-reconciliation.json。
