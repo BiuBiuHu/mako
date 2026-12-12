@@ -1,12 +1,12 @@
 #!/bin/sh
 # Official website installer; same verified release binary, no Rust/Cargo/Python.
 set -eu
-MAKO_VERSION=${MAKO_VERSION:-${HAN_AGENT_VERSION:-0.4.0}}
+MAKO_VERSION=${MAKO_VERSION:-${HAN_AGENT_VERSION:-0.4.1}}
 MAKO_INSTALL_DIR=${MAKO_INSTALL_DIR:-${HAN_AGENT_INSTALL_DIR:-"$HOME/.local/bin"}}
 download_origin=https://github.com/BiuBiuHu/mako/releases/download
 fail() { echo "安装失败：$*" >&2; exit 1; }
 release_tag=v${MAKO_VERSION#v}
-printf '%s\n' "$release_tag" | LC_ALL=C grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail '版本须为 0.4.0 形式'
+printf '%s\n' "$release_tag" | LC_ALL=C grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail '版本须为 0.4.1 形式'
 case "$(uname -s)/$(uname -m)" in
   Darwin/arm64) target=aarch64-apple-darwin ;;
   *) fail '当前发行版仅支持 macOS Apple Silicon；请在原生 arm64 终端中安装' ;;
