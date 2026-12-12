@@ -40,3 +40,29 @@
 ## 发布核销
 
 当前状态：candidate-frozen；后续实际草稿、PR merge SHA、公开时间、Pages 源提交、回归和门禁结果回填本文件及测试报告。
+
+
+## 草稿通过与主干归并
+
+133 项测试和 8 组 PTY（含系统钥匙串）通过；实际草稿安装和 P0 探针通过。PR #15 已 merge：9ac10198d80c0742a82b9a9e6a07525812751d5e。候选 2488cecee938372e77239b1ef0536a6e94cd361f 为远端 main 祖先，`git diff` 核对 Cargo、apps、crates、scripts、install.sh 与 merge commit 无差异，属于同一已验证构建映射，无需替换资产。官网候选 ccb75ac9a3c58cf74eeac7b8fa60958bb9ba7758 从 gh-pages bbf012c 派生，未公开；官网仍使用既有独立发布分支 gh-pages，未改变托管方式。
+
+发布输入：五个草稿资产与本地 dist/release-0.4.1 摘要一致。生产批准沿用用户本次发布及合并指令，范围和候选运行代码无变化；测试报告见 ../05-testing/test-report-0.4.1.md。
+
+
+## 生产路径验证
+
+v0.4.1 于 2026-12-12T09:22:28Z 正式发布，五资产未重建、未替换。实际匿名下载、官网一键安装、压缩包解压运行、旧版原生升级与强制重装均通过；安装字节与 manifest 一致。正式程序启动/审批/工作台和 P0 探针通过。官网 Pages built source ccb75ac9a3c58cf74eeac7b8fa60958bb9ba7758，线上三份文档与源码相同。Release PR https://github.com/BiuBiuHu/mako/pull/17 保持 open，待观察和完整门禁。
+
+发布前完整门禁 preflight 已退出 0，报告 work/release-0.4.1/preflight.json。Web/移动/独立 GUI 无交付实体；模型服务和数据库不部署。
+
+
+## 观察核销
+
+2026-12-12T09:25:13.339727+00:00，官网部署后 139 秒再次主动复核，公开入口、源码映射、Release/tag/五资产和 Pages 内容无漂移；旧版升级与新版本重装通过。数据检查不适用（无服务端/DB），受控客户端使用真实下载资产与本地模型 fixture，测试副作用仅在隔离目录。未调用真实付费模型。
+
+最终核销文件：release-matrix-0.4.1.json、artifact-evidence-0.4.1.json、observation-0.4.1.json、reconciliation-0.4.1.md。发布记录合并后回到 main，保留原始三个用户 HTML。
+
+
+## 完整门禁结果
+
+带 --release-matrix 的 check_release_integrity.sh --stage complete 已退出 0，报告 passed=true、completionAllowed=true；本次完整矩阵证据通过，状态 complete。发布记录 PR #17 随后归并并同步 main，再在最终 main 上复验同一完整门禁。原始报告：work/release-0.4.1/completion-gate.json。

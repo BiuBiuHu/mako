@@ -1,0 +1,16 @@
+{
+  "observedAt": "2026-12-12T09:25:13.339727+00:00",
+  "secondsAfterPagesBuild": 139.339727,
+  "publishedAt": "2026-12-12T09:22:28Z",
+  "releaseTag": "v0.4.1",
+  "sourceCommit": "2488cecee938372e77239b1ef0536a6e94cd361f",
+  "pagesCommit": "ccb75ac9a3c58cf74eeac7b8fa60958bb9ba7758",
+  "checks": [
+    "release/tag/asset IDs and digests unchanged",
+    "Pages built commit unchanged",
+    "homepage/installer/manifest bytes unchanged",
+    "live updater sees current 0.4.1",
+    "published binary P0 and startup/approval/workbench PTY passed"
+  ],
+  "result": "passed"
+}
