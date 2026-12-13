@@ -7,3 +7,7 @@
 回退可执行 mako update --version 0.6.0 --force。官网可用新提交恢复 1bc2480 的下载入口，保留历史标签和已发布包。旧版不具备新图片和 MCP 能力，回退前保留会话及图片。
 
 候选 60154aa5ce24d528af77cb2ff66148909eb0a1d2，官网 491bd62aaed0e712c9de527aaa8ec7806200ca87。
+
+## 公开结果
+
+GitHub Release v0.7.0 与 gh-pages 已发布。2026-12-13T09:02:45.768964+00:00 观察结束，下载、安装、升级、页面来源及版本复核通过。详见 artifact-evidence.json 和 observation.json。
