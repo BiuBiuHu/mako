@@ -36,6 +36,12 @@ impl Inner {
         {
             state.snapshot.context = Some(Arc::new(usage.clone()));
         }
+        if let RuntimeEvent::Progress {
+            event: ProgressEvent::CodeModeChanged { enabled },
+        } = &event
+        {
+            state.snapshot.code_mode = *enabled;
+        }
         state.snapshot.phase = match &event {
             RuntimeEvent::Progress {
                 event: ProgressEvent::StepStarted { .. },
@@ -121,6 +127,7 @@ impl RuntimeHandle {
             provider: agent.session.provider.clone(),
             model: agent.session.model.clone(),
             supports_images: agent.supports_images(),
+            code_mode: agent.code_mode(),
             context: agent.context_usage().ok().map(Arc::new),
             ..RuntimeSnapshot::default()
         };

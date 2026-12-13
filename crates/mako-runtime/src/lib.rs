@@ -7,7 +7,9 @@ mod history;
 pub use history::SessionSummary;
 pub mod session;
 
-pub use agent::{Agent, Cancelled, CompactionReport, ContextUsage, RunResult, ToolResultSize};
+pub use agent::{
+    Agent, CODE_CALL_MARK, Cancelled, CompactionReport, ContextUsage, RunResult, ToolResultSize,
+};
 pub use approvals::{ApprovalDecision, ApprovalRequest};
 pub use control::RuntimeHandle;
 pub use events::{

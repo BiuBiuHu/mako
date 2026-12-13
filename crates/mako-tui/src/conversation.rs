@@ -80,6 +80,11 @@ impl ToolEntry {
             .as_deref()
             .or_else(|| args["pattern"].as_str())
             .or_else(|| args["path"].as_str())
+            .or_else(|| {
+                args["code"]
+                    .as_str()
+                    .and_then(|code| code.lines().map(str::trim).find(|l| !l.is_empty()))
+            })
             .map(|text| short(text, 80))
             .unwrap_or_default();
         Self {
@@ -126,7 +131,14 @@ impl ToolEntry {
             ToolStatus::Failed => ("✗", Color::Red),
         };
         let quiet = Style::default().fg(Color::DarkGray);
+        // Tools called from a Code Mode script sit under their execute_code row.
+        let indent = if self.call_id.contains(mako_runtime::CODE_CALL_MARK) {
+            "  ↳ "
+        } else {
+            ""
+        };
         let mut spans = vec![
+            Span::styled(indent, quiet),
             Span::styled(if expanded { "▾ " } else { "▸ " }, quiet),
             Span::styled(format!("{mark} "), Style::default().fg(color)),
             Span::styled(

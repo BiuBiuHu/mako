@@ -1,9 +1,11 @@
+mod code_mode;
 mod compaction;
 mod extensions;
 mod init;
 mod planning;
 mod steering;
 mod usage;
+pub use code_mode::NESTED_MARK as CODE_CALL_MARK;
 pub use compaction::CompactionReport;
 use std::sync::Arc;
 use std::{
@@ -41,6 +43,8 @@ pub struct Agent {
     last_prompt: Option<(usize, usize)>,
     /// Read-only planning; runtime state only, never persisted.
     plan_mode: bool,
+    /// Code Mode (`execute_code`); runtime state only. See docs/code-mode.
+    code_mode: bool,
     /// Shared with RuntimeHandle so messages can be queued while a run holds the agent.
     steering: Steering,
     /// Images for the next submitted user message; see docs/image-input.
@@ -163,6 +167,7 @@ impl Agent {
             max_context_tokens: mako_sdk::config::DEFAULT_MAX_CONTEXT_TOKENS,
             last_prompt: None,
             plan_mode: false,
+            code_mode: false,
             steering: Steering::default(),
             pending_images: Vec::new(),
         }
@@ -225,6 +230,16 @@ impl Agent {
             definitions.retain(|v| {
                 !self.blocked_by_plan_mode(v["function"]["name"].as_str().unwrap_or_default())
             });
+        }
+        if self.code_mode_active() {
+            // MCP tools are discovered and called from scripts instead.
+            definitions.retain(|v| {
+                !v["function"]["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("mcp__")
+            });
+            definitions.push(self.code_definition());
         }
         if self.depth == 0 {
             definitions.extend(self.planning_definitions());
@@ -565,54 +580,9 @@ impl Agent {
                     });
                     continue;
                 }
-                let allowed = self
-                    .allowed_tools
-                    .as_ref()
-                    .is_none_or(|a| a.contains(&name));
                 let extension = matches!(name.as_str(), "activate_skill" | "run_subagent");
-                let change = if allowed && self.approvals.is_some() && !cancellation.is_cancelled()
-                {
-                    self.tools.prepare_change(&name, &call.function.arguments)
-                } else {
-                    Ok(None)
-                };
-                let approved = if !allowed {
-                    false
-                } else if let (Some(approvals), Some(permission)) =
-                    (&self.approvals, self.tools.required_permission(&name))
-                {
-                    if cancellation.is_cancelled() {
-                        false
-                    } else {
-                        approvals
-                            .request(
-                                &call,
-                                (
-                                    self.tools.root(),
-                                    change
-                                        .as_ref()
-                                        .ok()
-                                        .and_then(|c| c.as_ref())
-                                        .and_then(|c| c.previous()),
-                                ),
-                                permission,
-                                cancellation,
-                                emit,
-                                self.actor.as_deref(),
-                            )
-                            .await
-                    }
-                } else {
-                    true
-                };
                 let result = if cancellation.is_cancelled() {
                     cancelled_tool_result()
-                } else if !allowed {
-                    json!({"ok":false,"error":"工具不在此子代理的 tools 白名单中"})
-                } else if !approved {
-                    json!({"ok":false,"denied":true,"error":"用户拒绝了此操作；不要重试或通过其他工具绕过拒绝。"})
-                } else if let Err(error) = &change {
-                    json!({"ok":false,"error":format!("{error:#}")})
                 } else if extension && self.depth == 0 {
                     let result: Result<Value> = async {
                         let args: Value = serde_json::from_str(&call.function.arguments)?;
@@ -638,19 +608,10 @@ impl Agent {
                         Ok(value) => json!({"ok":true,"result":value}),
                         Err(error) => json!({"ok":false,"error":format!("{error:#}")}),
                     }
+                } else if name == code_mode::CODE_TOOL && self.code_mode_active() {
+                    self.run_code(&call, cancellation, emit).await
                 } else {
-                    emit(ProgressEvent::ToolStarted {
-                        arguments: call.function.arguments.clone(),
-                        call_id: call_id.clone(),
-                        name: name.clone(),
-                    });
-                    tokio::select! {
-                        biased;
-                        _ = cancellation.cancelled() => cancelled_tool_result(),
-                        result = async {
-                            self.execute_reviewed(&name, &call.function.arguments,change.ok().flatten()).await
-                        } => result,
-                    }
+                    self.execute_tool_call(&call, cancellation, emit).await
                 };
                 self.session
                     .messages
@@ -716,6 +677,78 @@ impl Agent {
 }
 
 impl Agent {
+    /// One tool call with whitelist, approval, undo record and progress events;
+    /// shared by direct model calls and calls made from Code Mode scripts.
+    pub(crate) async fn execute_tool_call(
+        &self,
+        call: &mako_sdk::provider::ToolCall,
+        cancellation: &CancellationToken,
+        emit: &(dyn Fn(ProgressEvent) + Send + Sync),
+    ) -> Value {
+        let name = call.function.name.clone();
+        let call_id = call.id.clone();
+        let allowed = self
+            .allowed_tools
+            .as_ref()
+            .is_none_or(|a| a.contains(&name));
+        let change = if allowed && self.approvals.is_some() && !cancellation.is_cancelled() {
+            self.tools.prepare_change(&name, &call.function.arguments)
+        } else {
+            Ok(None)
+        };
+        let approved = if !allowed {
+            false
+        } else if let (Some(approvals), Some(permission)) =
+            (&self.approvals, self.tools.required_permission(&name))
+        {
+            if cancellation.is_cancelled() {
+                false
+            } else {
+                approvals
+                    .request(
+                        call,
+                        (
+                            self.tools.root(),
+                            change
+                                .as_ref()
+                                .ok()
+                                .and_then(|c| c.as_ref())
+                                .and_then(|c| c.previous()),
+                        ),
+                        permission,
+                        cancellation,
+                        emit,
+                        self.actor.as_deref(),
+                    )
+                    .await
+            }
+        } else {
+            true
+        };
+        if cancellation.is_cancelled() {
+            cancelled_tool_result()
+        } else if !allowed {
+            json!({"ok":false,"error":"工具不在此子代理的 tools 白名单中"})
+        } else if !approved {
+            json!({"ok":false,"denied":true,"error":"用户拒绝了此操作；不要重试或通过其他工具绕过拒绝。"})
+        } else if let Err(error) = &change {
+            json!({"ok":false,"error":format!("{error:#}")})
+        } else {
+            emit(ProgressEvent::ToolStarted {
+                arguments: call.function.arguments.clone(),
+                call_id: call_id.clone(),
+                name: name.clone(),
+            });
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => cancelled_tool_result(),
+                result = async {
+                    self.execute_reviewed(&name, &call.function.arguments,change.ok().flatten()).await
+                } => result,
+            }
+        }
+    }
+
     fn view_image(&self, arguments: &str, viewed: &mut Vec<mako_sdk::ImageRef>) -> Value {
         if viewed.len() >= mako_sdk::image::MAX_IMAGES_PER_MESSAGE {
             return json!({"ok":false,"error":format!("一轮最多查看 {} 张图片", mako_sdk::image::MAX_IMAGES_PER_MESSAGE)});

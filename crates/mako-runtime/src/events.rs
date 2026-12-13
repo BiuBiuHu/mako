@@ -54,6 +54,10 @@ pub enum ProgressEvent {
     PlanModeChanged {
         enabled: bool,
     },
+    /// Code Mode (`execute_code`) was switched on or off.
+    CodeModeChanged {
+        enabled: bool,
+    },
     /// Plan mode produced a plan; the turn has ended and waits for /approve.
     PlanProposed {
         plan: String,
@@ -135,6 +139,9 @@ pub struct RuntimeSnapshot {
     /// The current model accepts image attachments.
     #[serde(default)]
     pub supports_images: bool,
+    /// Code Mode (`execute_code`) is on.
+    #[serde(default)]
+    pub code_mode: bool,
     pub status: RuntimeStatus,
     pub run_id: u64,
     pub sequence: u64,
@@ -159,6 +166,7 @@ impl Default for RuntimeSnapshot {
             pending_approval: None,
             provider: String::new(),
             supports_images: false,
+            code_mode: false,
             model: String::new(),
             status: RuntimeStatus::Idle,
             run_id: 0,
