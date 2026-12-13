@@ -221,6 +221,14 @@ impl View {
         };
     }
 
+    fn show_new_session(&mut self, sequence: u64) {
+        self.reset_conversation(sequence);
+        push(
+            &mut self.messages,
+            "已创建新会话，交互授权已重置，旧会话已保留。".into(),
+        );
+    }
+
     fn event(&mut self, event: EventEnvelope) {
         if event.sequence <= self.last_sequence {
             return;
@@ -236,14 +244,7 @@ impl View {
         }
         match event.event {
             RuntimeEvent::Notice { message } => push(&mut self.messages, message),
-            RuntimeEvent::SessionReset => {
-                self.reset_conversation(self.last_sequence);
-                self.popup = Some("已创建新会话，交互授权已重置，旧会话文件已保留。".into());
-                push(
-                    &mut self.messages,
-                    "已开始新会话；旧会话文件保持不变。".into(),
-                );
-            }
+            RuntimeEvent::SessionReset => self.show_new_session(self.last_sequence),
             RuntimeEvent::ModelChanged { provider, model } => push(
                 &mut self.messages,
                 format!("已切换模型：{provider}/{model}；保留对话上下文。"),
@@ -1163,6 +1164,14 @@ where
                                             let name = text.split_whitespace().next().unwrap_or(text);
                                             view.editor.error = Some(format!("{name} 要等当前任务结束后才能用；Esc / Ctrl+C 可取消当前任务。草稿已保留"));
                                         },
+                                        "/new"=>{
+                                            // Apply the reset before reading another key. The queued
+                                            // SessionReset has this same sequence and will be ignored.
+                                            match runtime.new_session() {
+                                                Ok(())=>view.show_new_session(runtime.snapshot().sequence),
+                                                Err(error)=>view.editor.error=Some(format!("创建会话失败：{error:#}")),
+                                            }
+                                        },
                                         "/undo"=>{
                                             view.editor.clear();
                                             match runtime.undo_file(false) {
@@ -1306,6 +1315,15 @@ mod tests {
             event: RuntimeEvent::SessionReset,
         });
         assert!(view.last_answer.is_none());
+        assert!(view.popup.is_none() && view.editor.is_empty());
+        view.insert("下一条任务");
+        view.event(EventEnvelope {
+            sequence: 2,
+            run_id: 1,
+            event: RuntimeEvent::SessionReset,
+        });
+        assert_eq!(view.editor.text(), "下一条任务");
+        assert_eq!(view.messages.len(), 1);
         assert!(view.details.is_empty() && !view.paused && !view.plan_mode);
         assert_eq!(view.tool_scroll, 0);
     }

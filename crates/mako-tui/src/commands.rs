@@ -69,10 +69,6 @@ pub async fn execute(runtime: &RuntimeHandle, prompt: &str) -> Result<String> {
                 s.endpoint
             ))
         }
-        "/new" => {
-            runtime.new_session()?;
-            Ok("已创建新会话；旧会话已保留。".into())
-        }
         "/reload" => {
             runtime.reload_project()?;
             Ok("项目配置已重新加载。使用 /project 查看来源和诊断。".into())

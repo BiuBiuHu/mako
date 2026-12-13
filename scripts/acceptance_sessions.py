@@ -72,9 +72,14 @@ api_key_env="MAKO_LOCAL_FIXTURE"
         t.send(b"y")
         see("已撤销")
         assert old.read_text() == "OLD_CONTENT\n"
-        submit("/new")
+        # Type immediately after Enter, without waiting for a redraw or pressing Esc.
+        t.send(b"/new\rnext-draft")
         see("已创建新会话")
-        t.send(b"\x1b")
+        see("Enter 发送")
+        assert "详情 · Esc 关闭" not in t.text and t.text.count("已创建新会话") == 1
+        assert "next-draft" in "\n".join(t.rows[-7:])
+        t.snapshot("new-session-ready")
+        t.send(b"\x15")
         t.send(b"\x1b[15~")
         see("详情")
         assert "PREVIOUS_OUTPUT" not in t.text

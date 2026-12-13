@@ -134,8 +134,7 @@ api_key_env = "MAKO_FOLDING_FIXTURE_KEY"
         terminal.paste("/new")
         terminal.send(b"\r")
         terminal.wait(lambda: "已创建新会话" in terminal.text)
-        terminal.send(b"\x1b")  # Close the command-result detail overlay.
-        terminal.wait(lambda: "已开始新会话" in terminal.text)
+        assert "Enter 发送" in terminal.text and "详情 · Esc 关闭" not in terminal.text
         terminal.raw = bytearray()
         terminal.paste("/copy")
         terminal.send(b"\r")
