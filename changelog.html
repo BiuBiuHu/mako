@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>更新日志 · Mako</title>
+  <meta name="description" content="了解 Mako 每次正式发布的新功能、改进和修复，查看对应版本的下载和使用说明。">
+  <link rel="canonical" href="https://biubiuhu.github.io/mako/changelog.html">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css?v=0.7.0">
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap">
+  <a class="brand" href="./" aria-label="Mako 首页"><img src="mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a>
+  <nav aria-label="主导航"><a href="./#features">功能</a><a href="./#workflow">工作方式</a><a href="./#start">安装</a><a class="log-link" href="changelog.html" aria-current="page">更新日志</a><a class="nav-cta" href="./#download">获取 Mako <span class="keycap">⌘</span></a></nav>
+</div></header>
+<main id="main" class="changes wrap">
+  <div class="changes-head">
+    <div><p>CHANGELOG</p><h1>更新日志<span>.</span></h1></div>
+    <a class="upgrade" href="./#start">终端升级 <code>mako update</code> ↗</a>
+  </div>
+  <div class="change-list">
+    <article id="v0.7.0">
+      <div class="change-meta"><a href="#v0.7.0">v0.7.0</a><span>最新版</span><time datetime="2026-12-13">2026.12.13</time></div>
+      <div><h2>看懂截图，连接 MCP 工具</h2>
+        <ul>
+          <li>把截图拖进终端、粘贴图片或输入 <code>/image 路径</code>，让视觉模型帮你排查问题。模型还可用 <code>view_image</code> 查看项目中的图片。</li>
+          <li>用 <code>/mcp</code> 查看本地与远程工具。项目服务器需先确认信任，调用外部工具时可查看参数并决定是否允许。</li>
+          <li>切换会话后，项目服务器需要重新确认。计划模式下禁用 MCP 工具。</li>
+        </ul>
+        <a class="more" href="release-notes.html">使用说明与下载 →</a>
+      </div>
+    </article>
+    <article id="v0.6.0">
+      <div class="change-meta"><a href="#v0.6.0">v0.6.0</a><time datetime="2026-12-13">2026.12.13</time></div>
+      <div><h2>恢复会话，撤销文件修改</h2>
+        <ul>
+          <li>用 <code>/resume</code> 继续历史会话。输入 <code>/new</code> 后可直接打字，旧会话仍保留。</li>
+          <li>覆盖文件前可查看差异。用 <code>/undo</code> 逐次撤销最近 10 次写入或编辑。</li>
+          <li>macOS 版本开始使用 Developer ID 签名并通过 Apple 公证。</li>
+        </ul>
+        <a class="more" href="https://github.com/BiuBiuHu/mako/releases/tag/v0.6.0">查看发布详情 ↗</a>
+      </div>
+    </article>
+    <article id="v0.5.1">
+      <div class="change-meta"><a href="#v0.5.1">v0.5.1</a><time datetime="2026-12-13">2026.12.13</time></div>
+      <div><h2>修复思考内容被拆成多段的问题</h2>
+        <p>兼容部分模型返回的空内容。连续的思考过程合并显示，展开后仍能查看完整内容。</p>
+        <a class="more" href="https://github.com/BiuBiuHu/mako/releases/tag/v0.5.1">查看发布详情 ↗</a>
+      </div>
+    </article>
+    <article id="v0.5.0">
+      <div class="change-meta"><a href="#v0.5.0">v0.5.0</a><time datetime="2026-12-13">2026.12.13</time></div>
+      <div><h2>折叠工具输出，复制回答</h2>
+        <p>工具调用默认收起。按 Ctrl+O 展开详情，按 F6 拖选文字，或用 <code>/copy</code> 复制最后一条回答。支持实时显示模型返回的思考过程。</p>
+        <a class="more" href="https://github.com/BiuBiuHu/mako/releases/tag/v0.5.0">查看发布详情 ↗</a>
+      </div>
+    </article>
+    <article id="v0.4.1">
+      <div class="change-meta"><a href="#v0.4.1">v0.4.1</a><time datetime="2026-12-12">2026.12.12</time></div>
+      <div><h2>长任务暂停后可以继续</h2>
+        <p>默认调用上限提高到 100 轮，暂停后按回车继续。修复以 $ 开头的消息被误识别、长回答超时和空回答问题。</p>
+        <a class="more" href="https://github.com/BiuBiuHu/mako/releases/tag/v0.4.1">查看发布详情 ↗</a>
+      </div>
+    </article>
+    <article id="v0.4.0">
+      <div class="change-meta"><a href="#v0.4.0">v0.4.0</a><time datetime="2026-12-11">2026.12.11</time></div>
+      <div><h2>正式更名为 Mako</h2>
+        <p>保留旧配置、会话和凭证。新增代码搜索、计划模式、上下文压缩与运行中补充要求，支持在终端中切换模型。</p>
+        <a class="more" href="https://github.com/BiuBiuHu/mako/releases/tag/v0.4.0">查看发布详情 ↗</a>
+      </div>
+    </article>
+  </div>
+  <footer><a href="./">← 返回首页</a><a href="#main">回到顶部 ↑</a></footer>
+</main>
+</body>
+</html>
