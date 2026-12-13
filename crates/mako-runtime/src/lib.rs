@@ -8,7 +8,7 @@ pub use history::SessionSummary;
 pub mod session;
 
 pub use agent::{
-    Agent, Cancelled, CompactionReport, ContextUsage, EventSink, MemberStatus, MemberView,
+    Agent, CODE_CALL_MARK, Cancelled, CompactionReport, ContextUsage, EventSink, MemberStatus, MemberView,
     RunResult, TeamSnapshot, TeamTask, ToolResultSize,
 };
 pub use approvals::{ApprovalDecision, ApprovalRequest};

@@ -19,6 +19,7 @@ impl Agent {
         system.push_str(&self.project.prompt()?);
         system.push_str(&self.planning_prompt());
         system.push_str(&self.team_prompt());
+        system.push_str(self.code_prompt());
         self.session.messages[0] = Message::text("system", system);
         Ok(())
     }
@@ -137,6 +138,7 @@ impl Agent {
             max_context_tokens: self.max_context_tokens,
             last_prompt: None,
             plan_mode: false,
+            code_mode: false,
             steering: Default::default(),
             pending_images: Vec::new(),
             base_system: system,

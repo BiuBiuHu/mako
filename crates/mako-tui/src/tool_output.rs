@@ -34,6 +34,8 @@ pub(crate) fn result_text(name: &str, value: &Value) -> (bool, String) {
                 .unwrap_or_default(),
             result["error"].as_str().unwrap_or("")
         )
+    } else if name == "execute_code" {
+        code_text(value)
     } else if !ok {
         value["error"].as_str().unwrap_or("操作失败").into()
     } else if matches!(name, "grep" | "glob") {
@@ -64,6 +66,32 @@ pub(crate) fn result_text(name: &str, value: &Value) -> (bool, String) {
         ),
     )
 }
+/// Code Mode: tool calls made, logs, then the returned value or the error.
+fn code_text(value: &Value) -> String {
+    let result = if value["ok"] == true {
+        &value["result"]
+    } else {
+        value
+    };
+    let calls = result["calls"].as_array().map_or(0, Vec::len);
+    let mut text = format!("脚本调用工具 {calls} 次");
+    if let Some(logs) = result["logs"].as_str().filter(|s| !s.is_empty()) {
+        text.push_str(&format!("\n\n```text\n{logs}\n```"));
+    }
+    if value["ok"] == true {
+        text.push_str(&format!(
+            "\n\n返回值：\n```json\n{}\n```",
+            serde_json::to_string_pretty(&result["value"]).unwrap_or_default()
+        ));
+    } else {
+        text.push_str(&format!(
+            "\n\n{}",
+            value["error"].as_str().unwrap_or("脚本执行失败")
+        ));
+    }
+    text
+}
+
 /// `path:line: text` for matches, one path per line for file lists.
 fn finder_text(result: &Value) -> String {
     let mut lines = Vec::new();

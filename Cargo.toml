@@ -29,6 +29,8 @@ ratatui = { version = "0.29", default-features = false, features = ["crossterm"]
 crossterm = { version = "0.28", features = ["event-stream"] }
 futures-util = "0.3"
 unicode-width = "0.2"
+# 0.12+ needs Rust 1.87; see docs/code-mode.
+rquickjs = "0.11"
 
 [profile.release]
 lto = "thin"

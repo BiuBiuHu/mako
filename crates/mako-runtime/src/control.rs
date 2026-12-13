@@ -48,6 +48,9 @@ impl Inner {
                     state.snapshot.team = None;
                 }
             }
+            RuntimeEvent::Progress {
+                event: ProgressEvent::CodeModeChanged { enabled },
+            } => state.snapshot.code_mode = *enabled,
             _ => {}
         }
         state.snapshot.phase = match &event {
@@ -135,6 +138,7 @@ impl RuntimeHandle {
             provider: agent.session.provider.clone(),
             model: agent.session.model.clone(),
             supports_images: agent.supports_images(),
+            code_mode: agent.code_mode(),
             context: agent.context_usage().ok().map(Arc::new),
             team_mode: agent.team_mode(),
             team: agent.team_snapshot().map(Arc::new),

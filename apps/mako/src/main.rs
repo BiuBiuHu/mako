@@ -100,6 +100,9 @@ struct RunOptions {
     /// 启动工作区 .mcp.json / .mako/mcp.json 中的 MCP 服务器（会在本机执行其中的命令）
     #[arg(long)]
     trust_project_mcp: bool,
+    /// 打开 Code Mode：模型写 JavaScript 批量调用工具和 MCP（交互中用 /code、/code off 切换）
+    #[arg(long)]
+    code_mode: bool,
     #[arg(long)]
     max_steps: Option<usize>,
     /// 保存会话；文件含提示词、文件内容和模型扩展字段
@@ -128,6 +131,7 @@ impl RunOptions {
             allow_shell: false,
             allow_mcp: false,
             trust_project_mcp: false,
+            code_mode: false,
             max_steps: None,
             session: None,
             resume: false,
@@ -203,6 +207,7 @@ fn build_agent(
     );
     agent.set_max_context_tokens(config.max_context_tokens);
     agent.set_team_mode(options.team);
+    agent.set_code_mode(options.code_mode);
     if let Some(path) = &options.session {
         agent.set_session(path, options.resume)?;
     }
@@ -339,7 +344,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                     "/exit" | "/quit" => break,
                     "/help" => {
                         eprintln!(
-                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/plan [任务] 计划模式，/approve 批准执行；/team [任务] 团队模式（/team status、/team off）；/init 生成项目指令；/context 上下文占用；/retry 从当前状态继续上一任务；/exit 退出。多行任务请用 run - 从 stdin 读取。"
+                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/plan [任务] 计划模式，/approve 批准执行；/team [任务] 团队模式（/team status、/team off）；/code 打开 Code Mode，/code off 关闭；/init 生成项目指令；/context 上下文占用；/retry 从当前状态继续上一任务；/exit 退出。多行任务请用 run - 从 stdin 读取。"
                         );
                         continue;
                     }

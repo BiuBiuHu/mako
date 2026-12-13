@@ -43,6 +43,9 @@ impl Agent {
             return None;
         }
         let trimmed = prompt.trim();
+        if let Some(rest) = command_args(trimmed, "/code") {
+            return Some(ModeCommand::Reply(self.code_command(rest, emit)));
+        }
         if let Some(rest) = command_args(trimmed, "/plan") {
             return Some(match rest {
                 "" => {
