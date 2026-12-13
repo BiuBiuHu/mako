@@ -1,0 +1,14 @@
+{
+  "observedAt": "2026-12-13T09:02:45.768964+00:00",
+  "secondsAfterPagesBuild": 155.76903,
+  "publishedAt": "2026-12-13T08:59:00Z",
+  "releaseTag": "v0.7.0",
+  "sourceCommit": "60154aa5ce24d528af77cb2ff66148909eb0a1d2",
+  "pagesCommit": "491bd62aaed0e712c9de527aaa8ec7806200ca87",
+  "checks": [
+    "latest release, tag, all asset IDs and digests match draft",
+    "all five public downloads and five Pages files match verified bytes",
+    "installer version and updater agree"
+  ],
+  "result": "passed"
+}
