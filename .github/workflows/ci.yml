@@ -39,6 +39,7 @@ jobs:
           work/qa-venv/bin/python scripts/acceptance_init.py --binary target/release/mako
           work/qa-venv/bin/python scripts/acceptance_steering.py --binary target/release/mako
           work/qa-venv/bin/python scripts/acceptance_context.py --binary target/release/mako
+          work/qa-venv/bin/python scripts/acceptance_mcp.py --binary target/release/mako
           # Validates the real-model smoke script itself against a local fake model (no key, no cost).
           python3 scripts/smoke_real_model.py --binary target/release/mako --self-test
       - uses: actions/upload-artifact@v4

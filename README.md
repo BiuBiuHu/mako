@@ -29,6 +29,7 @@ mako
 ## 文档
 
 - [项目指令、Skills、Rules 和 Subagents](docs/project-customization.md)
+- [MCP 服务器](docs/mcp.md)
 - [架构与 Runtime 协议](docs/runtime-protocol.md)
 - [发布与测试](docs/cli-distribution/06-ops/release-plan.md)
 - [macOS 签名与跨版本钥匙串验收](docs/macos-signing.md)

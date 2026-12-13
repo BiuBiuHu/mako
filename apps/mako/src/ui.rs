@@ -171,6 +171,9 @@ pub async fn launch(
     let agent = build_agent(&config, &options, Some(key))?;
     let runtime = RuntimeHandle::new_interactive(agent);
     runtime.connection_info(&source, &provider.base_url);
+    if let Some(hub) = runtime.mcp() {
+        announce_mcp(&runtime, hub);
+    }
     if let Some(warning) = preference_warning {
         runtime.notice(warning);
     }
@@ -278,6 +281,40 @@ pub async fn launch(
         eprintln!("工作区偏好保存失败；已有会话文件保留，可通过 --session / --resume 恢复。");
     }
     result
+}
+
+/// Project servers never start silently; configured ones report when ready.
+fn announce_mcp(runtime: &RuntimeHandle, hub: Arc<mako_sdk::McpHub>) {
+    let untrusted = hub.untrusted();
+    if !untrusted.is_empty() {
+        let list = untrusted
+            .iter()
+            .map(|(name, file, summary)| format!("{name}（{}：{summary}）", file.display()))
+            .collect::<Vec<_>>()
+            .join("；");
+        runtime.notice(format!(
+            "发现项目 MCP 服务器：{list}。它们会在本机执行命令，确认可信后输入 /mcp trust 启动（仅本次会话）。"
+        ));
+    }
+    let runtime = runtime.clone();
+    tokio::spawn(async move {
+        hub.ready().await;
+        let (servers, _) = hub.status();
+        let failed: Vec<_> = servers
+            .iter()
+            .filter(|s| matches!(s.status, mako_sdk::mcp::Status::Failed(_)))
+            .map(|s| s.name.as_str())
+            .collect();
+        let tools: usize = servers.iter().map(|s| s.tools.len()).sum();
+        if !failed.is_empty() {
+            runtime.notice(format!(
+                "MCP 服务器连接失败：{}；输入 /mcp 查看原因。",
+                failed.join("、")
+            ));
+        } else if tools > 0 {
+            runtime.notice(format!("MCP 已就绪：{tools} 个工具；输入 /mcp 查看。"));
+        }
+    });
 }
 
 #[cfg(test)]

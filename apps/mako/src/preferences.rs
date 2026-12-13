@@ -38,7 +38,7 @@ impl Preferences {
             root,
             Permissions {
                 write: true,
-                shell: false,
+                ..Default::default()
             },
         )?;
         let result = tools

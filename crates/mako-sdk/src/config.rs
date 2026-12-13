@@ -32,6 +32,9 @@ pub struct Config {
     /// Estimated token budget; the runtime compacts the conversation at 80% of it.
     pub max_context_tokens: usize,
     pub providers: BTreeMap<String, ProviderConfig>,
+    /// MCP servers from the user's own configuration file; started automatically.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp_servers: BTreeMap<String, crate::mcp::ServerConfig>,
 }
 
 /// Supported by current mainstream models; raise it for larger context windows.
@@ -93,6 +96,7 @@ impl Default for Config {
             max_context_bytes: 2_000_000,
             max_context_tokens: DEFAULT_MAX_CONTEXT_TOKENS,
             providers,
+            mcp_servers: BTreeMap::new(),
         }
     }
 }
@@ -132,6 +136,17 @@ impl Config {
         );
         for p in self.providers.values() {
             p.validate()?;
+        }
+        ensure!(
+            self.mcp_servers.len() <= crate::mcp::config::MAX_SERVERS,
+            "mcp_servers 最多 {} 个",
+            crate::mcp::config::MAX_SERVERS
+        );
+        for (name, server) in &self.mcp_servers {
+            crate::mcp::config::validate_name(name)?;
+            server
+                .validate()
+                .with_context(|| format!("mcp_servers.{name} 配置无效"))?;
         }
         Ok(())
     }
@@ -307,6 +322,34 @@ mod context_budget_tests {
                 .model_choices()
                 .contains(&"glm-5.4".into())
         );
+    }
+
+    #[test]
+    fn mcp_servers_load_from_toml_and_are_validated() {
+        let config: Config = toml::from_str(
+            r#"
+            [mcp_servers.fs]
+            command = "mcp-fs"
+            args = ["--root", "."]
+            env = { LOG = "1" }
+            tool_timeout_secs = 30
+
+            [mcp_servers.web]
+            url = "https://example.com/mcp"
+            headers = { Authorization = "Bearer ${WEB_TOKEN}" }
+            enabled = false
+            "#,
+        )
+        .unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.mcp_servers["fs"].args, ["--root", "."]);
+        assert!(!config.mcp_servers["web"].enabled);
+        let saved: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(saved.mcp_servers, config.mcp_servers);
+        let bad: Config =
+            toml::from_str("[mcp_servers.x]\ncommand = \"a\"\nurl = \"https://e.com\"").unwrap();
+        assert!(bad.validate().is_err());
+        assert!(toml::from_str::<Config>("[mcp_servers.x]\ncommand = \"a\"\ntypo = 1").is_err());
     }
 
     #[test]

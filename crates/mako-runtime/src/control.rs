@@ -17,6 +17,7 @@ struct State {
 
 struct Inner {
     approvals: Option<Approvals>,
+    mcp: Option<Arc<mako_sdk::McpHub>>,
     steering: crate::agent::Steering,
     agent: tokio::sync::Mutex<Agent>,
     state: Mutex<State>,
@@ -128,6 +129,7 @@ impl RuntimeHandle {
         Self {
             inner: Arc::new(Inner {
                 approvals,
+                mcp: agent.mcp(),
                 steering: agent.steering_queue(),
                 agent: tokio::sync::Mutex::new(agent),
                 state: Mutex::new(State {
@@ -310,7 +312,7 @@ impl RuntimeHandle {
         self.inner.emit(
             &mut state,
             RuntimeEvent::Notice {
-                message: "写入和 Shell 会话权限已撤销，下次操作会重新询问".into(),
+                message: "写入、Shell 和 MCP 会话权限已撤销，下次操作会重新询问".into(),
             },
         );
         Ok(())
@@ -328,7 +330,7 @@ impl RuntimeHandle {
             &root,
             mako_sdk::Permissions {
                 write: true,
-                shell: false,
+                ..Default::default()
             },
         )?;
         let result = tools
@@ -596,6 +598,14 @@ impl RuntimeHandle {
                 break;
             }
         }
+        if let Some(mcp) = &self.inner.mcp {
+            mcp.shutdown().await;
+        }
+    }
+
+    /// MCP server connections, when the tool executor has any.
+    pub fn mcp(&self) -> Option<Arc<mako_sdk::McpHub>> {
+        self.inner.mcp.clone()
     }
 
     pub async fn dispatch(&self, command: RuntimeCommand) -> Result<RuntimeReply> {

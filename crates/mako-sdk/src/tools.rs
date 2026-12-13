@@ -24,6 +24,9 @@ const PIPE_GRACE: Duration = Duration::from_secs(2);
 pub struct Permissions {
     pub write: bool,
     pub shell: bool,
+    /// Tools from external MCP servers (they can act outside the workspace).
+    #[serde(default)]
+    pub mcp: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +34,7 @@ pub struct Permissions {
 pub enum PermissionKind {
     Write,
     Shell,
+    Mcp,
 }
 
 impl Permissions {
@@ -38,12 +42,14 @@ impl Permissions {
         match permission {
             PermissionKind::Write => self.write,
             PermissionKind::Shell => self.shell,
+            PermissionKind::Mcp => self.mcp,
         }
     }
     pub fn grant(&mut self, permission: PermissionKind) {
         match permission {
             PermissionKind::Write => self.write = true,
             PermissionKind::Shell => self.shell = true,
+            PermissionKind::Mcp => self.mcp = true,
         }
     }
 }
@@ -69,6 +75,12 @@ pub trait ToolExecutor: Send + Sync {
     /// Called only after the runtime has approved this exact invocation.
     async fn execute_approved(&self, name: &str, arguments: &str) -> Value {
         self.execute(name, arguments).await
+    }
+    /// Awaited before each run, e.g. until MCP servers finished connecting.
+    async fn prepare(&self) {}
+    /// The MCP connections behind this executor, for host status and trust commands.
+    fn mcp(&self) -> Option<std::sync::Arc<crate::mcp::McpHub>> {
+        None
     }
 }
 
@@ -102,6 +114,7 @@ impl ToolExecutor for WorkspaceTools {
             permissions: Permissions {
                 write: true,
                 shell: true,
+                mcp: false,
             },
         }
         .definitions()
@@ -625,10 +638,10 @@ async fn capture(mut reader: impl AsyncRead + Unpin) -> std::io::Result<String> 
 }
 
 #[cfg(unix)]
-struct ProcessGroup(i32);
+pub(crate) struct ProcessGroup(pub(crate) i32);
 #[cfg(unix)]
 impl ProcessGroup {
-    fn kill(&self) {
+    pub(crate) fn kill(&self) {
         // Only this child's dedicated process group is targeted.
         unsafe {
             libc::kill(-self.0, libc::SIGKILL);

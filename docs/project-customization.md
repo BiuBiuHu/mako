@@ -78,7 +78,7 @@ model: inherit
 
 skills/rules/agents 从顶层目录、`.claude/`、`.agents/`、旧版 `.han-agent/`、`.mako/` 依次发现，同名 skill/agent 后者覆盖，覆盖会产生诊断；规则合并并保留来源。支持嵌套配置文件夹，扫描深度和条目数量有上限。
 
-单文件上限 64 KiB，指令/规则与目录上下文总预算 256 KiB；数量或格式问题在启动及 `/project` 显示。配置变更后使用 `/reload`；文件指纹与元数据绑定，正文修改不会偷偷沿用旧 paths/tools。加载配置不会自动执行命令、脚本、hooks、MCP 或插件。
+单文件上限 64 KiB，指令/规则与目录上下文总预算 256 KiB；数量或格式问题在启动及 `/project` 显示。配置变更后使用 `/reload`；文件指纹与元数据绑定，正文修改不会偷偷沿用旧 paths/tools。加载配置不会自动执行命令、脚本、hooks 或插件。工作区的 `.mcp.json` / `.mako/mcp.json` 需要用户输入 `/mcp trust` 后才会启动，见 [MCP 服务器](mcp.md)。
 
 `/permissions` 查看权限，`/permissions reset` 空闲时撤销会话授权。写入权限和 Shell 分开；Shell 是当前用户命令能力，没有 OS 沙箱。项目规则不构成提权通道。
 
