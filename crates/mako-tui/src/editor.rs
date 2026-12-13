@@ -1,11 +1,16 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Position, Rect},
     style::{Color, Style},
-    widgets::Block,
+    text::Line,
+    widgets::{Block, Paragraph},
 };
 use tui_textarea::TextArea;
+use unicode_width::UnicodeWidthChar;
+
+const PLACEHOLDER: &str = "输入任务，/ 查看命令；↑ 找回上一条输入";
+const TAB: &str = "    ";
 
 const MAX_INPUT: usize = 100_000;
 pub(crate) struct Editor {
@@ -14,19 +19,22 @@ pub(crate) struct Editor {
     index: Option<usize>,
     draft: String,
     pub error: Option<String>,
+    /// First visible wrapped row; keeps the cursor row on screen.
+    top: usize,
 }
 impl Default for Editor {
     fn default() -> Self {
         let mut area = TextArea::default();
+        // TextArea only holds the editing state; `draw` renders the text itself.
         area.set_cursor_line_style(Style::default());
         area.set_style(Style::default());
-        area.set_placeholder_text("输入任务，/ 查看命令；↑ 找回上一条输入");
         Self {
             area,
             history: Vec::new(),
             index: None,
             draft: String::new(),
             error: None,
+            top: 0,
         }
     }
 }
@@ -103,6 +111,58 @@ impl Editor {
         }
         self.area.input(key);
     }
+    /// Soft-wrap the text by display width (CJK characters take two columns) and
+    /// locate the cursor in those wrapped rows.
+    ///
+    /// tui-textarea 0.7 scrolls horizontally by character count while the terminal
+    /// counts columns, so a long Chinese line ran past the edge before it scrolled
+    /// and its drawn cursor left the screen. It also never places the terminal's
+    /// own cursor, so IME composition text appeared wherever the last frame ended.
+    fn layout(&self, width: usize) -> (Vec<String>, (usize, usize)) {
+        let width = width.max(1);
+        let (cursor_line, cursor_char) = self.area.cursor();
+        let mut rows = Vec::new();
+        let mut cursor = (0, 0);
+        for (index, line) in self.area.lines().iter().enumerate() {
+            let mut row = String::new();
+            let mut column = 0;
+            for (position, character) in line.chars().enumerate() {
+                let size = if character == '\t' {
+                    TAB.len()
+                } else {
+                    character.width().unwrap_or(0)
+                };
+                if column + size > width && column > 0 {
+                    rows.push(std::mem::take(&mut row));
+                    column = 0;
+                }
+                if index == cursor_line && position == cursor_char {
+                    cursor = (rows.len(), column);
+                }
+                if character == '\t' {
+                    row.push_str(TAB);
+                } else {
+                    row.push(character);
+                }
+                column += size;
+            }
+            if index == cursor_line && cursor_char >= line.chars().count() {
+                if column >= width {
+                    rows.push(std::mem::take(&mut row));
+                    column = 0;
+                }
+                cursor = (rows.len(), column);
+            }
+            rows.push(row);
+        }
+        (rows, cursor)
+    }
+
+    /// Rows the input needs at this inner width, for sizing the input box.
+    pub fn visual_rows(&self, width: u16) -> usize {
+        self.layout(usize::from(width)).0.len()
+    }
+
     pub fn draw(&mut self, frame: &mut Frame, area: Rect, running: bool) {
         let title = self.error.clone().unwrap_or_else(|| {
             if running {
@@ -111,21 +171,95 @@ impl Editor {
                 " 任务 · Enter 发送 · Ctrl+J 换行 · Ctrl+U 清空 ".into()
             }
         });
-        self.area.set_block(
-            Block::bordered()
-                .title(title)
-                .border_style(Style::default().fg(if self.error.is_some() {
-                    Color::Yellow
-                } else {
-                    Color::Cyan
-                })),
-        );
-        frame.render_widget(&self.area, area);
+        let block = Block::bordered()
+            .title(title)
+            .border_style(Style::default().fg(if self.error.is_some() {
+                Color::Yellow
+            } else {
+                Color::Cyan
+            }));
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        if inner.width == 0 || inner.height == 0 {
+            return;
+        }
+        let (rows, (row, column)) = if self.is_empty() {
+            frame.render_widget(
+                Paragraph::new(PLACEHOLDER).style(Style::default().fg(Color::DarkGray)),
+                inner,
+            );
+            (Vec::new(), (0, 0))
+        } else {
+            self.layout(usize::from(inner.width))
+        };
+        let height = usize::from(inner.height);
+        if row < self.top {
+            self.top = row;
+        } else if row >= self.top + height {
+            self.top = row + 1 - height;
+        }
+        if !rows.is_empty() {
+            let visible: Vec<Line> = rows
+                .iter()
+                .skip(self.top)
+                .take(height)
+                .map(|row| Line::raw(row.as_str()))
+                .collect();
+            frame.render_widget(Paragraph::new(visible), inner);
+        }
+        // The real terminal cursor: IME candidates and composition follow it.
+        let column = column.min(usize::from(inner.width) - 1);
+        frame.set_cursor_position(Position::new(
+            inner.x + column as u16,
+            inner.y + (row - self.top) as u16,
+        ));
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wide_characters_wrap_and_the_cursor_follows_them() {
+        let mut editor = Editor::default();
+        editor.insert("中文输入法测试");
+        // 7 wide characters = 14 columns; width 10 wraps after 5 of them.
+        let (rows, cursor) = editor.layout(10);
+        assert_eq!(rows, vec!["中文输入法", "测试"]);
+        assert_eq!(cursor, (1, 4));
+        // Move left into the middle: the cursor stays on the character, not at the end.
+        for _ in 0..3 {
+            editor.key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        }
+        assert_eq!(editor.layout(10).1, (0, 8));
+        editor.insert("X");
+        assert_eq!(editor.text(), "中文输入X法测试");
+        assert_eq!(editor.layout(10).1, (1, 0));
+        // Filling a row exactly puts the end cursor on a fresh row.
+        let mut full = Editor::default();
+        full.insert("一二三四五");
+        assert_eq!(
+            full.layout(10),
+            (vec!["一二三四五".into(), String::new()], (1, 0))
+        );
+        assert_eq!(full.visual_rows(10), 2);
+    }
+
+    #[test]
+    fn terminal_cursor_is_placed_at_the_input_position() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut editor = Editor::default();
+        editor.insert("你好\nab");
+        editor.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        let mut terminal = Terminal::new(TestBackend::new(20, 5)).unwrap();
+        terminal
+            .draw(|frame| editor.draw(frame, frame.area(), false))
+            .unwrap();
+        // Border at (0,0); row 0 is "你好", cursor after 2 chars = column 4 (both wide).
+        terminal
+            .backend_mut()
+            .assert_cursor_position(Position::new(5, 1));
+    }
+
     #[test]
     fn multiline_unicode_history_and_rejected_paste_preserve_draft() {
         let mut editor = Editor::default();
