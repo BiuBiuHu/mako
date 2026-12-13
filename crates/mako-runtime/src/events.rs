@@ -74,6 +74,16 @@ pub enum ProgressEvent {
     SteeringDropped {
         texts: Vec<String>,
     },
+    /// The goal changed: a turn started, its status changed, or it was cleared.
+    GoalUpdated {
+        goal: Option<crate::session::Goal>,
+    },
+    /// A goal turn ended and the goal continues; `text` is that turn's answer
+    /// (hosts that did not receive it streamed can show it now).
+    GoalTurnFinished {
+        turn: u32,
+        text: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -143,6 +153,9 @@ pub struct RuntimeSnapshot {
     /// Latest context usage; refreshed after each model response and when idle.
     #[serde(default)]
     pub context: Option<Arc<crate::agent::ContextUsage>>,
+    /// The current goal, if any (see docs/goal-mode).
+    #[serde(default)]
+    pub goal: Option<Arc<crate::session::Goal>>,
 }
 
 impl Default for RuntimeSnapshot {
@@ -166,6 +179,7 @@ impl Default for RuntimeSnapshot {
             last_result: None,
             last_error: None,
             context: None,
+            goal: None,
         }
     }
 }
@@ -204,9 +218,15 @@ pub enum RuntimeCommand {
     Snapshot,
     /// Context usage breakdown (`/context`).
     Context,
+    /// Set, inspect, pause, resume or clear the goal (`/goal`).
+    Goal {
+        action: crate::agent::GoalAction,
+    },
     Shutdown,
 }
 
+// One reply per command; a boxed snapshot would only complicate the public API.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RuntimeReply {
@@ -219,6 +239,7 @@ pub enum RuntimeReply {
     CancellationRequested { accepted: bool },
     Snapshot { snapshot: RuntimeSnapshot },
     Context { usage: crate::agent::ContextUsage },
+    Goal { goal: Option<crate::session::Goal> },
     Stopped,
 }
 

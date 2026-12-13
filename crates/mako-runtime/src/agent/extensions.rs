@@ -18,6 +18,7 @@ impl Agent {
         }
         system.push_str(&self.project.prompt()?);
         system.push_str(&self.planning_prompt());
+        system.push_str(&self.goal_prompt());
         self.session.messages[0] = Message::text("system", system);
         Ok(())
     }
@@ -142,6 +143,7 @@ impl Agent {
                 workspace: self.session.workspace.clone(),
                 messages: vec![Message::text("system", &base)],
                 todos: Vec::new(),
+                goal: None,
             },
             session_path: None,
             max_steps: self.max_steps.min(8),
@@ -151,6 +153,9 @@ impl Agent {
             plan_mode: false,
             steering: Default::default(),
             pending_images: Vec::new(),
+            goal_pause: Default::default(),
+            tool_calls: 0,
+            tools_disabled: false,
             base_system: base,
             project: self.project.clone(),
             allowed_tools: Some(allowed),
@@ -191,6 +196,7 @@ impl Agent {
         let mut candidate = self.session.clone();
         candidate.messages = vec![Message::text("system", &self.base_system)];
         candidate.todos.clear();
+        candidate.goal = None;
         let path = self.session_path.as_ref().map(|path| {
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

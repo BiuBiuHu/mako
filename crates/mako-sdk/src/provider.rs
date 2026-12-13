@@ -202,7 +202,13 @@ impl OpenAiCompatible {
 
     pub fn request_body(&self, messages: &[Message], tools: &[Value]) -> Value {
         let messages = wire_messages(messages, self.config.supports_images());
-        let mut body = json!({"model": self.config.model, "messages": messages, "tools": tools, "tool_choice": "auto", "stream": false});
+        let mut body = json!({"model": self.config.model, "messages": messages, "stream": false});
+        // Some providers reject `tool_choice` without tools; a toolless request
+        // (goal wrap-up) sends neither.
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+            body["tool_choice"] = json!("auto");
+        }
         body.as_object_mut()
             .unwrap()
             .extend(self.config.extra_body.clone());
@@ -367,6 +373,17 @@ mod image_tests {
         );
         // Plain messages keep their string content.
         assert_eq!(body["messages"][0]["content"], "sys");
+    }
+
+    #[test]
+    fn toolless_requests_send_neither_tools_nor_tool_choice() {
+        let messages = [Message::text("user", "总结")];
+        let body = provider("qwen4-max").request_body(&messages, &[]);
+        assert!(body.get("tools").is_none() && body.get("tool_choice").is_none());
+        let tool = json!({"type":"function","function":{"name":"read_file"}});
+        let body = provider("qwen4-max").request_body(&messages, std::slice::from_ref(&tool));
+        assert_eq!(body["tools"], json!([tool]));
+        assert_eq!(body["tool_choice"], "auto");
     }
 
     #[test]

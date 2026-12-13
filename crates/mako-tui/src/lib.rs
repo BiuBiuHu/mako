@@ -72,6 +72,10 @@ struct View {
     anchor: Option<(u16, usize)>,
     plan_mode: bool,
     plan_pending: bool,
+    /// Goal status to show once the current goal run has printed its answer.
+    goal_note: Option<String>,
+    /// The goal was present at the last goal event (to report clearing).
+    has_goal: bool,
     /// The last run stopped at the step limit; Enter on an empty input continues it.
     paused: bool,
     /// Ctrl+Q pressed once during a run; a second press within 2 s quits.
@@ -225,6 +229,51 @@ impl View {
             }
         }
     }
+    fn goal_event(&mut self, goal: Option<mako_runtime::Goal>) {
+        use mako_runtime::GoalStatus;
+        let had = std::mem::replace(&mut self.has_goal, goal.is_some());
+        let Some(goal) = goal else {
+            self.goal_note = None;
+            if had {
+                push(&mut self.tools, "目标已清除".into());
+            }
+            return;
+        };
+        if goal.status == GoalStatus::Active {
+            self.goal_note = None;
+            if goal.turns > 1 {
+                // Close the previous turn's answer before the automatic continuation.
+                self.flush_thinking();
+                self.invalidate();
+                if !self.partial.is_empty() {
+                    let partial = std::mem::take(&mut self.partial);
+                    push(&mut self.messages, format!("### Mako\n\n{partial}"));
+                }
+                push(
+                    &mut self.messages,
+                    format!(
+                        "### 目标模式 · 自动继续第 {}/{} 轮",
+                        goal.turns, goal.max_turns
+                    ),
+                );
+            }
+            if goal.turns > 0 {
+                push(&mut self.tools, format!("目标第 {} 轮", goal.turns));
+            }
+            return;
+        }
+        let label = commands::goal_status_label(goal.status);
+        push(&mut self.tools, format!("目标{label}"));
+        let mut note = format!(
+            "**目标{label}**（{} 轮 · {} token · {} 秒）",
+            goal.total_turns, goal.tokens_used, goal.elapsed_secs
+        );
+        if let Some(text) = &goal.note {
+            note.push_str(&format!("\n\n{text}"));
+        }
+        self.goal_note = Some(note);
+    }
+
     /// Fold the finished step's reasoning into the conversation.
     fn flush_thinking(&mut self) {
         if !self.thinking.trim().is_empty() {
@@ -365,6 +414,17 @@ impl View {
                     );
                 }
                 ProgressEvent::PlanProposed { .. } => self.plan_pending = true,
+                ProgressEvent::GoalUpdated { goal } => self.goal_event(goal),
+                ProgressEvent::GoalTurnFinished { text, .. } => {
+                    // Streamed text is already on screen; otherwise show the answer now.
+                    self.flush_thinking();
+                    self.invalidate();
+                    let partial = std::mem::take(&mut self.partial);
+                    let text = if partial.is_empty() { text } else { partial };
+                    if !text.trim().is_empty() {
+                        push(&mut self.messages, format!("### Mako\n\n{text}"));
+                    }
+                }
                 // Read from the snapshot by the status bar.
                 ProgressEvent::ContextUsage { .. } => {}
                 ProgressEvent::SteeringQueued { .. } => {
@@ -457,6 +517,9 @@ impl View {
                     &mut self.messages,
                     format!("### Mako · {} 轮\n\n{}{hint}", result.steps, result.text),
                 );
+                if let Some(note) = self.goal_note.take() {
+                    push(&mut self.messages, note);
+                }
             }
             RuntimeEvent::Failed { error } => {
                 self.flush_thinking();
@@ -471,6 +534,9 @@ impl View {
                     &mut self.messages,
                     format!("错误：{error}\n\n{}", failure_hint(&error)),
                 );
+                if let Some(note) = self.goal_note.take() {
+                    push(&mut self.messages, note);
+                }
             }
             RuntimeEvent::Cancelled => {
                 self.flush_thinking();
@@ -483,10 +549,16 @@ impl View {
                         format!("### Mako · 已中断\n\n{partial}"),
                     );
                 }
-                push(
-                    &mut self.messages,
-                    "任务已取消；已完成的操作不会回滚。输入 /retry 可从当前状态继续。".into(),
-                )
+                match self.goal_note.take() {
+                    Some(note) => push(
+                        &mut self.messages,
+                        format!("任务已取消；已完成的操作不会回滚。\n\n{note}"),
+                    ),
+                    None => push(
+                        &mut self.messages,
+                        "任务已取消；已完成的操作不会回滚。输入 /retry 可从当前状态继续。".into(),
+                    ),
+                }
             }
             RuntimeEvent::Closed => {}
         }
@@ -615,9 +687,9 @@ impl View {
                 Line::raw(format!(
                     "{status}{} · #{} · {title}",
                     if self.plan_mode {
-                        " · 计划模式"
+                        " · 计划模式".to_owned()
                     } else {
-                        ""
+                        goal_badge(snapshot.goal.as_deref())
                     },
                     snapshot.run_id,
                 )),
@@ -963,6 +1035,20 @@ where
     Ok(())
 }
 
+/// Status bar badge for the goal: shown while it runs or waits to be resumed.
+fn goal_badge(goal: Option<&mako_runtime::Goal>) -> String {
+    use mako_runtime::GoalStatus;
+    match goal {
+        Some(goal) if goal.status == GoalStatus::Active => {
+            format!(" · 目标 {}/{} 轮", goal.turns, goal.max_turns)
+        }
+        Some(goal) if goal.status != GoalStatus::Complete => {
+            format!(" · 目标{}", commands::goal_status_label(goal.status))
+        }
+        _ => String::new(),
+    }
+}
+
 fn restore_transcript(view: &mut View, runtime: &RuntimeHandle) -> Result<()> {
     for entry in runtime.transcript()? {
         if let Some(name) = entry.role.strip_prefix("tool:") {
@@ -981,7 +1067,11 @@ fn restore_transcript(view: &mut View, runtime: &RuntimeHandle) -> Result<()> {
                 &mut view.messages,
                 format!(
                     "### {}\n\n{}",
-                    if entry.role == "user" { "你" } else { "Mako" },
+                    match entry.role.as_str() {
+                        "user" => "你",
+                        "goal" => "目标模式（自动）",
+                        _ => "Mako",
+                    },
                     entry.content
                 ),
             );
@@ -1281,7 +1371,7 @@ where
                                         text if text.starts_with("/search ")=>{view.search=Some(text[8..].trim().into());view.editor.clear();},
                                         text if text.starts_with('/')=>{
                                             match commands::execute(&runtime,text).await {
-                                                Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill ")||text.starts_with("/compact")||text.starts_with("/plan")||text.starts_with("/approve")||text.starts_with("/init"){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
+                                                Ok(body)=>{if text.starts_with("/goal ")||text.starts_with("/agent ")||text.starts_with("/skill ")||text.starts_with("/compact")||text.starts_with("/plan")||text.starts_with("/approve")||text.starts_with("/init"){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
                                                 Err(error)=>{view.invalidate();push(&mut view.messages,format!("操作未完成：{error:#}"));},
                                             }
                                         },
@@ -1632,6 +1722,7 @@ mod tests {
                     steps: 1,
                     usage: vec![],
                     paused: false,
+                    goal: None,
                 },
             },
         });
@@ -1762,6 +1853,7 @@ mod tests {
                     steps: 2,
                     usage: vec![],
                     paused: false,
+                    goal: None,
                 },
             },
         });

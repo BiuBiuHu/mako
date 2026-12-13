@@ -428,6 +428,7 @@ fn rejects_sessions_with_unpaired_or_duplicated_tool_results() {
         workspace: "/test".into(),
         messages: vec![Message::text("system", "system"), message],
         todos: Vec::new(),
+        goal: None,
     };
     assert!(session.validate().is_err());
     session.messages.push(Message::tool("missing", "ok".into()));
