@@ -115,6 +115,7 @@ async fn http_tool_loop_preserves_ciphertext_results_and_resumable_session() {
         Permissions {
             write: true,
             shell: false,
+            mcp: false,
         },
     )
     .unwrap();
@@ -202,6 +203,7 @@ async fn incomplete_output_is_rejected_before_tool_side_effects() {
         Permissions {
             write: true,
             shell: false,
+            mcp: false,
         },
     )
     .unwrap();
@@ -319,6 +321,7 @@ async fn duplicate_ids_in_batch_are_rejected_before_any_write() {
         Permissions {
             write: true,
             shell: false,
+            mcp: false,
         },
     )
     .unwrap();
@@ -337,6 +340,7 @@ async fn step_limit_checkpoints_complete_tool_batch_and_can_resume_with_new_perm
         Permissions {
             write: true,
             shell: false,
+            mcp: false,
         },
     )
     .unwrap();
@@ -856,6 +860,7 @@ async fn disconnected_stream_does_not_execute_partially_received_tool() {
             Permissions {
                 write: true,
                 shell: false,
+                mcp: false,
             },
         )
         .unwrap(),

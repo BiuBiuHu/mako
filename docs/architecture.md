@@ -61,7 +61,7 @@ SDK 和 Runtime 不依赖 TUI、Clap、MyGo，不向 stdout/stderr 打印业务�
 
 ### 权限审批
 
-`RuntimeHandle::new_interactive(agent)` 启用内存中的审批控制器；默认 `new` 保留预授权 CLI 行为。模型可见写入/Shell schema，运行时在副作用前根据 `ToolExecutor::required_permission` 阻塞，生成带 run/id 的审批请求。TUI / JSONL 宿主展示完整参数并调用 `approve`；批准后仅对该调用使用 `execute_approved`，SDK 路径、符号链接、.git 等校验继续生效。会话授权按 Write/Shell capability 分开，仅保存在 Runtime 内存中。
+`RuntimeHandle::new_interactive(agent)` 启用内存中的审批控制器；默认 `new` 保留预授权 CLI 行为。模型可见写入/Shell schema，运行时在副作用前根据 `ToolExecutor::required_permission` 阻塞，生成带 run/id 的审批请求。TUI / JSONL 宿主展示完整参数并调用 `approve`；批准后仅对该调用使用 `execute_approved`，SDK 路径、符号链接、.git 等校验继续生效。会话授权按 Write/Shell/Mcp capability 分开，仅保存在 Runtime 内存中。MCP 工具由 `mako_sdk::McpTools` 包装 `WorkspaceTools` 提供，见 [MCP 技术方案](mcp/04-engineering/technical-design.md)。
 
 ```mermaid
 sequenceDiagram

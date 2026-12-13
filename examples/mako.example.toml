@@ -55,3 +55,13 @@ max_completion_tokens = 32768
 preserve_thinking = true
 thinking_budget = 8192
 thinking_display = "summarized"
+
+# MCP 服务器（可选）：用户配置中的服务器会自动启动，详见 docs/mcp.md
+# [mcp_servers.fs]
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+#
+# [mcp_servers.github]
+# type = "http"
+# url = "https://api.githubcopilot.com/mcp/"
+# headers = { Authorization = "Bearer ${GITHUB_TOKEN}" }
