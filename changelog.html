@@ -7,7 +7,7 @@
   <meta name="description" content="了解 Mako 每次正式发布的新功能、改进和修复，查看对应版本的下载和使用说明。">
   <link rel="canonical" href="https://biubiuhu.github.io/mako/changelog.html">
   <link rel="icon" href="mark.svg">
-  <link rel="stylesheet" href="style.css?v=0.7.0">
+  <link rel="stylesheet" href="style.css?v=0.8.0">
 </head>
 <body>
 <a class="skip" href="#main">跳到正文</a>
@@ -21,15 +21,26 @@
     <a class="upgrade" href="./#start">终端升级 <code>mako update</code> ↗</a>
   </div>
   <div class="change-list">
+    <article id="v0.8.0">
+      <div class="change-meta"><a href="#v0.8.0">v0.8.0</a><span>最新版</span><time datetime="2026-12-14">2026.12.14</time></div>
+      <div><h2>设定目标，让队友并行工作</h2>
+        <ul>
+          <li>输入 <code>/goal</code> 和可验证的目标，让 Mako 多轮推进。可以限制轮数和用量，随时暂停或继续。</li>
+          <li>用 <code>/team</code> 将任务分给最多四名队友，共享任务列表和消息。用 <code>/team status</code> 查看进度。</li>
+          <li>开启 <code>/code</code>，让模型用 JavaScript 批量调用工具和 MCP，筛选并汇总结果。</li>
+        </ul>
+        <a class="more" href="release-notes.html">使用说明与下载 →</a>
+      </div>
+    </article>
     <article id="v0.7.0">
-      <div class="change-meta"><a href="#v0.7.0">v0.7.0</a><span>最新版</span><time datetime="2026-12-13">2026.12.13</time></div>
+      <div class="change-meta"><a href="#v0.7.0">v0.7.0</a><time datetime="2026-12-13">2026.12.13</time></div>
       <div><h2>看懂截图，连接 MCP 工具</h2>
         <ul>
           <li>把截图拖进终端、粘贴图片或输入 <code>/image 路径</code>，让视觉模型帮你排查问题。模型还可用 <code>view_image</code> 查看项目中的图片。</li>
           <li>用 <code>/mcp</code> 查看本地与远程工具。项目服务器需先确认信任，调用外部工具时可查看参数并决定是否允许。</li>
           <li>切换会话后，项目服务器需要重新确认。计划模式下禁用 MCP 工具。</li>
         </ul>
-        <a class="more" href="release-notes.html">使用说明与下载 →</a>
+        <a class="more" href="https://github.com/BiuBiuHu/mako/releases/tag/v0.7.0">查看发布详情 ↗</a>
       </div>
     </article>
     <article id="v0.6.0">
