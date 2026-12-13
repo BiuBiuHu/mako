@@ -1,10 +1,12 @@
 //! UI-independent model protocols, provider configuration and extensible tools.
 pub mod config;
+pub mod image;
 pub mod project;
 pub mod provider;
 pub mod tools;
 
 pub use config::{Config, ProviderConfig};
+pub use image::ImageRef;
 pub use provider::{Completion, Message, ModelProvider, OpenAiCompatible, StreamDelta};
 pub use tools::{PermissionKind, Permissions, ToolExecutor, WorkspaceTools};
 

@@ -22,6 +22,10 @@ mako
 - 覆盖已有文本文件时，审批窗口会显示新旧差异。输入 `/undo` 可查看最近一次文件写入或编辑，按 Y 确认或 Esc 取消。最近 10 次变更只保存在本次会话的内存中。撤销新建文件会删除该文件，撤销覆盖会恢复原内容。文件内容被其他操作修改后，撤销会停止。Shell 命令和外部操作不在撤销范围内。
 - 系统凭证库无法读取时，按 Enter 重试、F3 手动输入新 Key 或 Esc 取消。此时原凭证保持不变。
 
+## 图片输入
+
+支持视觉的模型（默认的 qwen4-max 即可）可以看图：把图片文件拖进终端、粘贴图片路径、按 Ctrl+V（Windows Terminal 下用 Alt+V）粘贴剪贴板截图，或输入 `/image 路径`；附件显示在输入框下边框，空输入框按 Backspace 删除最后一张。模型也会用 `view_image` 工具自己打开工作区里的图片。非交互模式用 `mako run --image a.png "这个报错是什么意思"`。Linux 读剪贴板需要 `wl-clipboard` 或 `xclip`。其他厂商的视觉模型在配置里用 `vision_models` 声明，详见[技术方案](docs/image-input/04-engineering/technical-design.md)。
+
 ## 文档
 
 - [项目指令、Skills、Rules 和 Subagents](docs/project-customization.md)

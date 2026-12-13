@@ -10,6 +10,7 @@ pub const NAMES: &[&str] = &[
     "/resume",
     "/undo",
     "/compact",
+    "/image",
     "/context",
     "/plan",
     "/init",
@@ -31,7 +32,7 @@ pub const NAMES: &[&str] = &[
     "/retry",
 ];
 pub fn help() -> String {
-    "# 命令与快捷键\n\n/model · F2　选择厂商/模型\n/key · F3　保存 API Key；系统钥匙串授权使用 Mac 登录密码\n/status　当前项目、模型和权限\n/new　新会话，保留已有会话文件，重置交互授权\n/resume　选择当前项目的历史会话（先用 F2 选择相同模型）\n/undo　撤销本会话最近一次文件写入或编辑\n/compact [重点]　压缩上下文，可指定摘要重点\n/context　查看上下文占用明细\n/plan [任务]　进入计划模式（只读，先出计划）；/plan off 退出\n/approve [补充]　批准计划并开始执行\n/init [重点]　分析项目并生成/改进 AGENTS.md（写入前审批）\n/history　显示本会话历史\n/search TEXT　搜索对话\n/copy　复制最后一条回答到剪贴板（终端需支持 OSC 52）\n/export PATH.md　导出到工作区新文件\n/tools · F4　切换工具侧栏；F5 完整工具详情\nCtrl+O　展开/收起对话中的工具调用详情（默认折叠为一行）\nF6　选择模式：释放鼠标给终端，拖选即可复制；再按 F6 恢复滚轮\n/permissions　查看权限；/permissions reset 撤销会话授权\n/project　项目指令与配置来源、诊断\n/skills · /rules · /agents　项目工作流目录\n/skill NAME TASK　显式使用技能\n/agent NAME TASK　运行项目子代理\n/reload　重新读取项目配置\n/theme　切换终端/浅色主题\n/retry　从当前状态继续上一任务（不重发消息）；达到轮数上限暂停后，空输入按 Enter 也可继续\n\nEnter 发送 · Ctrl+J / Alt+Enter / Shift+Enter 换行 · Ctrl+U 清空\n↑↓ 多行编辑/单行历史 · Ctrl+Z 撤销 · Ctrl+R 重做\nPgUp/PgDn/滚轮 阅读 · Ctrl+End 返回最新\nEsc / Ctrl+C 取消运行（保留已输出内容）；空闲时 Ctrl+C 清空草稿 · Ctrl+Q 退出（运行中需按两次）\n审批：1/2/3 选择（默认允许本次），Enter 确认，Esc 拒绝\n".into()
+    "# 命令与快捷键\n\n/model · F2　选择厂商/模型\n/key · F3　保存 API Key；系统钥匙串授权使用 Mac 登录密码\n/status　当前项目、模型和权限\n/new　新会话，保留已有会话文件，重置交互授权\n/resume　选择当前项目的历史会话（先用 F2 选择相同模型）\n/undo　撤销本会话最近一次文件写入或编辑\n/compact [重点]　压缩上下文，可指定摘要重点\n/context　查看上下文占用明细\n/image PATH　附加图片（也可拖入图片文件、粘贴图片路径，或 Ctrl+V / Alt+V 粘贴剪贴板截图）；空输入框按 Backspace 删除最后一张\n/plan [任务]　进入计划模式（只读，先出计划）；/plan off 退出\n/approve [补充]　批准计划并开始执行\n/init [重点]　分析项目并生成/改进 AGENTS.md（写入前审批）\n/history　显示本会话历史\n/search TEXT　搜索对话\n/copy　复制最后一条回答到剪贴板（终端需支持 OSC 52）\n/export PATH.md　导出到工作区新文件\n/tools · F4　切换工具侧栏；F5 完整工具详情\nCtrl+O　展开/收起对话中的工具调用详情（默认折叠为一行）\nF6　选择模式：释放鼠标给终端，拖选即可复制；再按 F6 恢复滚轮\n/permissions　查看权限；/permissions reset 撤销会话授权\n/project　项目指令与配置来源、诊断\n/skills · /rules · /agents　项目工作流目录\n/skill NAME TASK　显式使用技能\n/agent NAME TASK　运行项目子代理\n/reload　重新读取项目配置\n/theme　切换终端/浅色主题\n/retry　从当前状态继续上一任务（不重发消息）；达到轮数上限暂停后，空输入按 Enter 也可继续\n\nEnter 发送 · Ctrl+J / Alt+Enter / Shift+Enter 换行 · Ctrl+U 清空\n↑↓ 多行编辑/单行历史 · Ctrl+Z 撤销 · Ctrl+R 重做\nPgUp/PgDn/滚轮 阅读 · Ctrl+End 返回最新\nEsc / Ctrl+C 取消运行（保留已输出内容）；空闲时 Ctrl+C 清空草稿 · Ctrl+Q 退出（运行中需按两次）\n审批：1/2/3 选择（默认允许本次），Enter 确认，Esc 拒绝\n".into()
 }
 /// Read-only commands that also work while a task is running.
 pub fn allowed_while_running(text: &str) -> bool {
@@ -45,6 +46,7 @@ pub fn allowed_while_running(text: &str) -> bool {
             | "/theme"
             | "/search"
             | "/copy"
+            | "/image"
             | "/model"
             | "/key"
     ) || (command == "/permissions" && args.trim().is_empty())

@@ -150,6 +150,7 @@ impl Agent {
             last_prompt: None,
             plan_mode: false,
             steering: Default::default(),
+            pending_images: Vec::new(),
             base_system: base,
             project: self.project.clone(),
             allowed_tools: Some(allowed),

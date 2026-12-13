@@ -85,6 +85,7 @@ fn provider_config(url: String) -> ProviderConfig {
         models: Vec::new(),
         api_key_env: "UNUSED".into(),
         extra_body: json!({"enable_thinking":true}).as_object().unwrap().clone(),
+        vision_models: None,
     }
 }
 async fn requests(task: JoinHandle<Vec<Value>>) -> Vec<Value> {

@@ -119,6 +119,7 @@ impl RuntimeHandle {
             permissions: agent.permissions(),
             provider: agent.session.provider.clone(),
             model: agent.session.model.clone(),
+            supports_images: agent.supports_images(),
             context: agent.context_usage().ok().map(Arc::new),
             ..RuntimeSnapshot::default()
         };
@@ -173,7 +174,7 @@ impl RuntimeHandle {
                 if matches!(message.role.as_str(), "user" | "assistant") && !content.is_empty() {
                     entries.push(crate::TranscriptEntry {
                         role: message.role.clone(),
-                        content: content.clone(),
+                        content: with_image_labels(content, &message.images),
                     });
                 } else if message.role == "tool" {
                     let name = message
@@ -361,6 +362,7 @@ impl RuntimeHandle {
         state.snapshot.context = agent.context_usage().ok().map(Arc::new);
         state.snapshot.provider = name.into();
         state.snapshot.model = model.into();
+        state.snapshot.supports_images = agent.supports_images();
         state.snapshot.status = RuntimeStatus::Idle;
         state.snapshot.last_result = None;
         state.snapshot.last_error = None;
@@ -375,18 +377,42 @@ impl RuntimeHandle {
     }
 
     pub fn submit(&self, prompt: impl Into<String>) -> Result<u64> {
+        self.submit_with_images(prompt, Vec::new())
+    }
+
+    /// Submit a message with image attachments (see docs/image-input). Fails
+    /// before starting when the current model does not accept images.
+    pub fn submit_with_images(
+        &self,
+        prompt: impl Into<String>,
+        images: Vec<mako_sdk::ImageRef>,
+    ) -> Result<u64> {
         let prompt = prompt.into();
         ensure!(!prompt.trim().is_empty(), "任务不能为空");
-        self.start(Some(prompt))
+        let shown = with_image_labels(&prompt, &images);
+        if !images.is_empty() {
+            let mut agent = self
+                .inner
+                .agent
+                .try_lock()
+                .context("Runtime 正在执行其他任务")?;
+            agent.attach_images(images)?;
+        }
+        self.start(Some(prompt), shown).inspect_err(|_| {
+            // Never let a refused submit's images ride along with a later message.
+            if let Ok(mut agent) = self.inner.agent.try_lock() {
+                let _ = agent.attach_images(Vec::new());
+            }
+        })
     }
 
     /// Continue the previous task from the current conversation state without a
     /// new user message: after a pause at the step limit, a failure or a cancel.
     pub fn continue_run(&self) -> Result<u64> {
-        self.start(None)
+        self.start(None, "继续上一任务".into())
     }
 
-    fn start(&self, prompt: Option<String>) -> Result<u64> {
+    fn start(&self, prompt: Option<String>, shown: String) -> Result<u64> {
         let executor = tokio::runtime::Handle::try_current()?;
         let token = self.lifetime.0.child_token();
         let run_id;
@@ -405,12 +431,8 @@ impl RuntimeHandle {
             state.active = Some(token.clone());
             // Messages for an earlier run must never leak into this one.
             self.inner.steering.lock().unwrap().clear();
-            self.inner.emit(
-                &mut state,
-                RuntimeEvent::Started {
-                    prompt: prompt.clone().unwrap_or_else(|| "继续上一任务".into()),
-                },
-            );
+            self.inner
+                .emit(&mut state, RuntimeEvent::Started { prompt: shown });
         }
         let inner = self.inner.clone();
         executor.spawn(async move {
@@ -603,9 +625,16 @@ impl RuntimeHandle {
             } => RuntimeReply::ApprovalSubmitted {
                 accepted: self.approve(run_id, approval_id, decision),
             },
-            RuntimeCommand::Submit { prompt } => RuntimeReply::Started {
-                run_id: self.submit(prompt)?,
-            },
+            RuntimeCommand::Submit { prompt, images } => {
+                let root = self.snapshot().workspace;
+                let images = images
+                    .iter()
+                    .map(|path| mako_sdk::ImageRef::from_file(&root.join(path)))
+                    .collect::<Result<Vec<_>>>()?;
+                RuntimeReply::Started {
+                    run_id: self.submit_with_images(prompt, images)?,
+                }
+            }
             RuntimeCommand::Continue => RuntimeReply::Started {
                 run_id: self.continue_run()?,
             },
@@ -628,4 +657,13 @@ impl RuntimeHandle {
             }
         })
     }
+}
+
+/// History text for a message with attachments: one `[图片] name size` line each.
+pub(crate) fn with_image_labels(content: &str, images: &[mako_sdk::ImageRef]) -> String {
+    let mut text = content.to_owned();
+    for image in images {
+        text.push_str(&format!("\n[图片] {}", image.label()));
+    }
+    text
 }

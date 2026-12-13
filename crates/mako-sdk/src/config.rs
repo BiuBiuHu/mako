@@ -17,6 +17,9 @@ pub struct ProviderConfig {
     pub api_key_env: String,
     #[serde(default)]
     pub extra_body: Map<String, Value>,
+    /// Models that accept image input. Unset: the built-in list. `["*"]`: all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision_models: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -60,6 +63,11 @@ const GLM_MODELS: &[&str] = &[
     "glm-4.7",
 ];
 
+// Models documented as accepting image input. Others can be enabled with
+// `vision_models` in the provider configuration.
+// https://help.aliyun.com/zh/model-studio/vision
+const VISION_MODELS: &[&str] = &["qwen4-max", "qwen3.7-plus", "qwen3.7-flash"];
+
 fn default_streaming() -> bool {
     true
 }
@@ -76,7 +84,7 @@ impl Default for Config {
             let extra_body = if name == "qwen" {
                 json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone()
             } else { Map::new() };
-            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body })
+            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body, vision_models: None })
         }).collect();
         Self {
             default_provider: "qwen".into(),
@@ -167,6 +175,18 @@ impl ProviderConfig {
         let mut seen = std::collections::HashSet::new();
         choices.retain(|model| seen.insert(model.clone()));
         choices
+    }
+
+    /// Whether the selected model accepts images; see docs/image-input.
+    pub fn supports_images(&self) -> bool {
+        if let Some(models) = &self.vision_models {
+            return models.iter().any(|m| m == "*" || m == &self.model);
+        }
+        let model = self.model.to_ascii_lowercase();
+        VISION_MODELS.contains(&model.as_str())
+            || model.contains("-vl")
+            || model.contains("vision")
+            || model.contains("omni")
     }
 
     pub(crate) fn omit_thinking_display(&self) -> bool {

@@ -132,6 +132,9 @@ pub struct RuntimeSnapshot {
     pub provider: String,
     #[serde(default)]
     pub model: String,
+    /// The current model accepts image attachments.
+    #[serde(default)]
+    pub supports_images: bool,
     pub status: RuntimeStatus,
     pub run_id: u64,
     pub sequence: u64,
@@ -155,6 +158,7 @@ impl Default for RuntimeSnapshot {
             permissions: Permissions::default(),
             pending_approval: None,
             provider: String::new(),
+            supports_images: false,
             model: String::new(),
             status: RuntimeStatus::Idle,
             run_id: 0,
@@ -183,6 +187,9 @@ pub enum RuntimeCommand {
     },
     Submit {
         prompt: String,
+        /// Image files sent with the message (absolute or workspace-relative).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<std::path::PathBuf>,
     },
     /// Continue the previous task from the current state without a new user message.
     Continue,

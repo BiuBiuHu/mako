@@ -75,7 +75,7 @@ impl Agent {
         }
         let (target, _) = self.instruction_target();
         let task = self.init_prompt(focus);
-        let mut result = match self.run_inner(&task, cancellation, emit).await {
+        let mut result = match self.run_inner(&task, Vec::new(), cancellation, emit).await {
             Ok(result) => result,
             Err(error) => return Some(Err(error)),
         };

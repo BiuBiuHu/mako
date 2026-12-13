@@ -14,6 +14,8 @@ pub(crate) struct Editor {
     index: Option<usize>,
     draft: String,
     pub error: Option<String>,
+    /// Images attached to the next message (docs/image-input).
+    pub images: Vec<mako_sdk::ImageRef>,
 }
 impl Default for Editor {
     fn default() -> Self {
@@ -27,6 +29,7 @@ impl Default for Editor {
             index: None,
             draft: String::new(),
             error: None,
+            images: Vec::new(),
         }
     }
 }
@@ -58,6 +61,7 @@ impl Editor {
         self.area = Self::default().area;
         self.index = None;
         self.error = None;
+        self.images.clear();
     }
     pub fn remember(&mut self, text: &str) {
         if self.history.last().is_none_or(|v| v != text) {
@@ -69,6 +73,10 @@ impl Editor {
         self.clear();
     }
     pub fn key(&mut self, key: KeyEvent) {
+        if key.code == KeyCode::Backspace && self.is_empty() && self.images.pop().is_some() {
+            self.error = None;
+            return;
+        }
         if key.code == KeyCode::Char('u') && key.modifiers.contains(KeyModifiers::CONTROL) {
             self.clear();
             return;
@@ -111,14 +119,25 @@ impl Editor {
                 " 任务 · Enter 发送 · Ctrl+J 换行 · Ctrl+U 清空 ".into()
             }
         });
+        let mut block = Block::bordered().title(title);
+        if !self.images.is_empty() {
+            let names: Vec<String> = self
+                .images
+                .iter()
+                .enumerate()
+                .map(|(i, image)| format!("[{}] {}", i + 1, image.label()))
+                .collect();
+            block = block.title_bottom(format!(
+                " 图片 {} · 空输入时 Backspace 删除最后一张 ",
+                names.join(" ")
+            ));
+        }
         self.area.set_block(
-            Block::bordered()
-                .title(title)
-                .border_style(Style::default().fg(if self.error.is_some() {
-                    Color::Yellow
-                } else {
-                    Color::Cyan
-                })),
+            block.border_style(Style::default().fg(if self.error.is_some() {
+                Color::Yellow
+            } else {
+                Color::Cyan
+            })),
         );
         frame.render_widget(&self.area, area);
     }
@@ -142,5 +161,36 @@ mod tests {
         assert_eq!(editor.text(), "previous");
         editor.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         assert!(editor.is_empty());
+    }
+
+    #[test]
+    fn attached_images_show_and_backspace_removes_them_only_when_empty() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        let mut editor = Editor::default();
+        editor
+            .images
+            .push(mako_sdk::ImageRef::from_bytes("shot.png", png).unwrap());
+        let mut terminal = Terminal::new(TestBackend::new(80, 5)).unwrap();
+        terminal.draw(|f| editor.draw(f, f.area(), false)).unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(screen.contains("[1] shot.png 1 KB"), "{screen}");
+        editor.insert("ab");
+        editor.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        editor.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(editor.images.len(), 1);
+        editor.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert!(editor.images.is_empty());
+        editor
+            .images
+            .push(mako_sdk::ImageRef::from_bytes("a.png", b"\x89PNG\r\n\x1a\n".to_vec()).unwrap());
+        editor.remember("sent");
+        assert!(editor.images.is_empty());
     }
 }

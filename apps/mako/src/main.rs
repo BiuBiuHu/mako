@@ -45,6 +45,9 @@ enum Commands {
     Run {
         #[command(flatten)]
         options: RunOptions,
+        /// 随任务发送图片（可重复，最多 8 张）；需要支持视觉的模型
+        #[arg(long = "image", value_name = "PATH")]
+        images: Vec<PathBuf>,
         prompt: String,
     },
     /// 全屏终端界面（聊天、工具记录、任务取消）
@@ -250,6 +253,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
         }
         Commands::Run {
             options,
+            images,
             mut prompt,
         } => {
             let config = Config::load(cli.config.as_deref())?;
@@ -263,8 +267,12 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                 }
                 ensure!(prompt.len() <= 1_000_000, "stdin 任务超过 1 MB");
             }
+            let images = images
+                .iter()
+                .map(|path| mako_sdk::ImageRef::from_file(path))
+                .collect::<Result<Vec<_>>>()?;
             let runtime = RuntimeHandle::new(agent);
-            let result = run_once(&runtime, &prompt, shutdown).await;
+            let result = run_once_with_images(&runtime, &prompt, images, shutdown).await;
             runtime.shutdown().await;
             print_result(result?, options.json)?;
         }
@@ -354,12 +362,21 @@ async fn run_once(
     prompt: &str,
     shutdown: &CancellationToken,
 ) -> Result<RunResult> {
+    run_once_with_images(runtime, prompt, Vec::new(), shutdown).await
+}
+
+async fn run_once_with_images(
+    runtime: &RuntimeHandle,
+    prompt: &str,
+    images: Vec<mako_sdk::ImageRef>,
+    shutdown: &CancellationToken,
+) -> Result<RunResult> {
     let mut events = runtime.subscribe();
     // `/retry` in chat continues from the current state without a new message.
-    let run_id = if prompt.trim() == "/retry" {
+    let run_id = if prompt.trim() == "/retry" && images.is_empty() {
         runtime.continue_run()?
     } else {
-        runtime.submit(prompt)?
+        runtime.submit_with_images(prompt, images)?
     };
     loop {
         let event = tokio::select! {

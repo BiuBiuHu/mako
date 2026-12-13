@@ -188,30 +188,7 @@ impl WorkspaceTools {
     // This is path validation for a trusted, non-concurrently-mutated workspace,
     // not an OS sandbox. Reject symlinks instead of following them.
     fn resolve(&self, path: &str, writing: bool) -> Result<PathBuf> {
-        let relative = Path::new(path);
-        ensure!(!relative.is_absolute(), "禁止绝对路径");
-        let mut result = self.root.clone();
-        for component in relative.components() {
-            match component {
-                Component::CurDir => continue,
-                Component::Normal(part) => {
-                    if writing {
-                        ensure!(!is_git_dir_name(part), "禁止修改 .git");
-                    }
-                    result.push(part);
-                    match std::fs::symlink_metadata(&result) {
-                        Ok(metadata) => {
-                            ensure!(!metadata.file_type().is_symlink(), "禁止符号链接路径")
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(e.into()),
-                    }
-                }
-                _ => bail!("路径不能包含 .. 或根目录"),
-            }
-        }
-        ensure!(result.starts_with(&self.root), "路径越出工作目录");
-        Ok(result)
+        resolve_in(&self.root, path, writing)
     }
 
     fn read_text(&self, path: &Path) -> Result<String> {
@@ -590,6 +567,34 @@ impl WorkspaceTools {
 
 /// Matches `.git` the way case-insensitive (macOS, Windows) file systems do, including
 /// Windows' trailing dot/space trimming, alternate data streams and the 8.3 short name.
+/// Workspace path validation shared by file tools and `view_image`.
+pub fn resolve_in(root: &Path, path: &str, writing: bool) -> Result<PathBuf> {
+    let relative = Path::new(path);
+    ensure!(!relative.is_absolute(), "禁止绝对路径");
+    let mut result = root.to_path_buf();
+    for component in relative.components() {
+        match component {
+            Component::CurDir => continue,
+            Component::Normal(part) => {
+                if writing {
+                    ensure!(!is_git_dir_name(part), "禁止修改 .git");
+                }
+                result.push(part);
+                match std::fs::symlink_metadata(&result) {
+                    Ok(metadata) => {
+                        ensure!(!metadata.file_type().is_symlink(), "禁止符号链接路径")
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            _ => bail!("路径不能包含 .. 或根目录"),
+        }
+    }
+    ensure!(result.starts_with(root), "路径越出工作目录");
+    Ok(result)
+}
+
 fn is_git_dir_name(part: &std::ffi::OsStr) -> bool {
     let Some(name) = part.to_str() else {
         return false;

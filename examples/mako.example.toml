@@ -48,6 +48,9 @@ model = "qwen4-max"
 models = ["qwen4-max", "qwen3.8-max", "qwen3.7-plus", "qwen3.8-flash", "qwen3.7-flash"]
 streaming = true # 服务不支持 SSE 时改为 false
 api_key_env = "DASHSCOPE_API_KEY"
+# 支持图片输入的模型。不写时使用内置名单（qwen4-max、qwen3.7-plus、qwen3.7-flash，
+# 以及名字含 -vl / vision / omni 的模型）；["*"] 表示全部支持。
+# vision_models = ["qwen4-max", "qwen3-vl-plus"]
 
 [providers.qwen.extra_body]
 enable_thinking = true

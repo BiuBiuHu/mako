@@ -43,6 +43,8 @@ pub struct Agent {
     plan_mode: bool,
     /// Shared with RuntimeHandle so messages can be queued while a run holds the agent.
     steering: Steering,
+    /// Images for the next submitted user message; see docs/image-input.
+    pending_images: Vec<mako_sdk::ImageRef>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -157,6 +159,7 @@ impl Agent {
             last_prompt: None,
             plan_mode: false,
             steering: Steering::default(),
+            pending_images: Vec::new(),
         }
     }
 
@@ -209,6 +212,9 @@ impl Agent {
         }
         if self.depth == 0 {
             definitions.extend(self.extension_definitions());
+            if self.provider.supports_images() {
+                definitions.push(mako_sdk::image::view_image_definition());
+            }
         }
         if self.plan_mode {
             definitions.retain(|v| {
@@ -219,6 +225,40 @@ impl Agent {
             definitions.extend(self.planning_definitions());
         }
         definitions
+    }
+
+    /// Whether the current model accepts images (attachments and `view_image`).
+    pub fn supports_images(&self) -> bool {
+        self.provider.supports_images()
+    }
+
+    /// Attach images to the next user message (`run`/`run_with_control`).
+    pub fn attach_images(&mut self, images: Vec<mako_sdk::ImageRef>) -> Result<()> {
+        ensure!(
+            images.is_empty() || self.supports_images(),
+            "当前模型 {}/{} 不支持图片输入。可以切换到支持视觉的模型（如 qwen4-max），或在配置的 providers.{}.vision_models 中加入该模型",
+            self.session.provider,
+            self.session.model,
+            self.session.provider
+        );
+        ensure!(
+            images.len() <= mako_sdk::image::MAX_IMAGES_PER_MESSAGE,
+            "每条消息最多 {} 张图片",
+            mako_sdk::image::MAX_IMAGES_PER_MESSAGE
+        );
+        self.pending_images = images;
+        Ok(())
+    }
+
+    /// Saved sessions keep image bytes in `.mako/images`; unsaved runs keep them in memory.
+    fn store_images(&self, images: &mut [mako_sdk::ImageRef]) -> Result<()> {
+        if self.session_path.is_some() && !images.is_empty() {
+            let dir = self.tools.root().join(mako_sdk::image::IMAGE_DIR);
+            for image in images {
+                image.persist(&dir)?;
+            }
+        }
+        Ok(())
     }
 
     pub async fn run(&mut self, prompt: &str) -> Result<RunResult> {
@@ -232,9 +272,11 @@ impl Agent {
         cancellation: &CancellationToken,
         emit: &(dyn Fn(ProgressEvent) + Send + Sync),
     ) -> Result<RunResult> {
+        // Attachments belong to this message only, whatever happens to it.
+        let images = std::mem::take(&mut self.pending_images);
         let result = match self.run_init(prompt, cancellation, emit).await {
             Some(result) => result,
-            None => self.run_inner(prompt, cancellation, emit).await,
+            None => self.run_inner(prompt, images, cancellation, emit).await,
         };
         if result.is_err() {
             self.checkpoint()?;
@@ -268,6 +310,7 @@ impl Agent {
     async fn run_inner(
         &mut self,
         prompt: &str,
+        mut images: Vec<mako_sdk::ImageRef>,
         cancellation: &CancellationToken,
         emit: &(dyn Fn(ProgressEvent) + Send + Sync),
     ) -> Result<RunResult> {
@@ -300,7 +343,10 @@ impl Agent {
             prompt.to_owned()
         };
         if compact_focus.is_none() {
-            self.session.messages.push(Message::text("user", &prompt));
+            self.store_images(&mut images)?;
+            self.session
+                .messages
+                .push(Message::user_with_images(&prompt, images));
         }
         if let Some(rest) = prompt.strip_prefix("/agent ") {
             let (name, task) = rest.split_once(' ').context("用法：/agent NAME TASK")?;
@@ -443,9 +489,34 @@ impl Agent {
             let calls = message.tool_calls.clone();
             self.session.messages.push(message);
             let mut proposed_plan = None;
+            let mut viewed = Vec::new();
             for call in calls {
                 let name = call.function.name.clone();
                 let call_id = call.id.clone();
+                if self.depth == 0
+                    && name == mako_sdk::image::VIEW_IMAGE_TOOL
+                    && self.provider.supports_images()
+                {
+                    let result = if cancellation.is_cancelled() {
+                        cancelled_tool_result()
+                    } else {
+                        emit(ProgressEvent::ToolStarted {
+                            arguments: call.function.arguments.clone(),
+                            call_id: call_id.clone(),
+                            name: name.clone(),
+                        });
+                        self.view_image(&call.function.arguments, &mut viewed)
+                    };
+                    self.session
+                        .messages
+                        .push(Message::tool(&call.id, serde_json::to_string(&result)?));
+                    emit(ProgressEvent::ToolFinished {
+                        call_id,
+                        name,
+                        result,
+                    });
+                    continue;
+                }
                 // Subagents have neither tool: their whitelist path below refuses them.
                 if (self.depth == 0 && (name == planning::TODO_TOOL || name == planning::PLAN_TOOL))
                     || self.blocked_by_plan_mode(&name)
@@ -578,6 +649,17 @@ impl Agent {
                     result,
                 });
             }
+            if !viewed.is_empty() {
+                // Tool messages carry text only; the images follow as a user message.
+                let names: Vec<String> = viewed
+                    .iter()
+                    .map(|i: &mako_sdk::ImageRef| i.name.clone())
+                    .collect();
+                self.session.messages.push(Message::user_with_images(
+                    format!("[view_image] 工具读取的图片：{}", names.join("、")),
+                    viewed,
+                ));
+            }
             self.checkpoint()?;
             if cancellation.is_cancelled() {
                 return Err(Cancelled.into());
@@ -618,6 +700,29 @@ impl Agent {
             usage,
             paused: true,
         })
+    }
+}
+
+impl Agent {
+    fn view_image(&self, arguments: &str, viewed: &mut Vec<mako_sdk::ImageRef>) -> Value {
+        if viewed.len() >= mako_sdk::image::MAX_IMAGES_PER_MESSAGE {
+            return json!({"ok":false,"error":format!("一轮最多查看 {} 张图片", mako_sdk::image::MAX_IMAGES_PER_MESSAGE)});
+        }
+        let loaded =
+            mako_sdk::image::read_workspace_image(self.tools.root(), arguments).and_then(|image| {
+                let mut images = [image];
+                self.store_images(&mut images)?;
+                let [image] = images;
+                Ok(image)
+            });
+        match loaded {
+            Ok(image) => {
+                let result = json!({"ok":true,"result":format!("已加载图片 {}（{}），内容见下一条消息", image.name, image.label())});
+                viewed.push(image);
+                result
+            }
+            Err(error) => json!({"ok":false,"error":format!("{error:#}")}),
+        }
     }
 }
 
