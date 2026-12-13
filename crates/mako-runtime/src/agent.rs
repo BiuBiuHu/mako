@@ -1,6 +1,7 @@
 mod code_mode;
 mod compaction;
 mod extensions;
+mod goal;
 mod init;
 mod planning;
 mod steering;
@@ -8,6 +9,10 @@ mod team;
 mod usage;
 pub use code_mode::NESTED_MARK as CODE_CALL_MARK;
 pub use compaction::CompactionReport;
+pub use goal::{
+    DEFAULT_MAX_TURNS, GOAL_MESSAGE_MARK, GoalAction, GoalLimits, MAX_OBJECTIVE_CHARS,
+    MAX_TURNS_LIMIT, parse_goal_command,
+};
 use std::sync::Arc;
 use std::{
     collections::HashSet,
@@ -57,6 +62,12 @@ pub struct Agent {
     team_seat: Option<team::TeamSeat>,
     /// Destination for events produced outside this agent's run loop.
     event_sink: Option<team::EventSink>,
+    /// Shared with RuntimeHandle: `/goal pause` while a goal run holds the agent.
+    goal_pause: goal::GoalPause,
+    /// Tool calls processed so far; goal mode detects turns that did nothing.
+    tool_calls: usize,
+    /// Refuse every tool call (the goal's budget wrap-up turn).
+    tools_disabled: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -68,6 +79,9 @@ pub struct RunResult {
     /// (`RuntimeHandle::continue_run`) without repeating the user message.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+    /// The goal after a goal run (see docs/goal-mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<crate::session::Goal>,
 }
 
 impl Agent {
@@ -151,6 +165,7 @@ impl Agent {
             workspace: tools.root().to_owned(),
             messages: vec![Message::text("system", system.clone())],
             todos: Vec::new(),
+            goal: None,
         };
         Self {
             approvals: None,
@@ -181,6 +196,9 @@ impl Agent {
             team_owner: None,
             team_seat: None,
             event_sink: None,
+            goal_pause: Default::default(),
+            tool_calls: 0,
+            tools_disabled: false,
         }
     }
 
@@ -200,6 +218,7 @@ impl Agent {
             // Refresh system permissions from this invocation, not a stale saved flag.
             loaded.messages[0] = self.session.messages[0].clone();
             self.session = loaded;
+            self.settle_loaded_goal();
         } else {
             ensure!(
                 !path.exists(),
@@ -255,6 +274,7 @@ impl Agent {
         }
         if self.depth == 0 {
             definitions.extend(self.planning_definitions());
+            definitions.extend(self.goal_definitions());
         }
         definitions
     }
@@ -507,6 +527,7 @@ impl Agent {
                         steps: step + child_steps,
                         usage,
                         paused: false,
+                        goal: None,
                     });
                 };
                 self.session.messages.push(message);
@@ -525,6 +546,7 @@ impl Agent {
                     steps: step + child_steps,
                     usage,
                     paused: false,
+                    goal: None,
                 });
             }
             // Validate the entire batch before any side effects.
@@ -548,6 +570,25 @@ impl Agent {
             for call in calls {
                 let name = call.function.name.clone();
                 let call_id = call.id.clone();
+                self.tool_calls += 1;
+                if self.tools_disabled || (self.depth == 0 && name == goal::GOAL_TOOL) {
+                    let result = if cancellation.is_cancelled() {
+                        cancelled_tool_result()
+                    } else if self.tools_disabled {
+                        json!({"ok":false,"denied":true,"error":"目标预算已用完，收尾阶段不能使用工具；请直接用文字总结。"})
+                    } else {
+                        self.update_goal(&call.function.arguments, emit)
+                    };
+                    self.session
+                        .messages
+                        .push(Message::tool(&call.id, serde_json::to_string(&result)?));
+                    emit(ProgressEvent::ToolFinished {
+                        call_id,
+                        name,
+                        result,
+                    });
+                    continue;
+                }
                 if self.depth == 0
                     && name == mako_sdk::image::VIEW_IMAGE_TOOL
                     && self.provider.supports_images()
@@ -703,6 +744,7 @@ impl Agent {
                     steps: step + child_steps,
                     usage,
                     paused: false,
+                    goal: None,
                 });
             }
         }
@@ -722,6 +764,7 @@ impl Agent {
             steps: self.max_steps + child_steps,
             usage,
             paused: true,
+            goal: None,
         })
     }
 }

@@ -28,6 +28,10 @@ Code Mode：输入 `/code`（或启动 `mako tui --code-mode`）后，模型可�
 
 支持视觉的模型（默认的 qwen4-max 即可）可以看图：把图片文件拖进终端、粘贴图片路径、按 Ctrl+V（Windows Terminal 下用 Alt+V）粘贴剪贴板截图，或输入 `/image 路径`；附件显示在输入框下边框，空输入框按 Backspace 删除最后一张。模型也会用 `view_image` 工具自己打开工作区里的图片。非交互模式用 `mako run --image a.png "这个报错是什么意思"`。Linux 读剪贴板需要 `wl-clipboard` 或 `xclip`。其他厂商的视觉模型在配置里用 `vision_models` 声明，详见[技术方案](docs/image-input/04-engineering/technical-design.md)。
 
+## 目标模式
+
+`/goal 目标描述` 让 Mako 自主地一轮接一轮推进，直到目标达成（模型附上证据）、确实受阻、或用完轮数/token 预算，不用反复输入“继续”。目标要写成可验证的结果，例如 `/goal --turns 10 tests/auth 下的测试全部通过，cargo clippy 无警告`。`/goal` 查看进度，`/goal pause` 本轮结束后暂停，Esc 立即中断，`/goal resume` 继续，`/goal clear` 清除。非交互模式：`mako run --goal --allow-write --allow-shell "目标"`。无人值守时建议提前授予需要的权限，否则会停在审批上。详见[技术方案](docs/goal-mode/04-engineering/technical-design.md)。
+
 ## 文档
 
 - [项目指令、Skills、Rules 和 Subagents](docs/project-customization.md)

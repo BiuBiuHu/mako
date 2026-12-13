@@ -20,6 +20,37 @@ pub struct Session {
     /// The agent's task list; see docs/todos-plan-mode.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub todos: Vec<Todo>,
+    /// The user's long-running goal; see docs/goal-mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<Goal>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Goal {
+    pub objective: String,
+    pub status: GoalStatus,
+    /// Turns in the current (or last) goal run; reset by resume.
+    pub turns: u32,
+    pub total_turns: u32,
+    pub max_turns: u32,
+    pub tokens_used: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_budget: Option<u64>,
+    pub elapsed_secs: u64,
+    /// Why the status last changed, or the model's evidence summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalStatus {
+    Active,
+    Paused,
+    Complete,
+    Blocked,
+    BudgetLimited,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

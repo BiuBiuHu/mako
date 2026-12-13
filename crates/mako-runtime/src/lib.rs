@@ -8,7 +8,7 @@ pub use history::SessionSummary;
 pub mod session;
 
 pub use agent::{
-    Agent, CODE_CALL_MARK, Cancelled, CompactionReport, ContextUsage, EventSink, MemberStatus, MemberView,
+    Agent, CODE_CALL_MARK, Cancelled, CompactionReport, ContextUsage, EventSink, GoalAction, GoalLimits, parse_goal_command, MemberStatus, MemberView,
     RunResult, TeamSnapshot, TeamTask, ToolResultSize,
 };
 pub use approvals::{ApprovalDecision, ApprovalRequest};
@@ -17,5 +17,5 @@ pub use events::{
     EventEnvelope, ProgressEvent, RuntimeCommand, RuntimeEvent, RuntimeReply, RuntimeSnapshot,
     RuntimeStatus, TranscriptEntry,
 };
-pub use session::{Session, Todo, TodoStatus};
+pub use session::{Goal, GoalStatus, Session, Todo, TodoStatus};
 pub use tokio_util::sync::CancellationToken;

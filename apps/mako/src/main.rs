@@ -48,6 +48,15 @@ enum Commands {
         /// 随任务发送图片（可重复，最多 8 张）；需要支持视觉的模型
         #[arg(long = "image", value_name = "PATH")]
         images: Vec<PathBuf>,
+        /// 目标模式：把 prompt 当作目标，自主多轮推进直到达成、受阻或预算用完
+        #[arg(long, conflicts_with = "images")]
+        goal: bool,
+        /// 目标模式轮数上限（默认 20，最多 200）
+        #[arg(long, requires = "goal", value_name = "N")]
+        goal_turns: Option<u32>,
+        /// 目标模式累计 token 预算
+        #[arg(long, requires = "goal", value_name = "N")]
+        goal_tokens: Option<u64>,
         prompt: String,
     },
     /// 全屏终端界面（聊天、工具记录、任务取消）
@@ -241,12 +250,24 @@ fn print_result(result: RunResult, json: bool) -> Result<()> {
         println!(
             "{}",
             serde_json::to_string(
-                &serde_json::json!({"text":result.text,"steps":result.steps,"usage":result.usage,"paused":result.paused})
+                &serde_json::json!({"text":result.text,"steps":result.steps,"usage":result.usage,"paused":result.paused,"goal":result.goal})
             )?
         );
     } else if !result.paused {
         println!("{}", result.text);
         eprintln!("[完成] {} 轮模型调用", result.steps);
+        if let Some(goal) = &result.goal {
+            eprintln!("{}", goal_summary(goal));
+        }
+    }
+    // A goal run succeeds only when the goal was achieved.
+    if let Some(goal) = &result.goal {
+        anyhow::ensure!(
+            goal.status == mako_runtime::GoalStatus::Complete,
+            "目标未完成（{:?}）：{}",
+            goal.status,
+            goal.note.as_deref().unwrap_or("")
+        );
     }
     // Scripts must not mistake an unfinished task for success.
     anyhow::ensure!(
@@ -302,6 +323,9 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
         Commands::Run {
             options,
             images,
+            goal,
+            goal_turns,
+            goal_tokens,
             mut prompt,
         } => {
             let config = Config::load(cli.config.as_deref())?;
@@ -321,7 +345,18 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                 .collect::<Result<Vec<_>>>()?;
             let runtime = RuntimeHandle::new(agent);
             mcp_hints(&runtime, options.allow_mcp);
-            let result = run_once_with_images(&runtime, &prompt, images, shutdown).await;
+            let result = if goal {
+                let limits = mako_runtime::GoalLimits {
+                    max_turns: goal_turns,
+                    token_budget: goal_tokens,
+                };
+                match runtime.set_goal(&prompt, &limits) {
+                    Ok(run_id) => wait_run(&runtime, run_id, shutdown).await,
+                    Err(error) => Err(error),
+                }
+            } else {
+                run_once_with_images(&runtime, &prompt, images, shutdown).await
+            };
             runtime.shutdown().await;
             print_result(result?, options.json)?;
         }
@@ -344,7 +379,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                     "/exit" | "/quit" => break,
                     "/help" => {
                         eprintln!(
-                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/plan [任务] 计划模式，/approve 批准执行；/team [任务] 团队模式（/team status、/team off）；/code 打开 Code Mode，/code off 关闭；/init 生成项目指令；/context 上下文占用；/retry 从当前状态继续上一任务；/exit 退出。多行任务请用 run - 从 stdin 读取。"
+                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/plan [任务] 计划模式，/approve 批准执行；/team [任务] 团队模式（/team status、/team off）；/code 打开 Code Mode，/code off 关闭；/goal [--turns N] 目标 目标模式（/goal 查看、/goal resume 继续、/goal clear 清除）；/init 生成项目指令；/context 上下文占用；/retry 从当前状态继续上一任务；/exit 退出。多行任务请用 run - 从 stdin 读取。"
                         );
                         continue;
                     }
@@ -365,6 +400,42 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                         continue;
                     }
                     "" => continue,
+                    text if text == "/goal" || text.starts_with("/goal ") => {
+                        use mako_runtime::GoalAction;
+                        let started = match mako_runtime::parse_goal_command(&text["/goal".len()..]) {
+                            Ok(GoalAction::Status) => {
+                                match runtime.goal() {
+                                    Some(goal) => eprintln!("{}", goal_summary(&goal)),
+                                    None => eprintln!("当前没有目标。用法：/goal [--turns N] [--tokens N] 目标描述"),
+                                }
+                                continue;
+                            }
+                            Ok(GoalAction::Set { objective, limits }) => runtime.set_goal(&objective, &limits),
+                            Ok(GoalAction::Resume { limits }) => runtime.resume_goal(&limits),
+                            Ok(GoalAction::Pause) => Err(anyhow::anyhow!("chat 模式下按 Ctrl+C 中断运行中的目标")),
+                            Ok(GoalAction::Clear) => {
+                                match runtime.clear_goal() {
+                                    Ok(_) => eprintln!("目标已清除"),
+                                    Err(error) => eprintln!("错误：{error:#}"),
+                                }
+                                continue;
+                            }
+                            Err(error) => Err(error),
+                        };
+                        match started {
+                            Ok(run_id) => match wait_run(&runtime, run_id, shutdown).await {
+                                Ok(result) => {
+                                    println!("{}", result.text);
+                                    if let Some(goal) = &result.goal {
+                                        eprintln!("{}", goal_summary(goal));
+                                    }
+                                }
+                                Err(error) => return Err(error.context("请检查配置/预算后重启并恢复会话")),
+                            },
+                            Err(error) => eprintln!("错误：{error:#}"),
+                        }
+                        continue;
+                    }
                     _ => {}
                 }
                 match run_once(&runtime, &line, shutdown).await {
@@ -422,13 +493,62 @@ async fn run_once_with_images(
     images: Vec<mako_sdk::ImageRef>,
     shutdown: &CancellationToken,
 ) -> Result<RunResult> {
-    let mut events = runtime.subscribe();
     // `/retry` in chat continues from the current state without a new message.
     let run_id = if prompt.trim() == "/retry" && images.is_empty() {
         runtime.continue_run()?
     } else {
         runtime.submit_with_images(prompt, images)?
     };
+    wait_run(runtime, run_id, shutdown).await
+}
+
+fn goal_summary(goal: &mako_runtime::Goal) -> String {
+    format!(
+        "[目标 {:?}] 本次 {}/{} 轮，累计 {} 轮，{} token{}，{} 秒{}",
+        goal.status,
+        goal.turns,
+        goal.max_turns,
+        goal.total_turns,
+        goal.tokens_used,
+        goal.token_budget
+            .map(|b| format!(" / {b}"))
+            .unwrap_or_default(),
+        goal.elapsed_secs,
+        goal.note
+            .as_deref()
+            .map(|n| format!("：{n}"))
+            .unwrap_or_default()
+    )
+}
+
+/// The result of `run_id` if it has already ended.
+fn finished(runtime: &RuntimeHandle, run_id: u64) -> Result<Option<RunResult>> {
+    let snapshot = runtime.snapshot();
+    if snapshot.run_id != run_id {
+        return Ok(None);
+    }
+    match snapshot.status {
+        RuntimeStatus::Completed => Ok(Some(snapshot.last_result.context("Runtime 缺少最终结果")?)),
+        RuntimeStatus::Failed => anyhow::bail!("{}", snapshot.last_error.unwrap_or_default()),
+        RuntimeStatus::Cancelled => Err(Cancelled.into()),
+        RuntimeStatus::Closed => {
+            anyhow::bail!("{}", snapshot.last_error.unwrap_or("Runtime 已关闭".into()))
+        }
+        _ => Ok(None),
+    }
+}
+
+async fn wait_run(
+    runtime: &RuntimeHandle,
+    run_id: u64,
+    shutdown: &CancellationToken,
+) -> Result<RunResult> {
+    // Subscribing after the start can miss early progress lines but never the
+    // end: a run that already finished is read from the snapshot.
+    let mut events = runtime.subscribe();
+    if let Some(result) = finished(runtime, run_id)? {
+        return Ok(result);
+    }
     loop {
         let event = tokio::select! {
             _ = shutdown.cancelled() => { runtime.cancel(run_id); runtime.shutdown().await; return Err(Cancelled.into()); },
@@ -460,6 +580,17 @@ async fn run_once_with_images(
                             mako_runtime::TodoStatus::Completed => "[x]",
                         };
                         eprintln!("  {mark} {}", todo.content);
+                    }
+                }
+                RuntimeEvent::Progress {
+                    event: ProgressEvent::GoalUpdated { goal: Some(goal) },
+                } => {
+                    if goal.status == mako_runtime::GoalStatus::Active {
+                        if goal.turns > 0 {
+                            eprintln!("[目标] 第 {}/{} 轮", goal.turns, goal.max_turns);
+                        }
+                    } else {
+                        eprintln!("[目标] {:?}", goal.status);
                     }
                 }
                 RuntimeEvent::Completed { result } => return Ok(result),
