@@ -9,3 +9,7 @@
 ## 发布前状态
 
 候选 3ef9f547f9bda754c3262e036881a8ed7a30b420 已通过 PR #22 合入主干 7ca3223b34ba18c077f39f357d45c20ae4de0a14。官网源提交 1bc2480f84ed9db9323c261dec5a6196a37a5f0e。草稿下载、签名、公证和回归详见测试报告。
+
+## 公开结果
+
+GitHub Release v0.6.0 与 gh-pages 已发布。2026-12-13T01:53:56.734843+00:00 观察结束，下载、安装、升级、页面来源及版本复核通过。详见 artifact-evidence.json 和 observation.json。
