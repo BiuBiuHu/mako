@@ -3,6 +3,7 @@ mod extensions;
 mod init;
 mod planning;
 mod steering;
+mod team;
 mod usage;
 pub use compaction::CompactionReport;
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub(crate) use steering::{MAX_QUEUED, MAX_STEER_BYTES, Steering};
+pub use team::{EventSink, MemberStatus, MemberView, TeamSnapshot, TeamTask};
 pub use usage::{ContextUsage, ToolResultSize};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -45,6 +47,12 @@ pub struct Agent {
     steering: Steering,
     /// Images for the next submitted user message; see docs/image-input.
     pending_images: Vec<mako_sdk::ImageRef>,
+    /// The lead owns its team; see docs/agent-team.
+    team_owner: Option<Arc<team::Team>>,
+    /// Lead and teammates: which team and under which name.
+    team_seat: Option<team::TeamSeat>,
+    /// Destination for events produced outside this agent's run loop.
+    event_sink: Option<team::EventSink>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -165,6 +173,9 @@ impl Agent {
             plan_mode: false,
             steering: Steering::default(),
             pending_images: Vec::new(),
+            team_owner: None,
+            team_seat: None,
+            event_sink: None,
         }
     }
 
@@ -215,6 +226,7 @@ impl Agent {
                     .is_some_and(|n| allowed.contains(n))
             });
         }
+        definitions.extend(self.team_definitions());
         if self.depth == 0 {
             definitions.extend(self.extension_definitions());
             if self.provider.supports_images() {
@@ -286,10 +298,13 @@ impl Agent {
             _ = cancellation.cancelled() => return Err(Cancelled.into()),
             _ = self.tools.prepare() => {}
         }
+        self.team_begin_run(cancellation);
         let result = match self.run_init(prompt, cancellation, emit).await {
             Some(result) => result,
             None => self.run_inner(prompt, images, cancellation, emit).await,
         };
+        // No teammate may outlive the run: approvals and cancellation are run-scoped.
+        self.team_end_run().await;
         if result.is_err() {
             self.checkpoint()?;
         }
@@ -330,7 +345,11 @@ impl Agent {
         if cancellation.is_cancelled() {
             return Err(Cancelled.into());
         }
-        let prompt = match self.mode_command(prompt, emit) {
+        let command = match self.mode_command(prompt, emit) {
+            Some(command) => Some(command),
+            None => self.team_command(prompt, emit),
+        };
+        let prompt = match command {
             Some(planning::ModeCommand::Reply(text)) => {
                 return Ok(RunResult {
                     text,
@@ -397,7 +416,10 @@ impl Agent {
             self.refresh_system()?;
             self.delegations = 0;
             let definitions = self.tool_definitions();
-            self.model_loop(&definitions, cancellation, emit).await
+            self.team_begin_run(cancellation);
+            let result = self.model_loop(&definitions, cancellation, emit).await;
+            self.team_end_run().await;
+            result
         }
         .await;
         if result.is_err() {
@@ -418,6 +440,7 @@ impl Agent {
         let mut retried_empty = false;
         for step in 1..=self.max_steps {
             self.deliver_steering(emit);
+            self.deliver_team_mail();
             if compactions < compaction::MAX_AUTO_COMPACTIONS
                 && self.estimated_tokens(definitions)? >= self.compact_threshold()
             {
@@ -477,6 +500,11 @@ impl Agent {
                     // The user wrote during the last model call: answer that too.
                     continue;
                 }
+                // Teammates still working: wait for their reports instead of ending
+                // the run (which would interrupt them). See docs/agent-team 4.4.
+                if step < self.max_steps && self.await_team(cancellation).await? {
+                    continue;
+                }
                 return Ok(RunResult {
                     text,
                     steps: step + child_steps,
@@ -529,6 +557,28 @@ impl Agent {
                     });
                     continue;
                 }
+                if self.offers_team_tool(&name) && !self.blocked_by_plan_mode(&name) {
+                    let result = if cancellation.is_cancelled() {
+                        cancelled_tool_result()
+                    } else {
+                        emit(ProgressEvent::ToolStarted {
+                            arguments: call.function.arguments.clone(),
+                            call_id: call_id.clone(),
+                            name: name.clone(),
+                        });
+                        self.team_tool(&name, &call.function.arguments, cancellation)
+                            .await
+                    };
+                    self.session
+                        .messages
+                        .push(Message::tool(&call.id, serde_json::to_string(&result)?));
+                    emit(ProgressEvent::ToolFinished {
+                        call_id,
+                        name,
+                        result,
+                    });
+                    continue;
+                }
                 // Subagents have neither tool: their whitelist path below refuses them.
                 if (self.depth == 0 && (name == planning::TODO_TOOL || name == planning::PLAN_TOOL))
                     || self.blocked_by_plan_mode(&name)
@@ -570,13 +620,19 @@ impl Agent {
                     .as_ref()
                     .is_none_or(|a| a.contains(&name));
                 let extension = matches!(name.as_str(), "activate_skill" | "run_subagent");
+                // Checked before approval: never ask the user for a write that is refused.
+                let conflict = if allowed && !cancellation.is_cancelled() {
+                    self.team_file_conflict(&name, &call.function.arguments)
+                } else {
+                    None
+                };
                 let change = if allowed && self.approvals.is_some() && !cancellation.is_cancelled()
                 {
                     self.tools.prepare_change(&name, &call.function.arguments)
                 } else {
                     Ok(None)
                 };
-                let approved = if !allowed {
+                let approved = if !allowed || conflict.is_some() {
                     false
                 } else if let (Some(approvals), Some(permission)) =
                     (&self.approvals, self.tools.required_permission(&name))
@@ -609,6 +665,8 @@ impl Agent {
                     cancelled_tool_result()
                 } else if !allowed {
                     json!({"ok":false,"error":"工具不在此子代理的 tools 白名单中"})
+                } else if let Some(conflict) = conflict {
+                    json!({"ok":false,"error":conflict})
                 } else if !approved {
                     json!({"ok":false,"denied":true,"error":"用户拒绝了此操作；不要重试或通过其他工具绕过拒绝。"})
                 } else if let Err(error) = &change {

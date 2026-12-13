@@ -54,7 +54,8 @@ impl ApprovalView {
             self.offset.saturating_sub(amount)
         };
     }
-    pub fn draw(&mut self, frame: &mut Frame, request: &ApprovalRequest) {
+    /// `teammate`: the actor is an agent-team member rather than a project subagent.
+    pub fn draw(&mut self, frame: &mut Frame, request: &ApprovalRequest, teammate: bool) {
         self.sync(request);
         let full = frame.area();
         let area = Rect::new(
@@ -92,7 +93,7 @@ impl ApprovalView {
         let actor = request
             .actor
             .as_ref()
-            .map(|a| format!(" · 子代理 {a}"))
+            .map(|a| format!(" · {} {a}", if teammate { "队友" } else { "子代理" }))
             .unwrap_or_default();
         frame.render_widget(Paragraph::new(format!("工具：{}{actor}  ·  任务 #{} / 审批 #{}\n权限：{}\n以下为完整执行信息，可滚动查看：",request.tool_name,request.run_id,request.approval_id,capability)),areas[0]);
         if self
@@ -268,10 +269,10 @@ mod rendering_tests {
         let request=ApprovalRequest {approval_id:1,run_id:1,call_id:"a".into(),actor:None,previous_content:None, workspace:"/fixture".into(),tool_name:"write_file".into(),permission:mako_sdk::PermissionKind::Write,arguments:serde_json::json!({"path":"index.html","content":format!("{}\nEND_OF_FULL_CONTENT", "line\n".repeat(100))}).to_string()};
         let mut view = ApprovalView::default();
         let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
-        terminal.draw(|f| view.draw(f, &request)).unwrap();
+        terminal.draw(|f| view.draw(f, &request, false)).unwrap();
         assert_eq!(view.decision(), ApprovalDecision::AllowOnce);
         view.scroll(true, usize::MAX);
-        terminal.draw(|f| view.draw(f, &request)).unwrap();
+        terminal.draw(|f| view.draw(f, &request, false)).unwrap();
         let rendered = terminal
             .backend()
             .buffer()
@@ -284,7 +285,7 @@ mod rendering_tests {
         assert_eq!(view.decision(), ApprovalDecision::AllowOnce);
         for (width, height) in [(60, 18), (80, 24), (20, 8), (2, 2)] {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-            terminal.draw(|f| view.draw(f, &request)).unwrap();
+            terminal.draw(|f| view.draw(f, &request, false)).unwrap();
             if width < 60 {
                 assert_eq!(view.decision(), ApprovalDecision::Deny);
             } else {

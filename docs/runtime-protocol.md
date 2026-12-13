@@ -101,11 +101,13 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 
 上下文占用：`{"id":"req-4","command":{"type":"context"}}` 返回 `{"type":"context","usage":{...}}`，字段包括 `estimated_tokens`（与自动压缩判断相同的数字）、`max_tokens`、`compact_at`、`provider_prompt_tokens`（厂商上次报告，可能为 null）、分项估算 `system_tokens` / `tool_definition_tokens` / `user_tokens` / `assistant_tokens` / `tool_result_tokens`、`messages`，以及最多 5 条 `largest_tool_results {name, summary, tokens}`。运行中每次模型返回和自动压缩后产生 `progress` / `context_usage {usage}` 事件；快照新增可选字段 `context`。任务运行中 `context` 命令返回最近一次的值。
 
+团队模式（agent team，新增命令文本、事件与快照字段，`protocol_version` 仍为 1）：用 `submit` 提交 `/team`、`/team 任务`、`/team status`、`/team off`；`serve --team` 启动即开启。`/team`、`/team off`、`/team status` 不调用模型，以 `steps: 0` 的 `completed` 返回说明文字。事件：`progress` / `team_mode_changed {enabled}`；`team_updated {team}`（完整团队状态：`members[] {name, agent?, status: idle|working|stopped}`、`tasks[] {id, title, details?, status, assignee?, depends_on?}`）；`team_message {from, to, text}`（成员消息，`to` 为 `lead` 的是队友汇报）；`teammate_activity {name, text}`（队友工具活动）。队友的审批请求照常以 `approval_requested` 发出，`request.actor` 为队友名；多个队友的审批排队，任一时刻最多一个待处理。快照新增 `team_mode` 与 `team`。详见 [Agent Team 技术方案](agent-team/04-engineering/technical-design.md)。
+
 终止类型为 `completed`、`failed`、`cancelled`；Runtime 关闭时还有 `closed` 事件。终止事件只表示任务生命周期，工具执行成功或命令退出码应读取 `tool_finished.result`。模型 token 级文本增量尚未实现。
 
 事件和请求响应可能交错；用请求 id 配对响应，用 run_id 归属任务，不要假设二者的固定先后。`sequence` 在一个子进程内递增，进程重启后从头开始。
 
-事件广播缓冲区为 256 条。读取落后时，服务端发出：
+事件广播缓冲区为 1024 条（团队模式下多个队友会同时产生事件）。读取落后时，服务端发出：
 
 ```json
 {"type":"snapshot","reason":"lagged","skipped":12,"snapshot":{"status":"completed","run_id":1,"sequence":300,"last_result":{"text":"完成","steps":30,"usage":[]},"last_error":null}}

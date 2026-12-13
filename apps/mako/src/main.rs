@@ -111,6 +111,9 @@ struct RunOptions {
     /// run 模式输出 JSON，便于脚本处理
     #[arg(long)]
     json: bool,
+    /// 开启团队模式：模型可创建最多 4 个并行队友（也可在会话中用 /team 开启）
+    #[arg(long)]
+    team: bool,
 }
 
 impl RunOptions {
@@ -129,6 +132,7 @@ impl RunOptions {
             session: None,
             resume: false,
             json: false,
+            team: false,
         }
     }
 }
@@ -198,6 +202,7 @@ fn build_agent(
         config.max_context_bytes,
     );
     agent.set_max_context_tokens(config.max_context_tokens);
+    agent.set_team_mode(options.team);
     if let Some(path) = &options.session {
         agent.set_session(path, options.resume)?;
     }
@@ -334,7 +339,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                     "/exit" | "/quit" => break,
                     "/help" => {
                         eprintln!(
-                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/plan [任务] 计划模式，/approve 批准执行；/init 生成项目指令；/context 上下文占用；/retry 从当前状态继续上一任务；/exit 退出。多行任务请用 run - 从 stdin 读取。"
+                            "输入任务开始执行。权限由启动参数决定；/compact [重点] 压缩上下文；/plan [任务] 计划模式，/approve 批准执行；/team [任务] 团队模式（/team status、/team off）；/init 生成项目指令；/context 上下文占用；/retry 从当前状态继续上一任务；/exit 退出。多行任务请用 run - 从 stdin 读取。"
                         );
                         continue;
                     }

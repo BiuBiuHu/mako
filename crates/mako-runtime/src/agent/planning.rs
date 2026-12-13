@@ -112,7 +112,11 @@ impl Agent {
 
     /// Whether plan mode forbids this tool: anything needing a permission, and subagents.
     pub(crate) fn blocked_by_plan_mode(&self, name: &str) -> bool {
-        self.plan_mode && (self.tools.required_permission(name).is_some() || name == "run_subagent")
+        self.plan_mode
+            && (self.tools.required_permission(name).is_some()
+                || name == "run_subagent"
+                // Teams write code; only reading the team state is allowed.
+                || (team::is_team_tool(name) && !matches!(name, "team_status" | "team_wait")))
     }
 
     pub(crate) fn update_todos(

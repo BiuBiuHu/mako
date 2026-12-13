@@ -1,0 +1,98 @@
+{
+  "result": "PASS",
+  "fixture": "loopback HTTP, no real model",
+  "binary": "<repo>/target/release/mako",
+  "requests": 16,
+  "model_calls": [
+    [
+      "lead",
+      0.0,
+      0.0
+    ],
+    [
+      "lead",
+      0.0,
+      0.0
+    ],
+    [
+      "frontend",
+      0.0,
+      1.0
+    ],
+    [
+      "backend",
+      0.0,
+      1.0
+    ],
+    [
+      "frontend",
+      1.1,
+      1.1
+    ],
+    [
+      "frontend",
+      1.1,
+      1.1
+    ],
+    [
+      "frontend",
+      1.1,
+      1.1
+    ],
+    [
+      "lead",
+      1.11,
+      1.11
+    ],
+    [
+      "frontend",
+      1.11,
+      1.11
+    ],
+    [
+      "lead",
+      1.11,
+      1.11
+    ],
+    [
+      "backend",
+      1.32,
+      5.32
+    ],
+    [
+      "backend",
+      5.32,
+      5.32
+    ],
+    [
+      "backend",
+      5.32,
+      5.32
+    ],
+    [
+      "lead",
+      5.33,
+      5.33
+    ],
+    [
+      "backend",
+      5.33,
+      5.33
+    ],
+    [
+      "lead",
+      5.33,
+      5.33
+    ]
+  ],
+  "checks": [
+    "old binary: /team is an unknown command",
+    "/team toggles locally and shows in the status bar",
+    "concurrent teammate approvals shown one at a time, labelled with the teammate",
+    "frontend's overwrite of back.txt refused without approval; files intact",
+    "teammates' model calls overlapped by 1.00s",
+    "lead kept waiting for reports across 6 model calls",
+    "assigned tasks handed to idle teammates automatically and completed",
+    "/team status lists members and tasks"
+  ]
+}

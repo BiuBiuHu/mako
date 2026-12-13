@@ -18,6 +18,7 @@ impl Agent {
         }
         system.push_str(&self.project.prompt()?);
         system.push_str(&self.planning_prompt());
+        system.push_str(&self.team_prompt());
         self.session.messages[0] = Message::text("system", system);
         Ok(())
     }
@@ -51,32 +52,11 @@ impl Agent {
             self.project.body(skill)?
         ))
     }
-    pub(crate) async fn delegate(
-        &mut self,
-        name: &str,
-        task: &str,
-        cancellation: &CancellationToken,
-        emit: &(dyn Fn(ProgressEvent) + Send + Sync),
-    ) -> Result<RunResult> {
-        ensure!(self.depth == 0, "子代理不允许递归创建其他代理");
-        ensure!(self.delegations < 4, "本任务子代理调用上限为 4 次");
-        ensure!(
-            !task.trim().is_empty() && task.len() <= 64_000,
-            "子代理任务应为 1..64000 字节"
-        );
-        let definition = self
-            .project
-            .agents
-            .get(name)
-            .context("项目 subagent 不存在；使用 /agents 查看目录")?
-            .clone();
-        ensure!(
-            definition
-                .model
-                .as_deref()
-                .is_none_or(|m| m == "inherit" || m == self.session.model),
-            "此子代理指定的模型与当前模型不一致；本版本支持 inherit 或当前模型 ID"
-        );
+    /// Tool allowlist of a project agent definition: it can only narrow access.
+    pub(crate) fn agent_allowlist(
+        &self,
+        definition: &mako_sdk::ProjectItem,
+    ) -> Result<HashSet<String>> {
         let normalize = |name: &str| {
             match name {
                 "Read" => "read_file",
@@ -128,10 +108,18 @@ impl Agent {
         if let Some(parent) = &self.allowed_tools {
             ensure!(allowed.is_subset(parent), "子代理工具不能扩大父级范围");
         }
-        self.delegations += 1;
-        let mut base = self.base_system.clone();
-        base.push_str(&format!("\nYou are project subagent {name}. Return findings to the parent. Your tools are restricted; do not circumvent unavailable capabilities.\n{}",self.project.body(&definition)?));
-        let mut child = Self {
+        Ok(allowed)
+    }
+
+    /// A fresh depth-1 agent sharing this agent's model, tools and approvals.
+    pub(crate) fn child_agent(
+        &self,
+        system: String,
+        allowed: Option<HashSet<String>>,
+        actor: &str,
+        max_steps: usize,
+    ) -> Self {
+        Self {
             approvals: self.approvals.clone(),
             provider: self.provider.clone(),
             tools: self.tools.clone(),
@@ -140,24 +128,60 @@ impl Agent {
                 provider: self.session.provider.clone(),
                 model: self.session.model.clone(),
                 workspace: self.session.workspace.clone(),
-                messages: vec![Message::text("system", &base)],
+                messages: vec![Message::text("system", &system)],
                 todos: Vec::new(),
             },
             session_path: None,
-            max_steps: self.max_steps.min(8),
+            max_steps,
             max_context_bytes: self.max_context_bytes,
             max_context_tokens: self.max_context_tokens,
             last_prompt: None,
             plan_mode: false,
             steering: Default::default(),
             pending_images: Vec::new(),
-            base_system: base,
+            base_system: system,
             project: self.project.clone(),
-            allowed_tools: Some(allowed),
+            allowed_tools: allowed,
             depth: 1,
-            actor: Some(name.into()),
+            actor: Some(actor.into()),
             delegations: 0,
-        };
+            team_owner: None,
+            team_seat: None,
+            event_sink: None,
+        }
+    }
+
+    pub(crate) async fn delegate(
+        &mut self,
+        name: &str,
+        task: &str,
+        cancellation: &CancellationToken,
+        emit: &(dyn Fn(ProgressEvent) + Send + Sync),
+    ) -> Result<RunResult> {
+        ensure!(self.depth == 0, "子代理不允许递归创建其他代理");
+        ensure!(self.delegations < 4, "本任务子代理调用上限为 4 次");
+        ensure!(
+            !task.trim().is_empty() && task.len() <= 64_000,
+            "子代理任务应为 1..64000 字节"
+        );
+        let definition = self
+            .project
+            .agents
+            .get(name)
+            .context("项目 subagent 不存在；使用 /agents 查看目录")?
+            .clone();
+        ensure!(
+            definition
+                .model
+                .as_deref()
+                .is_none_or(|m| m == "inherit" || m == self.session.model),
+            "此子代理指定的模型与当前模型不一致；本版本支持 inherit 或当前模型 ID"
+        );
+        let allowed = self.agent_allowlist(&definition)?;
+        self.delegations += 1;
+        let mut base = self.base_system.clone();
+        base.push_str(&format!("\nYou are project subagent {name}. Return findings to the parent. Your tools are restricted; do not circumvent unavailable capabilities.\n{}",self.project.body(&definition)?));
+        let mut child = self.child_agent(base, Some(allowed), name, self.max_steps.min(8));
         emit(ProgressEvent::SubagentStarted { name: name.into() });
         let result = Box::pin(child.run_with_control(task, cancellation, emit)).await;
         emit(ProgressEvent::SubagentFinished {
@@ -178,6 +202,7 @@ impl Agent {
             hub.reset_session_trust();
         }
         self.steering.lock().unwrap().clear();
+        self.dissolve_team();
         if let Some(approvals) = &self.approvals {
             approvals.reset_session();
         }

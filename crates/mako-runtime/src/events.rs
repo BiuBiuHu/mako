@@ -74,6 +74,25 @@ pub enum ProgressEvent {
     SteeringDropped {
         texts: Vec<String>,
     },
+    /// Team mode was turned on or off (`/team`, `--team`); see docs/agent-team.
+    TeamModeChanged {
+        enabled: bool,
+    },
+    /// Full team state after any change (members, statuses, task list).
+    TeamUpdated {
+        team: crate::agent::TeamSnapshot,
+    },
+    /// A message between team members, including teammate reports to the lead.
+    TeamMessage {
+        from: String,
+        to: String,
+        text: String,
+    },
+    /// A teammate started a tool or a tool failed.
+    TeammateActivity {
+        name: String,
+        text: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -143,6 +162,12 @@ pub struct RuntimeSnapshot {
     /// Latest context usage; refreshed after each model response and when idle.
     #[serde(default)]
     pub context: Option<Arc<crate::agent::ContextUsage>>,
+    /// Team mode is on (`/team`, `--team`).
+    #[serde(default)]
+    pub team_mode: bool,
+    /// Latest team state while team mode is on.
+    #[serde(default)]
+    pub team: Option<Arc<crate::agent::TeamSnapshot>>,
 }
 
 impl Default for RuntimeSnapshot {
@@ -166,6 +191,8 @@ impl Default for RuntimeSnapshot {
             last_result: None,
             last_error: None,
             context: None,
+            team_mode: false,
+            team: None,
         }
     }
 }

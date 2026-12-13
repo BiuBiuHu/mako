@@ -72,6 +72,8 @@ struct View {
     anchor: Option<(u16, usize)>,
     plan_mode: bool,
     plan_pending: bool,
+    /// Team task list as last shown; a changed list is shown again.
+    team_tasks: Vec<mako_runtime::TeamTask>,
     /// The last run stopped at the step limit; Enter on an empty input continues it.
     paused: bool,
     /// Ctrl+Q pressed once during a run; a second press within 2 s quits.
@@ -103,6 +105,24 @@ fn context_label(usage: &mako_runtime::ContextUsage) -> (String, Color) {
         ),
         color,
     )
+}
+
+/// ` · 团队 3 人 · 2 工作中` while team mode is on.
+fn team_label(snapshot: &RuntimeSnapshot) -> String {
+    if !snapshot.team_mode {
+        return String::new();
+    }
+    match &snapshot.team {
+        Some(team) if !team.members.is_empty() => {
+            let working = team.working();
+            if working > 0 {
+                format!(" · 团队 {} 人 · {working} 工作中", team.members.len())
+            } else {
+                format!(" · 团队 {} 人", team.members.len())
+            }
+        }
+        _ => " · 团队模式".into(),
+    }
 }
 
 fn todo_text(todos: &[mako_runtime::Todo]) -> String {
@@ -365,6 +385,51 @@ impl View {
                     );
                 }
                 ProgressEvent::PlanProposed { .. } => self.plan_pending = true,
+                ProgressEvent::TeamModeChanged { enabled } => {
+                    if !enabled {
+                        self.team_tasks.clear();
+                    }
+                    push(
+                        &mut self.tools,
+                        if enabled {
+                            "开启团队模式"
+                        } else {
+                            "关闭团队模式"
+                        }
+                        .into(),
+                    );
+                }
+                ProgressEvent::TeamUpdated { team } => {
+                    // Status bar reads members from the snapshot; show task list changes here.
+                    if team.tasks != self.team_tasks {
+                        self.team_tasks = team.tasks.clone();
+                        if !team.tasks.is_empty() {
+                            self.invalidate();
+                            push(&mut self.messages, team.task_text());
+                        }
+                    }
+                }
+                ProgressEvent::TeamMessage { from, to, text } => {
+                    self.flush_thinking();
+                    if !self.partial.is_empty() {
+                        let partial = std::mem::take(&mut self.partial);
+                        push(&mut self.messages, format!("### Mako\n\n{partial}"));
+                    }
+                    self.invalidate();
+                    let title = match (from.as_str(), to.as_str()) {
+                        ("lead", to) => format!("团队 · lead → {to}"),
+                        (from, "lead") => format!("团队 · {from} 汇报"),
+                        (from, to) => format!("团队 · {from} → {to}"),
+                    };
+                    let mut body: String = text.chars().take(3000).collect();
+                    if body.len() < text.len() {
+                        body.push_str("\n…");
+                    }
+                    push(&mut self.messages, format!("### {title}\n\n{body}"));
+                }
+                ProgressEvent::TeammateActivity { name, text } => {
+                    push(&mut self.tools, format!("[{name}] {text}"))
+                }
                 // Read from the snapshot by the status bar.
                 ProgressEvent::ContextUsage { .. } => {}
                 ProgressEvent::SteeringQueued { .. } => {
@@ -508,7 +573,12 @@ impl View {
     fn draw(&mut self, frame: &mut Frame, title: &str, snapshot: &RuntimeSnapshot) {
         if let Some(request) = &snapshot.pending_approval {
             frame.render_widget(ratatui::widgets::Clear, frame.area());
-            self.approval.draw(frame, request);
+            let teammate = snapshot.team.as_ref().is_some_and(|team| {
+                team.members
+                    .iter()
+                    .any(|m| request.actor.as_deref() == Some(m.name.as_str()))
+            });
+            self.approval.draw(frame, request, teammate);
             return;
         }
         if let Some(body) = &self.popup {
@@ -613,12 +683,13 @@ impl View {
         frame.render_widget(
             Paragraph::new(Text::from(vec![
                 Line::raw(format!(
-                    "{status}{} · #{} · {title}",
+                    "{status}{}{} · #{} · {title}",
                     if self.plan_mode {
                         " · 计划模式"
                     } else {
                         ""
                     },
+                    team_label(snapshot),
                     snapshot.run_id,
                 )),
                 Line::from(second),
@@ -1281,7 +1352,7 @@ where
                                         text if text.starts_with("/search ")=>{view.search=Some(text[8..].trim().into());view.editor.clear();},
                                         text if text.starts_with('/')=>{
                                             match commands::execute(&runtime,text).await {
-                                                Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill ")||text.starts_with("/compact")||text.starts_with("/plan")||text.starts_with("/approve")||text.starts_with("/init"){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
+                                                Ok(body)=>{if text.starts_with("/agent ")||text.starts_with("/skill ")||text.starts_with("/compact")||text.starts_with("/plan")||(text.starts_with("/team")&&text.trim()!="/team status")||text.starts_with("/approve")||text.starts_with("/init"){view.invalidate();push(&mut view.messages,body);}else{view.popup=Some(body);view.popup_scroll=0;}view.editor.clear();},
                                                 Err(error)=>{view.invalidate();push(&mut view.messages,format!("操作未完成：{error:#}"));},
                                             }
                                         },

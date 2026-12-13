@@ -36,6 +36,20 @@ impl Inner {
         {
             state.snapshot.context = Some(Arc::new(usage.clone()));
         }
+        match &event {
+            RuntimeEvent::Progress {
+                event: ProgressEvent::TeamUpdated { team },
+            } => state.snapshot.team = Some(Arc::new(team.clone())),
+            RuntimeEvent::Progress {
+                event: ProgressEvent::TeamModeChanged { enabled },
+            } => {
+                state.snapshot.team_mode = *enabled;
+                if !enabled {
+                    state.snapshot.team = None;
+                }
+            }
+            _ => {}
+        }
         state.snapshot.phase = match &event {
             RuntimeEvent::Progress {
                 event: ProgressEvent::StepStarted { .. },
@@ -122,11 +136,13 @@ impl RuntimeHandle {
             model: agent.session.model.clone(),
             supports_images: agent.supports_images(),
             context: agent.context_usage().ok().map(Arc::new),
+            team_mode: agent.team_mode(),
+            team: agent.team_snapshot().map(Arc::new),
             ..RuntimeSnapshot::default()
         };
-        let (events, _) = broadcast::channel(256);
+        let (events, _) = broadcast::channel(1024);
         let (snapshots, _) = watch::channel(initial.clone());
-        Self {
+        let handle = Self {
             inner: Arc::new(Inner {
                 approvals,
                 mcp: agent.mcp(),
@@ -141,7 +157,21 @@ impl RuntimeHandle {
                 snapshots,
             }),
             lifetime: Arc::new(ClientLifetime(CancellationToken::new())),
-        }
+        };
+        // Teammates run beside the lead's loop; their events join the same stream.
+        let weak = Arc::downgrade(&handle.inner);
+        handle
+            .inner
+            .agent
+            .try_lock()
+            .expect("new runtime agent is unlocked")
+            .set_event_sink(Arc::new(move |event| {
+                if let Some(inner) = weak.upgrade() {
+                    let mut state = inner.state.lock().unwrap();
+                    inner.emit(&mut state, RuntimeEvent::Progress { event });
+                }
+            }));
+        handle
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<EventEnvelope> {
@@ -272,6 +302,7 @@ impl RuntimeHandle {
             agent.new_conversation()?;
         }
         agent.reset_conversation_state();
+        state.snapshot.team = agent.team_snapshot().map(Arc::new);
         state.snapshot.notice = None;
         state.snapshot.pending_approval = None;
         state.snapshot.session_path = agent.session_path();
