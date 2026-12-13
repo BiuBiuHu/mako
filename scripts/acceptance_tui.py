@@ -180,6 +180,7 @@ class Terminal:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default=str(ROOT / "dist/mako"))
+    parser.add_argument("--restart-binary", type=Path, help="Use another signed build for the cold Keychain read")
     args = parser.parse_args()
     server = Server(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -265,6 +266,8 @@ api_key_env = "HAN_ACCEPTANCE_B"
         terminal.wait(lambda: "任务已取消" in terminal.text)
         terminal.quit()
         # Process restart + --resume reads the updated B credential from real Keychain.
+        if args.restart_binary:
+            command[0] = str(args.restart_binary.resolve())
         terminal = Terminal(command + ["--provider", PROVIDER_B, "--model", "fixture-model-b", "--resume", "--select-model"])
         terminal.wait(lambda: "模型 ID" in terminal.text)
         terminal.send(b"\r")

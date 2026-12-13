@@ -19,7 +19,7 @@ agent_output="$agent_root/dist/release-$agent_version"
 cargo fmt --all --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
-./scripts/build.sh
+MAKO_SIGN=1 ./scripts/build.sh
 [ "$(dist/mako --version)" = "mako $agent_version" ] || fail '构建版本不符'
 python3 scripts/test_distribution.py --binary dist/mako
 [ "$(git rev-parse HEAD)" = "$agent_commit" ] && [ -z "$(git status --porcelain)" ] || fail '验证期间源码发生变化，请重新冻结候选'

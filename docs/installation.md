@@ -60,7 +60,9 @@ MAKO_VERSION=0.5.1 MAKO_NO_MODIFY_PATH=1 sh install.sh
 
 唯一发行 target 为 `aarch64-apple-darwin`，需要 Apple Silicon Mac 和 macOS 11+。Intel Mac、Linux、Windows 暂不提供发行包；历史平台代码与安装脚本不代表当前支持承诺。使用原生 arm64 终端安装，Rosetta x86_64 终端会被拒绝。
 
-macOS 暂无 Developer ID 签名或公证，遵循系统的可信来源确认提示。更新二进制后可能再次请求钥匙串授权，输入的是 Mac 登录密码，不是模型 Key。更新程序不会放宽钥匙串 ACL。
+公开的 0.5.1 及更早版本使用临时签名。首次切换到 Developer ID 签名版时，macOS 可能要求重新授权读取旧条目 `han-agent.api-key`。确认是自己启动的可信 Mako 后，可以输入登录钥匙串密码并选「始终允许」。选择「允许」只对本次读取生效。不同厂商或 API 地址的条目需要分别授权。
+
+后续签名版使用固定标识 `io.github.biubiuhu.mako` 和同一开发团队。钥匙串锁定或访问策略变更时，仍可能需要确认。Mako 不修改钥匙串访问控制。代码签名与 Apple 公证是独立步骤，公证状态以各版本发布说明为准。
 
 Release 的 `.tar.gz` 包含二进制、LICENSE 和 README；`.bin` 独立资产供安装器与 updater 使用。`release-manifest.json` 记录源码提交、平台、摘要与大小，`SHA256SUMS` 覆盖所有发布文件。摘要提供下载完整性校验，信任根是维护者的 GitHub 仓库和 HTTPS，不把同源摘要等同于独立数字签名。
 

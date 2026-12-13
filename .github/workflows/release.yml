@@ -62,6 +62,30 @@ jobs:
           cargo clippy --workspace --locked --all-targets -- -D warnings
           cargo test --workspace --locked
           cargo build --release --locked -p mako
+      - name: Sign with Developer ID in a temporary keychain
+        shell: bash
+        env:
+          CERTIFICATE: ${{ secrets.MAKO_DEVELOPER_ID_P12_BASE64 }}
+          PASSWORD: ${{ secrets.MAKO_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CERTIFICATE" || -z "$PASSWORD" ]]; then
+            echo '未配置云端 Developer ID，请改用 scripts/release_local.sh。禁止生成临时签名的发行包。' >&2
+            exit 1
+          fi
+          umask 077
+          stage=$(mktemp -d "$RUNNER_TEMP/mako-sign.XXXXXXXX")
+          keychain="$stage/signing.keychain-db"
+          trap 'security delete-keychain "$keychain" || true; rm -rf "$stage"' EXIT
+          printf '%s' "$CERTIFICATE" | base64 -D > "$stage/certificate.p12"
+          unset CERTIFICATE
+          pass=$(openssl rand -hex 32)
+          security create-keychain -p "$pass" "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security import "$stage/certificate.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
+          unset PASSWORD
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain" >/dev/null
+          MAKO_SIGN_KEYCHAIN="$keychain" ./scripts/macos_sign.sh sign target/release/mako
       - name: Package exact candidate
         shell: bash
         env:
