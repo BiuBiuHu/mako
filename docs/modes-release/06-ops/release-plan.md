@@ -7,3 +7,7 @@
 需要回退时运行 mako update --version 0.7.0 --force，并可通过新提交恢复 491bd62 的官网下载入口。保留已发布标签和文件。回退前备份会话，旧版不支持这三个模式。
 
 候选 9ce0bb3911f9fd8db4375a708bd2adad58c15e7d，官网 3e289f160365f2aad9a80448fc76b5d9549e53c6。
+
+## 公开结果
+
+GitHub Release v0.8.0 与 gh-pages 已发布。2026-12-13T17:06:12.344858+00:00 观察结束，下载、安装、升级、页面来源及版本复核通过。详见 artifact-evidence.json 和 observation.json。
