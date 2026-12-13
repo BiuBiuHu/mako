@@ -252,7 +252,12 @@ impl View {
                     }
                 }
                 ProgressEvent::ModelTextDelta { text } => {
-                    // The answer starts: its reasoning is complete.
+                    // Visible answer text starts: its reasoning is complete. Empty or
+                    // whitespace fragments (sent by some providers between reasoning
+                    // chunks) must not split the reasoning into many pieces.
+                    if text.trim().is_empty() && self.partial.is_empty() {
+                        return;
+                    }
                     self.flush_thinking();
                     self.invalidate();
                     if self.partial.chars().count() < 64000 {
@@ -1306,12 +1311,28 @@ mod tests {
                 text: "先读 README\n".into(),
             },
         );
+        // Qwen sends empty answer fragments between reasoning chunks.
+        send(
+            &mut view,
+            ProgressEvent::ModelTextDelta {
+                text: String::new(),
+            },
+        );
+        send(
+            &mut view,
+            ProgressEvent::ModelTextDelta { text: "\n".into() },
+        );
         send(
             &mut view,
             ProgressEvent::ReasoningDelta {
                 text: "再看测试".into(),
             },
         );
+        assert!(
+            view.messages.is_empty(),
+            "empty fragments must not fold the reasoning"
+        );
+        assert_eq!(view.thinking, "先读 README\n再看测试");
         let live = rendered(&view);
         assert!(
             live.contains("思考中") && live.contains("再看测试"),

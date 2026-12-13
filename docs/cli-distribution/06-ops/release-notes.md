@@ -1,3 +1,17 @@
+## Mako 0.5.1
+
+修复部分模型流式响应将连续思考切成许多短片段的问题，继续支持 macOS Apple Silicon（macOS 11+）。
+
+- SDK 忽略空正文和空思考进度片段；TUI 在真正出现非空白正文前保持同一思考块。
+- 修复 Qwen 兼容流在思考期间反复发送空 content 时，界面显示大量“思考 · 3 字”的问题。
+- 保留完整思考字数、展开查看与同模型回放；分片工具参数、usage-only 块和最终回答继续正常处理。
+- 保留 0.5.0 的工具折叠、Ctrl+O、F6 选择复制和 `/copy`。
+
+安装与升级：https://biubiuhu.github.io/mako/ 。已有安装可执行 `mako update`。
+本版本未进行 Developer ID 签名与公证，安装与更新不修改系统安全设置。
+
+---
+
 ## Mako 0.5.0
 
 新增工具调用折叠、思考过程实时显示和回答复制，继续支持 macOS Apple Silicon（macOS 11+）。
