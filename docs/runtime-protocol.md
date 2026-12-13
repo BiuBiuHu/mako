@@ -99,13 +99,19 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 
 图片输入：`submit` 可带可选字段 `images`（图片文件路径数组，绝对路径或相对工作区），例如 `{"type":"submit","prompt":"这个报错是什么意思","images":["shot.png"]}`。当前模型不支持图片、文件不存在或不是 PNG / JPEG / GIF / WebP、单张超过 5 MiB、超过 8 张时直接返回错误，不启动任务。`started` 事件的 `prompt` 末尾会附上 `[图片] 名称 大小` 行；快照新增 `supports_images`。会话 JSON 的用户消息里用 `mako_images` 字段保存图片引用，图片字节在 `.mako/images/`。新增字段，`protocol_version` 仍为 1。详见 [图片输入技术方案](image-input/04-engineering/technical-design.md)。
 
+用 `submit` 提交 `/code` 或 `/code off` 切换 Code Mode，也可用 `serve --code-mode` 启动。快照的 `code_mode` 字段表示当前状态，切换时发送 `code_mode_changed` 进度事件。脚本中的工具调用与直接调用共用审批和团队文件占用检查。
+
+目标模式（`/goal`）：用类型化命令 `{"type":"goal","action":{...}}` 控制，`action.kind` 为 `set`（带 `objective`，可选 `limits: {"max_turns":N,"token_budget":N}`）、`resume`（可选 `limits`）、`pause`、`clear`、`status`。`set` / `resume` 响应 `started {run_id}`，整个目标（多轮）是同一个 run；`pause` 在当前轮结束后生效，`cancel` 立即中断并把目标置为 `paused`；`status` 响应 `{"type":"goal","goal":{...}|null}`。事件：`progress` / `goal_updated {goal}`（每轮开始、状态变化、清除时 `goal` 为 null）、`progress` / `goal_turn_finished {turn,text}`（某轮结束且目标继续时）。快照和 `completed.result` 新增可选字段 `goal`，字段为 `objective`、`status`（`active|paused|complete|blocked|budget_limited`）、`turns`、`total_turns`、`max_turns`、`tokens_used`、`token_budget`、`elapsed_secs`、`note`。`submit` 提交 `/goal …` 文本不会被解析，只是普通消息。新增命令与事件，`protocol_version` 仍为 1。详见 [目标模式技术方案](goal-mode/04-engineering/technical-design.md)。
+
 上下文占用：`{"id":"req-4","command":{"type":"context"}}` 返回 `{"type":"context","usage":{...}}`，字段包括 `estimated_tokens`（与自动压缩判断相同的数字）、`max_tokens`、`compact_at`、`provider_prompt_tokens`（厂商上次报告，可能为 null）、分项估算 `system_tokens` / `tool_definition_tokens` / `user_tokens` / `assistant_tokens` / `tool_result_tokens`、`messages`，以及最多 5 条 `largest_tool_results {name, summary, tokens}`。运行中每次模型返回和自动压缩后产生 `progress` / `context_usage {usage}` 事件；快照新增可选字段 `context`。任务运行中 `context` 命令返回最近一次的值。
+
+团队模式（agent team，新增命令文本、事件与快照字段，`protocol_version` 仍为 1）：用 `submit` 提交 `/team`、`/team 任务`、`/team status`、`/team off`；`serve --team` 启动即开启。`/team`、`/team off`、`/team status` 不调用模型，以 `steps: 0` 的 `completed` 返回说明文字。事件：`progress` / `team_mode_changed {enabled}`；`team_updated {team}`（完整团队状态：`members[] {name, agent?, status: idle|working|stopped}`、`tasks[] {id, title, details?, status, assignee?, depends_on?}`）；`team_message {from, to, text}`（成员消息，`to` 为 `lead` 的是队友汇报）；`teammate_activity {name, text}`（队友工具活动）。队友的审批请求照常以 `approval_requested` 发出，`request.actor` 为队友名；多个队友的审批排队，任一时刻最多一个待处理。快照新增 `team_mode` 与 `team`。详见 [Agent Team 技术方案](agent-team/04-engineering/technical-design.md)。
 
 终止类型为 `completed`、`failed`、`cancelled`；Runtime 关闭时还有 `closed` 事件。终止事件只表示任务生命周期，工具执行成功或命令退出码应读取 `tool_finished.result`。模型 token 级文本增量尚未实现。
 
 事件和请求响应可能交错；用请求 id 配对响应，用 run_id 归属任务，不要假设二者的固定先后。`sequence` 在一个子进程内递增，进程重启后从头开始。
 
-事件广播缓冲区为 256 条。读取落后时，服务端发出：
+事件广播缓冲区为 1024 条（团队模式下多个队友会同时产生事件）。读取落后时，服务端发出：
 
 ```json
 {"type":"snapshot","reason":"lagged","skipped":12,"snapshot":{"status":"completed","run_id":1,"sequence":300,"last_result":{"text":"完成","steps":30,"usage":[]},"last_error":null}}

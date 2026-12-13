@@ -50,33 +50,40 @@ struct State {
 }
 
 #[derive(Clone)]
-pub(crate) struct Approvals(Arc<Mutex<State>>);
+pub(crate) struct Approvals {
+    state: Arc<Mutex<State>>,
+    /// Teammates ask concurrently; the host shows one approval at a time.
+    gate: Arc<tokio::sync::Mutex<()>>,
+}
 impl Approvals {
     pub fn new(permissions: Permissions) -> Self {
-        Self(Arc::new(Mutex::new(State {
-            run_id: 0,
-            next_id: 0,
-            permissions,
-            startup: permissions,
-            undo: Default::default(),
-            pending: None,
-            denied: HashSet::new(),
-        })))
+        Self {
+            gate: Default::default(),
+            state: Arc::new(Mutex::new(State {
+                run_id: 0,
+                next_id: 0,
+                permissions,
+                startup: permissions,
+                undo: Default::default(),
+                pending: None,
+                denied: HashSet::new(),
+            })),
+        }
     }
     pub fn start_run(&self, run_id: u64) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         state.run_id = run_id;
         state.denied.clear();
         state.pending = None;
     }
     pub fn revoke(&self) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         state.permissions = Permissions::default();
         // A manual revocation must survive session changes.
         state.startup = Permissions::default();
     }
     pub fn reset_session(&self) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         state.undo.clear();
         state.permissions = state.startup;
         state.denied.clear();
@@ -85,14 +92,14 @@ impl Approvals {
         if !change.changed() {
             return;
         }
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         if state.undo.len() >= 10 {
             state.undo.pop_front();
         }
         state.undo.push_back(change);
     }
     pub fn undo(&self, confirm: bool) -> anyhow::Result<String> {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         let change = state
             .undo
             .back()
@@ -105,10 +112,10 @@ impl Approvals {
         Ok(description)
     }
     pub fn permissions(&self) -> Permissions {
-        self.0.lock().unwrap().permissions
+        self.state.lock().unwrap().permissions
     }
     pub fn respond(&self, run_id: u64, approval_id: u64, decision: ApprovalDecision) -> bool {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         if !state
             .pending
             .as_ref()
@@ -145,8 +152,24 @@ impl Approvals {
     ) -> bool {
         let name = call.function.name.as_str();
         let arguments = call.function.arguments.as_str();
+        {
+            let state = self.state.lock().unwrap();
+            if state.denied.contains(&operation_key(name, arguments)) {
+                return false;
+            }
+            if state.permissions.allows(permission) {
+                return true;
+            }
+        }
+        // Wait for any other member's prompt to be answered first.
+        let _turn = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => return false,
+            turn = self.gate.lock() => turn,
+        };
         let (request, receiver) = {
-            let mut state = self.0.lock().unwrap();
+            let mut state = self.state.lock().unwrap();
+            // The answer to the previous prompt may cover this call too.
             if state.denied.contains(&operation_key(name, arguments)) {
                 return false;
             }
@@ -200,7 +223,7 @@ struct PendingGuard {
 }
 impl Drop for PendingGuard {
     fn drop(&mut self) {
-        let mut state = self.approvals.0.lock().unwrap();
+        let mut state = self.approvals.state.lock().unwrap();
         if state
             .pending
             .as_ref()

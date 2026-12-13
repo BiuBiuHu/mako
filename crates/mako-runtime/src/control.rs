@@ -19,6 +19,7 @@ struct Inner {
     approvals: Option<Approvals>,
     mcp: Option<Arc<mako_sdk::McpHub>>,
     steering: crate::agent::Steering,
+    goal_pause: Arc<std::sync::atomic::AtomicBool>,
     agent: tokio::sync::Mutex<Agent>,
     state: Mutex<State>,
     events: broadcast::Sender<EventEnvelope>,
@@ -35,6 +36,26 @@ impl Inner {
         } = &event
         {
             state.snapshot.context = Some(Arc::new(usage.clone()));
+        }
+        match &event {
+            RuntimeEvent::Progress {
+                event: ProgressEvent::TeamUpdated { team },
+            } => state.snapshot.team = Some(Arc::new(team.clone())),
+            RuntimeEvent::Progress {
+                event: ProgressEvent::TeamModeChanged { enabled },
+            } => {
+                state.snapshot.team_mode = *enabled;
+                if !enabled {
+                    state.snapshot.team = None;
+                }
+            }
+            RuntimeEvent::Progress {
+                event: ProgressEvent::CodeModeChanged { enabled },
+            } => state.snapshot.code_mode = *enabled,
+            RuntimeEvent::Progress {
+                event: ProgressEvent::GoalUpdated { goal },
+            } => state.snapshot.goal = goal.clone().map(Arc::new),
+            _ => {}
         }
         state.snapshot.phase = match &event {
             RuntimeEvent::Progress {
@@ -121,16 +142,21 @@ impl RuntimeHandle {
             provider: agent.session.provider.clone(),
             model: agent.session.model.clone(),
             supports_images: agent.supports_images(),
+            code_mode: agent.code_mode(),
             context: agent.context_usage().ok().map(Arc::new),
+            team_mode: agent.team_mode(),
+            team: agent.team_snapshot().map(Arc::new),
+            goal: agent.session.goal.clone().map(Arc::new),
             ..RuntimeSnapshot::default()
         };
-        let (events, _) = broadcast::channel(256);
+        let (events, _) = broadcast::channel(1024);
         let (snapshots, _) = watch::channel(initial.clone());
-        Self {
+        let handle = Self {
             inner: Arc::new(Inner {
                 approvals,
                 mcp: agent.mcp(),
                 steering: agent.steering_queue(),
+                goal_pause: agent.goal_pause_flag(),
                 agent: tokio::sync::Mutex::new(agent),
                 state: Mutex::new(State {
                     snapshot: initial,
@@ -141,7 +167,21 @@ impl RuntimeHandle {
                 snapshots,
             }),
             lifetime: Arc::new(ClientLifetime(CancellationToken::new())),
-        }
+        };
+        // Teammates run beside the lead's loop; their events join the same stream.
+        let weak = Arc::downgrade(&handle.inner);
+        handle
+            .inner
+            .agent
+            .try_lock()
+            .expect("new runtime agent is unlocked")
+            .set_event_sink(Arc::new(move |event| {
+                if let Some(inner) = weak.upgrade() {
+                    let mut state = inner.state.lock().unwrap();
+                    inner.emit(&mut state, RuntimeEvent::Progress { event });
+                }
+            }));
+        handle
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<EventEnvelope> {
@@ -174,8 +214,14 @@ impl RuntimeHandle {
         for message in &agent.session.messages {
             if let Some(content) = &message.content {
                 if matches!(message.role.as_str(), "user" | "assistant") && !content.is_empty() {
+                    let goal = message.role == "user"
+                        && content.starts_with(crate::agent::GOAL_MESSAGE_MARK);
                     entries.push(crate::TranscriptEntry {
-                        role: message.role.clone(),
+                        role: if goal {
+                            "goal".into()
+                        } else {
+                            message.role.clone()
+                        },
                         content: with_image_labels(content, &message.images),
                     });
                 } else if message.role == "tool" {
@@ -272,10 +318,12 @@ impl RuntimeHandle {
             agent.new_conversation()?;
         }
         agent.reset_conversation_state();
+        state.snapshot.team = agent.team_snapshot().map(Arc::new);
         state.snapshot.notice = None;
         state.snapshot.pending_approval = None;
         state.snapshot.session_path = agent.session_path();
         state.snapshot.context = agent.context_usage().ok().map(Arc::new);
+        state.snapshot.goal = agent.session.goal.clone().map(Arc::new);
         state.snapshot.status = RuntimeStatus::Idle;
         state.snapshot.last_result = None;
         state.snapshot.last_error = None;
@@ -400,7 +448,7 @@ impl RuntimeHandle {
                 .context("Runtime 正在执行其他任务")?;
             agent.attach_images(images)?;
         }
-        self.start(Some(prompt), shown).inspect_err(|_| {
+        self.start(Job::Prompt(prompt), shown).inspect_err(|_| {
             // Never let a refused submit's images ride along with a later message.
             if let Ok(mut agent) = self.inner.agent.try_lock() {
                 let _ = agent.attach_images(Vec::new());
@@ -411,10 +459,120 @@ impl RuntimeHandle {
     /// Continue the previous task from the current conversation state without a
     /// new user message: after a pause at the step limit, a failure or a cancel.
     pub fn continue_run(&self) -> Result<u64> {
-        self.start(None, "继续上一任务".into())
+        self.start(Job::Continue, "继续上一任务".into())
     }
 
-    fn start(&self, prompt: Option<String>, shown: String) -> Result<u64> {
+    /// The current goal (see docs/goal-mode).
+    pub fn goal(&self) -> Option<crate::Goal> {
+        self.snapshot().goal.map(|goal| (*goal).clone())
+    }
+
+    /// Set a new goal (replacing any other) and start working on it at once.
+    pub fn set_goal(&self, objective: &str, limits: &crate::agent::GoalLimits) -> Result<u64> {
+        let mut agent = self.idle_agent()?;
+        agent.set_goal(objective, limits)?;
+        let shown = format!("/goal {}", objective.trim());
+        self.start_goal(agent, true, shown)
+    }
+
+    /// Resume a paused, blocked or budget-limited goal.
+    pub fn resume_goal(&self, limits: &crate::agent::GoalLimits) -> Result<u64> {
+        let mut agent = self.idle_agent()?;
+        agent.prepare_resume(limits)?;
+        self.start_goal(agent, false, "/goal resume".into())
+    }
+
+    fn start_goal(
+        &self,
+        agent: tokio::sync::MutexGuard<'_, Agent>,
+        fresh: bool,
+        shown: String,
+    ) -> Result<u64> {
+        let goal = agent.session.goal.clone();
+        {
+            let mut state = self.inner.state.lock().unwrap();
+            self.inner.emit(
+                &mut state,
+                RuntimeEvent::Progress {
+                    event: ProgressEvent::GoalUpdated { goal },
+                },
+            );
+        }
+        // The run task takes the agent lock; release it before starting.
+        drop(agent);
+        self.start(Job::Goal { fresh }, shown).inspect_err(|error| {
+            if let Ok(mut agent) = self.inner.agent.try_lock() {
+                agent.abort_goal_start(error);
+                let goal = agent.session.goal.clone();
+                let mut state = self.inner.state.lock().unwrap();
+                self.inner.emit(
+                    &mut state,
+                    RuntimeEvent::Progress {
+                        event: ProgressEvent::GoalUpdated { goal },
+                    },
+                );
+            }
+        })
+    }
+
+    /// Pause the running goal after its current turn. Esc (cancel) stops it at once.
+    pub fn pause_goal(&self) -> Result<String> {
+        let mut state = self.inner.state.lock().unwrap();
+        let running = state.active.is_some();
+        let active = state
+            .snapshot
+            .goal
+            .as_ref()
+            .is_some_and(|g| g.status == crate::GoalStatus::Active);
+        ensure!(running && active, "目标没有在运行；/goal 查看状态");
+        self.inner
+            .goal_pause
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let message = "目标将在当前这一轮结束后暂停；要立即停止请按 Esc".to_owned();
+        self.inner.emit(
+            &mut state,
+            RuntimeEvent::Notice {
+                message: message.clone(),
+            },
+        );
+        Ok(message)
+    }
+
+    /// Remove the goal. Only when idle: stop a running goal first.
+    pub fn clear_goal(&self) -> Result<Option<crate::Goal>> {
+        let mut agent = self
+            .inner
+            .agent
+            .try_lock()
+            .context("目标运行中，请先按 Esc 中断或 /goal pause 后再清除")?;
+        let mut state = self.inner.state.lock().unwrap();
+        ensure!(
+            !state.closed && state.active.is_none(),
+            "目标运行中，请先按 Esc 中断或 /goal pause 后再清除"
+        );
+        let goal = agent.clear_goal()?;
+        self.inner.emit(
+            &mut state,
+            RuntimeEvent::Progress {
+                event: ProgressEvent::GoalUpdated { goal: None },
+            },
+        );
+        Ok(goal)
+    }
+
+    fn idle_agent(&self) -> Result<tokio::sync::MutexGuard<'_, Agent>> {
+        let agent = self
+            .inner
+            .agent
+            .try_lock()
+            .context("任务执行中，请先完成或取消当前任务")?;
+        let state = self.inner.state.lock().unwrap();
+        ensure!(!state.closed, "Runtime 已关闭");
+        ensure!(state.active.is_none(), "任务执行中，请先完成或取消当前任务");
+        Ok(agent)
+    }
+
+    fn start(&self, job: Job, shown: String) -> Result<u64> {
         let executor = tokio::runtime::Handle::try_current()?;
         let token = self.lifetime.0.child_token();
         let run_id;
@@ -443,14 +601,19 @@ impl RuntimeHandle {
                 let mut state = inner.state.lock().unwrap();
                 inner.emit(&mut state, RuntimeEvent::Progress { event });
             };
-            let outcome = match &prompt {
-                Some(prompt) => {
+            let outcome = match &job {
+                Job::Prompt(prompt) => {
                     std::panic::AssertUnwindSafe(agent.run_with_control(prompt, &token, &progress))
                         .catch_unwind()
                         .await
                 }
-                None => {
+                Job::Continue => {
                     std::panic::AssertUnwindSafe(agent.continue_with_control(&token, &progress))
+                        .catch_unwind()
+                        .await
+                }
+                Job::Goal { fresh } => {
+                    std::panic::AssertUnwindSafe(agent.run_goal(*fresh, &token, &progress))
                         .catch_unwind()
                         .await
                 }
@@ -658,6 +821,23 @@ impl RuntimeHandle {
             RuntimeCommand::Context => RuntimeReply::Context {
                 usage: self.context_usage()?,
             },
+            RuntimeCommand::Goal { action } => match action {
+                crate::agent::GoalAction::Set { objective, limits } => RuntimeReply::Started {
+                    run_id: self.set_goal(&objective, &limits)?,
+                },
+                crate::agent::GoalAction::Resume { limits } => RuntimeReply::Started {
+                    run_id: self.resume_goal(&limits)?,
+                },
+                crate::agent::GoalAction::Pause => {
+                    self.pause_goal()?;
+                    RuntimeReply::Updated
+                }
+                crate::agent::GoalAction::Clear => {
+                    self.clear_goal()?;
+                    RuntimeReply::Updated
+                }
+                crate::agent::GoalAction::Status => RuntimeReply::Goal { goal: self.goal() },
+            },
             RuntimeCommand::Snapshot => RuntimeReply::Snapshot {
                 snapshot: self.snapshot(),
             },
@@ -667,6 +847,12 @@ impl RuntimeHandle {
             }
         })
     }
+}
+
+enum Job {
+    Prompt(String),
+    Continue,
+    Goal { fresh: bool },
 }
 
 /// History text for a message with attachments: one `[图片] name size` line each.

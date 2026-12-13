@@ -1,6 +1,6 @@
 # 多包架构与 MyGo 接入
 
-采用单仓库、Cargo workspace 管理 Rust 多包。当前版本 0.2.0。
+采用单仓库、Cargo workspace 管理 Rust 多包。各功能的详细技术方案见 [技术文档索引](README.md)。
 
 ```text
 mako/

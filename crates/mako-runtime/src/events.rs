@@ -54,6 +54,10 @@ pub enum ProgressEvent {
     PlanModeChanged {
         enabled: bool,
     },
+    /// Code Mode (`execute_code`) was switched on or off.
+    CodeModeChanged {
+        enabled: bool,
+    },
     /// Plan mode produced a plan; the turn has ended and waits for /approve.
     PlanProposed {
         plan: String,
@@ -73,6 +77,35 @@ pub enum ProgressEvent {
     /// The run ended before these queued messages could be delivered.
     SteeringDropped {
         texts: Vec<String>,
+    },
+    /// Team mode was turned on or off (`/team`, `--team`); see docs/agent-team.
+    TeamModeChanged {
+        enabled: bool,
+    },
+    /// Full team state after any change (members, statuses, task list).
+    TeamUpdated {
+        team: crate::agent::TeamSnapshot,
+    },
+    /// A message between team members, including teammate reports to the lead.
+    TeamMessage {
+        from: String,
+        to: String,
+        text: String,
+    },
+    /// A teammate started a tool or a tool failed.
+    TeammateActivity {
+        name: String,
+        text: String,
+    },
+    /// The goal changed: a turn started, its status changed, or it was cleared.
+    GoalUpdated {
+        goal: Option<crate::session::Goal>,
+    },
+    /// A goal turn ended and the goal continues; `text` is that turn's answer
+    /// (hosts that did not receive it streamed can show it now).
+    GoalTurnFinished {
+        turn: u32,
+        text: String,
     },
 }
 
@@ -135,6 +168,9 @@ pub struct RuntimeSnapshot {
     /// The current model accepts image attachments.
     #[serde(default)]
     pub supports_images: bool,
+    /// Code Mode (`execute_code`) is on.
+    #[serde(default)]
+    pub code_mode: bool,
     pub status: RuntimeStatus,
     pub run_id: u64,
     pub sequence: u64,
@@ -143,6 +179,15 @@ pub struct RuntimeSnapshot {
     /// Latest context usage; refreshed after each model response and when idle.
     #[serde(default)]
     pub context: Option<Arc<crate::agent::ContextUsage>>,
+    /// Team mode is on (`/team`, `--team`).
+    #[serde(default)]
+    pub team_mode: bool,
+    /// Latest team state while team mode is on.
+    #[serde(default)]
+    pub team: Option<Arc<crate::agent::TeamSnapshot>>,
+    /// The current goal, if any (see docs/goal-mode).
+    #[serde(default)]
+    pub goal: Option<Arc<crate::session::Goal>>,
 }
 
 impl Default for RuntimeSnapshot {
@@ -159,6 +204,7 @@ impl Default for RuntimeSnapshot {
             pending_approval: None,
             provider: String::new(),
             supports_images: false,
+            code_mode: false,
             model: String::new(),
             status: RuntimeStatus::Idle,
             run_id: 0,
@@ -166,6 +212,9 @@ impl Default for RuntimeSnapshot {
             last_result: None,
             last_error: None,
             context: None,
+            team_mode: false,
+            team: None,
+            goal: None,
         }
     }
 }
@@ -204,9 +253,15 @@ pub enum RuntimeCommand {
     Snapshot,
     /// Context usage breakdown (`/context`).
     Context,
+    /// Set, inspect, pause, resume or clear the goal (`/goal`).
+    Goal {
+        action: crate::agent::GoalAction,
+    },
     Shutdown,
 }
 
+// One reply per command; a boxed snapshot would only complicate the public API.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RuntimeReply {
@@ -219,6 +274,7 @@ pub enum RuntimeReply {
     CancellationRequested { accepted: bool },
     Snapshot { snapshot: RuntimeSnapshot },
     Context { usage: crate::agent::ContextUsage },
+    Goal { goal: Option<crate::session::Goal> },
     Stopped,
 }
 

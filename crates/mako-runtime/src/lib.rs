@@ -7,12 +7,16 @@ mod history;
 pub use history::SessionSummary;
 pub mod session;
 
-pub use agent::{Agent, Cancelled, CompactionReport, ContextUsage, RunResult, ToolResultSize};
+pub use agent::{
+    Agent, CODE_CALL_MARK, Cancelled, CompactionReport, ContextUsage, EventSink, GoalAction,
+    GoalLimits, MemberStatus, MemberView, RunResult, TeamSnapshot, TeamTask, ToolResultSize,
+    parse_goal_command,
+};
 pub use approvals::{ApprovalDecision, ApprovalRequest};
 pub use control::RuntimeHandle;
 pub use events::{
     EventEnvelope, ProgressEvent, RuntimeCommand, RuntimeEvent, RuntimeReply, RuntimeSnapshot,
     RuntimeStatus, TranscriptEntry,
 };
-pub use session::{Session, Todo, TodoStatus};
+pub use session::{Goal, GoalStatus, Session, Todo, TodoStatus};
 pub use tokio_util::sync::CancellationToken;

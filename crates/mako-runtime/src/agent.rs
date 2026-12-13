@@ -1,16 +1,25 @@
+mod code_mode;
 mod compaction;
 mod extensions;
+mod goal;
 mod init;
 mod planning;
 mod steering;
+mod team;
 mod usage;
+pub use code_mode::NESTED_MARK as CODE_CALL_MARK;
 pub use compaction::CompactionReport;
+pub use goal::{
+    DEFAULT_MAX_TURNS, GOAL_MESSAGE_MARK, GoalAction, GoalLimits, MAX_OBJECTIVE_CHARS,
+    MAX_TURNS_LIMIT, parse_goal_command,
+};
 use std::sync::Arc;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
 pub(crate) use steering::{MAX_QUEUED, MAX_STEER_BYTES, Steering};
+pub use team::{EventSink, MemberStatus, MemberView, TeamSnapshot, TeamTask};
 pub use usage::{ContextUsage, ToolResultSize};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -41,10 +50,24 @@ pub struct Agent {
     last_prompt: Option<(usize, usize)>,
     /// Read-only planning; runtime state only, never persisted.
     plan_mode: bool,
+    /// Code Mode (`execute_code`); runtime state only. See docs/code-mode.
+    code_mode: bool,
     /// Shared with RuntimeHandle so messages can be queued while a run holds the agent.
     steering: Steering,
     /// Images for the next submitted user message; see docs/image-input.
     pending_images: Vec<mako_sdk::ImageRef>,
+    /// The lead owns its team; see docs/agent-team.
+    team_owner: Option<Arc<team::Team>>,
+    /// Lead and teammates: which team and under which name.
+    team_seat: Option<team::TeamSeat>,
+    /// Destination for events produced outside this agent's run loop.
+    event_sink: Option<team::EventSink>,
+    /// Shared with RuntimeHandle: `/goal pause` while a goal run holds the agent.
+    goal_pause: goal::GoalPause,
+    /// Tool calls processed so far; goal mode detects turns that did nothing.
+    tool_calls: usize,
+    /// Refuse every tool call (the goal's budget wrap-up turn).
+    tools_disabled: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -56,6 +79,9 @@ pub struct RunResult {
     /// (`RuntimeHandle::continue_run`) without repeating the user message.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+    /// The goal after a goal run (see docs/goal-mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<crate::session::Goal>,
 }
 
 impl Agent {
@@ -139,6 +165,7 @@ impl Agent {
             workspace: tools.root().to_owned(),
             messages: vec![Message::text("system", system.clone())],
             todos: Vec::new(),
+            goal: None,
         };
         Self {
             approvals: None,
@@ -163,8 +190,15 @@ impl Agent {
             max_context_tokens: mako_sdk::config::DEFAULT_MAX_CONTEXT_TOKENS,
             last_prompt: None,
             plan_mode: false,
+            code_mode: false,
             steering: Steering::default(),
             pending_images: Vec::new(),
+            team_owner: None,
+            team_seat: None,
+            event_sink: None,
+            goal_pause: Default::default(),
+            tool_calls: 0,
+            tools_disabled: false,
         }
     }
 
@@ -184,6 +218,7 @@ impl Agent {
             // Refresh system permissions from this invocation, not a stale saved flag.
             loaded.messages[0] = self.session.messages[0].clone();
             self.session = loaded;
+            self.settle_loaded_goal();
         } else {
             ensure!(
                 !path.exists(),
@@ -215,6 +250,7 @@ impl Agent {
                     .is_some_and(|n| allowed.contains(n))
             });
         }
+        definitions.extend(self.team_definitions());
         if self.depth == 0 {
             definitions.extend(self.extension_definitions());
             if self.provider.supports_images() {
@@ -226,8 +262,19 @@ impl Agent {
                 !self.blocked_by_plan_mode(v["function"]["name"].as_str().unwrap_or_default())
             });
         }
+        if self.code_mode_active() {
+            // MCP tools are discovered and called from scripts instead.
+            definitions.retain(|v| {
+                !v["function"]["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("mcp__")
+            });
+            definitions.push(self.code_definition());
+        }
         if self.depth == 0 {
             definitions.extend(self.planning_definitions());
+            definitions.extend(self.goal_definitions());
         }
         definitions
     }
@@ -286,10 +333,13 @@ impl Agent {
             _ = cancellation.cancelled() => return Err(Cancelled.into()),
             _ = self.tools.prepare() => {}
         }
+        self.team_begin_run(cancellation);
         let result = match self.run_init(prompt, cancellation, emit).await {
             Some(result) => result,
             None => self.run_inner(prompt, images, cancellation, emit).await,
         };
+        // No teammate may outlive the run: approvals and cancellation are run-scoped.
+        self.team_end_run().await;
         if result.is_err() {
             self.checkpoint()?;
         }
@@ -330,7 +380,11 @@ impl Agent {
         if cancellation.is_cancelled() {
             return Err(Cancelled.into());
         }
-        let prompt = match self.mode_command(prompt, emit) {
+        let command = match self.mode_command(prompt, emit) {
+            Some(command) => Some(command),
+            None => self.team_command(prompt, emit),
+        };
+        let prompt = match command {
             Some(planning::ModeCommand::Reply(text)) => {
                 return Ok(RunResult {
                     text,
@@ -397,7 +451,10 @@ impl Agent {
             self.refresh_system()?;
             self.delegations = 0;
             let definitions = self.tool_definitions();
-            self.model_loop(&definitions, cancellation, emit).await
+            self.team_begin_run(cancellation);
+            let result = self.model_loop(&definitions, cancellation, emit).await;
+            self.team_end_run().await;
+            result
         }
         .await;
         if result.is_err() {
@@ -418,6 +475,7 @@ impl Agent {
         let mut retried_empty = false;
         for step in 1..=self.max_steps {
             self.deliver_steering(emit);
+            self.deliver_team_mail();
             if compactions < compaction::MAX_AUTO_COMPACTIONS
                 && self.estimated_tokens(definitions)? >= self.compact_threshold()
             {
@@ -469,6 +527,7 @@ impl Agent {
                         steps: step + child_steps,
                         usage,
                         paused: false,
+                        goal: None,
                     });
                 };
                 self.session.messages.push(message);
@@ -477,11 +536,17 @@ impl Agent {
                     // The user wrote during the last model call: answer that too.
                     continue;
                 }
+                // Teammates still working: wait for their reports instead of ending
+                // the run (which would interrupt them). See docs/agent-team 4.4.
+                if step < self.max_steps && self.await_team(cancellation).await? {
+                    continue;
+                }
                 return Ok(RunResult {
                     text,
                     steps: step + child_steps,
                     usage,
                     paused: false,
+                    goal: None,
                 });
             }
             // Validate the entire batch before any side effects.
@@ -505,6 +570,25 @@ impl Agent {
             for call in calls {
                 let name = call.function.name.clone();
                 let call_id = call.id.clone();
+                self.tool_calls += 1;
+                if self.tools_disabled || (self.depth == 0 && name == goal::GOAL_TOOL) {
+                    let result = if cancellation.is_cancelled() {
+                        cancelled_tool_result()
+                    } else if self.tools_disabled {
+                        json!({"ok":false,"denied":true,"error":"目标预算已用完，收尾阶段不能使用工具；请直接用文字总结。"})
+                    } else {
+                        self.update_goal(&call.function.arguments, emit)
+                    };
+                    self.session
+                        .messages
+                        .push(Message::tool(&call.id, serde_json::to_string(&result)?));
+                    emit(ProgressEvent::ToolFinished {
+                        call_id,
+                        name,
+                        result,
+                    });
+                    continue;
+                }
                 if self.depth == 0
                     && name == mako_sdk::image::VIEW_IMAGE_TOOL
                     && self.provider.supports_images()
@@ -518,6 +602,28 @@ impl Agent {
                             name: name.clone(),
                         });
                         self.view_image(&call.function.arguments, &mut viewed)
+                    };
+                    self.session
+                        .messages
+                        .push(Message::tool(&call.id, serde_json::to_string(&result)?));
+                    emit(ProgressEvent::ToolFinished {
+                        call_id,
+                        name,
+                        result,
+                    });
+                    continue;
+                }
+                if self.offers_team_tool(&name) && !self.blocked_by_plan_mode(&name) {
+                    let result = if cancellation.is_cancelled() {
+                        cancelled_tool_result()
+                    } else {
+                        emit(ProgressEvent::ToolStarted {
+                            arguments: call.function.arguments.clone(),
+                            call_id: call_id.clone(),
+                            name: name.clone(),
+                        });
+                        self.team_tool(&name, &call.function.arguments, cancellation)
+                            .await
                     };
                     self.session
                         .messages
@@ -565,54 +671,9 @@ impl Agent {
                     });
                     continue;
                 }
-                let allowed = self
-                    .allowed_tools
-                    .as_ref()
-                    .is_none_or(|a| a.contains(&name));
                 let extension = matches!(name.as_str(), "activate_skill" | "run_subagent");
-                let change = if allowed && self.approvals.is_some() && !cancellation.is_cancelled()
-                {
-                    self.tools.prepare_change(&name, &call.function.arguments)
-                } else {
-                    Ok(None)
-                };
-                let approved = if !allowed {
-                    false
-                } else if let (Some(approvals), Some(permission)) =
-                    (&self.approvals, self.tools.required_permission(&name))
-                {
-                    if cancellation.is_cancelled() {
-                        false
-                    } else {
-                        approvals
-                            .request(
-                                &call,
-                                (
-                                    self.tools.root(),
-                                    change
-                                        .as_ref()
-                                        .ok()
-                                        .and_then(|c| c.as_ref())
-                                        .and_then(|c| c.previous()),
-                                ),
-                                permission,
-                                cancellation,
-                                emit,
-                                self.actor.as_deref(),
-                            )
-                            .await
-                    }
-                } else {
-                    true
-                };
                 let result = if cancellation.is_cancelled() {
                     cancelled_tool_result()
-                } else if !allowed {
-                    json!({"ok":false,"error":"工具不在此子代理的 tools 白名单中"})
-                } else if !approved {
-                    json!({"ok":false,"denied":true,"error":"用户拒绝了此操作；不要重试或通过其他工具绕过拒绝。"})
-                } else if let Err(error) = &change {
-                    json!({"ok":false,"error":format!("{error:#}")})
                 } else if extension && self.depth == 0 {
                     let result: Result<Value> = async {
                         let args: Value = serde_json::from_str(&call.function.arguments)?;
@@ -638,19 +699,10 @@ impl Agent {
                         Ok(value) => json!({"ok":true,"result":value}),
                         Err(error) => json!({"ok":false,"error":format!("{error:#}")}),
                     }
+                } else if name == code_mode::CODE_TOOL && self.code_mode_active() {
+                    self.run_code(&call, cancellation, emit).await
                 } else {
-                    emit(ProgressEvent::ToolStarted {
-                        arguments: call.function.arguments.clone(),
-                        call_id: call_id.clone(),
-                        name: name.clone(),
-                    });
-                    tokio::select! {
-                        biased;
-                        _ = cancellation.cancelled() => cancelled_tool_result(),
-                        result = async {
-                            self.execute_reviewed(&name, &call.function.arguments,change.ok().flatten()).await
-                        } => result,
-                    }
+                    self.execute_tool_call(&call, cancellation, emit).await
                 };
                 self.session
                     .messages
@@ -692,6 +744,7 @@ impl Agent {
                     steps: step + child_steps,
                     usage,
                     paused: false,
+                    goal: None,
                 });
             }
         }
@@ -711,11 +764,90 @@ impl Agent {
             steps: self.max_steps + child_steps,
             usage,
             paused: true,
+            goal: None,
         })
     }
 }
 
 impl Agent {
+    /// One tool call with whitelist, approval, undo record and progress events;
+    /// shared by direct model calls and calls made from Code Mode scripts.
+    pub(crate) async fn execute_tool_call(
+        &self,
+        call: &mako_sdk::provider::ToolCall,
+        cancellation: &CancellationToken,
+        emit: &(dyn Fn(ProgressEvent) + Send + Sync),
+    ) -> Value {
+        let name = call.function.name.clone();
+        let call_id = call.id.clone();
+        let allowed = self
+            .allowed_tools
+            .as_ref()
+            .is_none_or(|a| a.contains(&name));
+        // Both direct and scripted calls must respect team file ownership before approval.
+        if allowed && !cancellation.is_cancelled() {
+            if let Some(conflict) = self.team_file_conflict(&name, &call.function.arguments) {
+                return json!({"ok":false,"error":conflict});
+            }
+        }
+        let change = if allowed && self.approvals.is_some() && !cancellation.is_cancelled() {
+            self.tools.prepare_change(&name, &call.function.arguments)
+        } else {
+            Ok(None)
+        };
+        let approved = if !allowed {
+            false
+        } else if let (Some(approvals), Some(permission)) =
+            (&self.approvals, self.tools.required_permission(&name))
+        {
+            if cancellation.is_cancelled() {
+                false
+            } else {
+                approvals
+                    .request(
+                        call,
+                        (
+                            self.tools.root(),
+                            change
+                                .as_ref()
+                                .ok()
+                                .and_then(|c| c.as_ref())
+                                .and_then(|c| c.previous()),
+                        ),
+                        permission,
+                        cancellation,
+                        emit,
+                        self.actor.as_deref(),
+                    )
+                    .await
+            }
+        } else {
+            true
+        };
+        if cancellation.is_cancelled() {
+            cancelled_tool_result()
+        } else if !allowed {
+            json!({"ok":false,"error":"工具不在此子代理的 tools 白名单中"})
+        } else if !approved {
+            json!({"ok":false,"denied":true,"error":"用户拒绝了此操作；不要重试或通过其他工具绕过拒绝。"})
+        } else if let Err(error) = &change {
+            json!({"ok":false,"error":format!("{error:#}")})
+        } else {
+            emit(ProgressEvent::ToolStarted {
+                arguments: call.function.arguments.clone(),
+                call_id: call_id.clone(),
+                name: name.clone(),
+            });
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => cancelled_tool_result(),
+                result = async {
+                    self.execute_reviewed(&name, &call.function.arguments,change.ok().flatten()).await
+                } => result,
+            }
+        }
+    }
+
     fn view_image(&self, arguments: &str, viewed: &mut Vec<mako_sdk::ImageRef>) -> Value {
         if viewed.len() >= mako_sdk::image::MAX_IMAGES_PER_MESSAGE {
             return json!({"ok":false,"error":format!("一轮最多查看 {} 张图片", mako_sdk::image::MAX_IMAGES_PER_MESSAGE)});
