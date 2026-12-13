@@ -1,0 +1,105 @@
+# Mako 技术文档索引
+
+本目录收录 Mako 每个已实现功能的技术方案。每篇方案都按同一结构编写，方便对照学习：
+
+1. **一句话结论**：这个功能是什么、核心思路是什么
+2. **要解决的问题**：为什么需要它、难点在哪
+3. **架构与数据流**：组件关系图、时序图
+4. **关键代码路径**：具体到文件和函数，可以对照源码阅读
+5. **设计决策与取舍**：采用的方案、放弃的方案以及原因
+6. **边界与已知限制**
+7. **测试**：哪些测试覆盖了它，测试名本身就是需求清单
+
+> 约定：每个功能的技术方案放在 `docs/<功能>/04-engineering/technical-design.md`。新功能在同一个 PR 中提交技术方案。
+
+## 学习路线（推荐顺序）
+
+如果你想从零理解 Mako 是怎么工作的，按下面的顺序读，每一步都建立在上一步之上：
+
+| 步骤 | 读什么 | 读完能回答 |
+|---|---|---|
+| 1 | [多包架构](architecture.md) | 四个 crate 各管什么，依赖方向为什么是单向的 |
+| 2 | [Agent 主循环](agent-loop/04-engineering/technical-design.md) | 一次任务从输入到完成，中间发生了什么 |
+| 3 | [模型接入、流式输出与思考内容](model-provider/04-engineering/technical-design.md) | 怎么和大模型 API 通信，流断了怎么办 |
+| 4 | [工作区工具](workspace-tools/04-engineering/technical-design.md) | 模型怎么读写文件、跑命令，怎么防止越界 |
+| 5 | [Runtime 控制层、事件与快照](runtime-control/04-engineering/technical-design.md) | 界面和 Agent 怎么并发协作，取消怎么传递 |
+| 6 | [交互审批与撤销](interactive-approvals/04-engineering/technical-design.md) | “边干边问”是怎么实现的 |
+| 7 | [会话持久化](session-persistence/04-engineering/technical-design.md) | 崩溃后怎么接着干，对话为什么永远合法 |
+| 8 | [TUI 架构与交互模型](tui-architecture/04-engineering/technical-design.md) | 终端界面怎么做到流畅且不丢状态 |
+| 9 | 按兴趣读下面的功能方案 | |
+
+## 全部技术方案
+
+### 核心执行
+
+| 功能 | 技术方案 | 主要代码 |
+|---|---|---|
+| Agent 主循环（工具循环、取消、轮数上限、子代理调度） | [agent-loop](agent-loop/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent.rs` |
+| 模型接入、SSE 流式、思考内容、重试、厂商配置 | [model-provider](model-provider/04-engineering/technical-design.md) | `crates/mako-sdk/src/provider.rs`、`provider/streaming.rs`、`config.rs` |
+| Runtime 控制层、事件/快照、`serve` JSONL 协议 | [runtime-control](runtime-control/04-engineering/technical-design.md) | `crates/mako-runtime/src/control.rs`、`events.rs`、`apps/mako/src/bridge.rs` |
+| 会话持久化、恢复、`/new`、`/resume` | [session-persistence](session-persistence/04-engineering/technical-design.md) | `crates/mako-runtime/src/session.rs`、`history.rs` |
+
+### 工具与安全
+
+| 功能 | 技术方案 | 主要代码 |
+|---|---|---|
+| 工作区工具（文件读写、Shell、路径校验、进程清理） | [workspace-tools](workspace-tools/04-engineering/technical-design.md) | `crates/mako-sdk/src/tools.rs` |
+| 正则搜索 grep 与按模式找文件 glob | [grep-glob](grep-glob/04-engineering/technical-design.md) | `crates/mako-sdk/src/tools/finder.rs` |
+| 交互审批、会话授权、`/undo` | [interactive-approvals](interactive-approvals/04-engineering/technical-design.md) | `crates/mako-runtime/src/approvals.rs`、`crates/mako-sdk/src/tools/changes.rs` |
+| MCP（外部工具服务器） | [mcp](mcp/04-engineering/technical-design.md) | `crates/mako-sdk/src/mcp/` |
+
+### 上下文管理
+
+| 功能 | 技术方案 | 主要代码 |
+|---|---|---|
+| 上下文自动压缩与 `/compact` | [context-compaction](context-compaction/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/compaction.rs` |
+| 上下文占用显示（状态栏与 `/context`） | [context-usage](context-usage/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/usage.rs` |
+| 图片多模态输入 | [image-input](image-input/04-engineering/technical-design.md) | `crates/mako-sdk/src/image.rs` |
+
+### 任务组织与项目定制
+
+| 功能 | 技术方案 | 主要代码 |
+|---|---|---|
+| 待办清单与计划模式（`/plan`、`/approve`） | [todos-plan-mode](todos-plan-mode/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/planning.rs` |
+| 运行中插话 | [mid-run-steering](mid-run-steering/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/steering.rs` |
+| 项目定制（AGENTS.md、rules、skills、subagents） | [project-customization](project-customization/04-engineering/technical-design.md) | `crates/mako-sdk/src/project.rs`、`crates/mako-runtime/src/agent/extensions.rs` |
+| `/init` 生成项目指令文件 | [init-command](init-command/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/init.rs` |
+
+### 界面与宿主
+
+| 功能 | 技术方案 | 主要代码 |
+|---|---|---|
+| TUI 架构与交互模型（事件循环、输入路由、渲染） | [tui-architecture](tui-architecture/04-engineering/technical-design.md) | `crates/mako-tui/src/lib.rs` |
+| 工具调用折叠、思考过程显示、复制 | [collapsible-tools](collapsible-tools/04-engineering/technical-design.md) | `crates/mako-tui/src/conversation.rs` |
+| API Key 凭证管理与模型切换 | [credentials-model-switching](credentials-model-switching/04-engineering/technical-design.md) | `apps/mako/src/secrets.rs`、`ui.rs`、`preferences.rs` |
+| 发布、安装与自更新 | [cli-distribution](cli-distribution/04-engineering/technical-design.md) | `apps/mako/src/update.rs`、`install.sh`、`scripts/package_release.py` |
+
+### 质量保障
+
+| 功能 | 技术方案 | 主要代码 |
+|---|---|---|
+| 真实模型冒烟测试 | [real-model-smoke](real-model-smoke/04-engineering/technical-design.md) | `scripts/smoke_real_model.py` |
+
+## 开发中（尚未合入 main）
+
+这些功能在各自的 PR 中开发，技术方案随 PR 一起提交，合入后补入上面的表格：
+
+| 功能 | PR | 技术方案位置（PR 分支内） |
+|---|---|---|
+| 目标模式 `/goal` | [#28](https://github.com/BiuBiuHu/mako/pull/28) | `docs/goal-mode/04-engineering/technical-design.md` |
+| Code Mode（模型写 JavaScript 批量调用工具） | [#29](https://github.com/BiuBiuHu/mako/pull/29) | `docs/code-mode/04-engineering/technical-design.md` |
+| Agent Team（lead + 并行队友） | [#30](https://github.com/BiuBiuHu/mako/pull/30) | `docs/agent-team/04-engineering/technical-design.md` |
+
+## 其它文档
+
+| 文档 | 内容 |
+|---|---|
+| [architecture.md](architecture.md) | 多包架构、依赖边界、MyGo GUI 接入方向 |
+| [runtime-protocol.md](runtime-protocol.md) | `mako serve` JSONL 协议使用手册 |
+| [project-customization.md](project-customization.md) | 项目定制使用手册 |
+| [mcp.md](mcp.md) | MCP 服务器配置手册 |
+| [installation.md](installation.md) | 安装说明 |
+| [macos-signing.md](macos-signing.md) | macOS 签名与公证操作 |
+| `*/04-engineering/implementation-plan.md`、`code-review.md` | 早期功能的实施计划与评审记录 |
+| `*/05-testing/` | 测试策略与测试报告 |
+| `*/06-ops/` | 发布计划、发布说明、对账记录 |
