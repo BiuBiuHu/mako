@@ -1,0 +1,16 @@
+{
+  "observedAt": "2026-12-13T00:58:48.355685+00:00",
+  "secondsAfterPagesBuild": 154.355685,
+  "publishedAt": "2026-12-13T00:55:51Z",
+  "releaseTag": "v0.5.1",
+  "sourceCommit": "60ee30d7db353bce1fb92f50019ce320b387e83e",
+  "pagesCommit": "4e590b0e205651745ed7e782371c10d6a201ac18",
+  "checks": [
+    "release/tag/asset IDs and digests unchanged",
+    "Pages built commit unchanged",
+    "homepage/installer/manifest bytes unchanged",
+    "live updater sees current 0.5.1",
+    "public Qwen/folding/startup/approval/workbench/P0/resume passed"
+  ],
+  "result": "passed"
+}
