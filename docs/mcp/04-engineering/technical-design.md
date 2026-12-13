@@ -206,6 +206,7 @@ disabled_tools = ["delete_repository"]
 | 集成测试（`mako-sdk/tests/mcp.rs`，Python 假服务器） | 新协议 stdio：分页、`_meta` 每次携带、错误结果、超时发送取消通知、崩溃后自动重启；旧协议 stdio 的三种探测反应（返回错误/不响应/直接退出）都能退回握手，并回应服务器的 `roots/list`；项目配置未信任时不启动；未授权时模型看不到工具；新旧两代 Streamable HTTP（MCP 头校验、`Mcp-Param` 中文值、SSE 响应、会话 ID、401 提示）；启动失败互不影响 |
 | Runtime 集成测试（`mako-runtime/tests/mcp.rs`） | 提交后立即运行也能看到工具；审批请求的权限为 `mcp`；会话授权后第二次调用不再询问 |
 | PTY 验收（`scripts/acceptance_mcp.py`，真实二进制） | 用户服务器自动连接、项目服务器提示信任、`/mcp` 状态、`/mcp trust`、审批弹窗、会话授权、旧协议握手 |
+| 真实服务器（`#[ignore]`，手动运行） | 官方 `@modelcontextprotocol/server-filesystem`（npx，走旧版握手 2025-11-25，14 个工具，读文件成功）；官方 Python SDK `mcp` 2.3.0 的服务器，stdio 与 Streamable HTTP 都协商到 2026-07-28 并成功调用。命令见 `mako-sdk/tests/mcp.rs` 中 `real_` 开头的测试 |
 | 交叉编译 | `cargo check --target x86_64-pc-windows-gnu --workspace --tests` 通过（Windows 专用的 Job Object 与 `PATHEXT` 代码路径） |
 
 ## 8. 风险与后续

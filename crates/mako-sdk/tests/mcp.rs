@@ -368,3 +368,126 @@ async fn streamable_http_supports_modern_headers_and_legacy_sessions() {
         );
     }
 }
+
+/// Real third-party server over npx. Run with:
+/// `MAKO_REAL_MCP=1 cargo test -p mako-sdk --test mcp real_ -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "downloads @modelcontextprotocol/server-filesystem with npx"]
+async fn real_filesystem_server_over_npx() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("hello.txt"), "来自真实服务器").unwrap();
+    let servers = BTreeMap::from([(
+        "fs".to_owned(),
+        ServerConfig {
+            command: Some("npx".into()),
+            args: vec![
+                "-y".into(),
+                "@modelcontextprotocol/server-filesystem".into(),
+                dir.path().display().to_string(),
+            ],
+            startup_timeout_secs: Some(120),
+            ..Default::default()
+        },
+    )]);
+    let hub = McpHub::new(dir.path(), &servers, false);
+    let tools = executor(dir.path(), hub.clone(), true);
+    tools.prepare().await;
+    let (status, warnings) = hub.status();
+    println!("{status:#?}\n{warnings:?}");
+    assert_eq!(status[0].status, Status::Ready);
+    let path = dir.path().join("hello.txt").display().to_string();
+    let name = names(&tools)
+        .into_iter()
+        .find(|n| n == "mcp__fs__read_text_file" || n == "mcp__fs__read_file")
+        .expect("read tool");
+    let result = tools
+        .execute(&name, &json!({ "path": path }).to_string())
+        .await;
+    println!("{result}");
+    assert_eq!(result["ok"], true, "{result}");
+    assert!(
+        result["result"]
+            .as_str()
+            .unwrap()
+            .contains("来自真实服务器")
+    );
+    hub.shutdown().await;
+}
+
+const PYTHON_SDK_SERVER: &str = r#"
+import sys
+from mcp.server.mcpserver import MCPServer
+mcp = MCPServer("py-demo")
+@mcp.tool()
+def add(a: int, b: int) -> int:
+    """Add two numbers"""
+    return a + b
+@mcp.tool()
+def greet(name: str) -> str:
+    """Greet someone"""
+    return f"你好，{name}"
+if sys.argv[1] == "stdio":
+    mcp.run("stdio")
+else:
+    mcp.run("streamable-http", host="127.0.0.1", port=int(sys.argv[2]))
+"#;
+
+/// Official Python SDK (mcp 2.x speaks 2026-07-28) over stdio and Streamable HTTP. Run with:
+/// `MAKO_REAL_MCP_PYTHON=/path/to/venv/bin/python cargo test -p mako-sdk --test mcp real_ -- --ignored`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a Python environment with the official `mcp` 2.x package"]
+async fn real_python_sdk_server_over_stdio_and_http() {
+    let python = std::env::var("MAKO_REAL_MCP_PYTHON").expect("MAKO_REAL_MCP_PYTHON");
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("server.py");
+    std::fs::write(&script, PYTHON_SDK_SERVER).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut http = Command::new(&python)
+        .args([script.to_str().unwrap(), "http", &port.to_string()])
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let servers = BTreeMap::from([
+        (
+            "pystdio".to_owned(),
+            ServerConfig {
+                command: Some(python.clone()),
+                args: vec![script.display().to_string(), "stdio".into()],
+                ..Default::default()
+            },
+        ),
+        (
+            "pyhttp".to_owned(),
+            ServerConfig {
+                url: Some(format!("http://127.0.0.1:{port}/mcp")),
+                ..Default::default()
+            },
+        ),
+    ]);
+    let hub = McpHub::new(dir.path(), &servers, false);
+    let tools = executor(dir.path(), hub.clone(), true);
+    tools.prepare().await;
+    let (status, warnings) = hub.status();
+    println!("{status:#?}\n{warnings:?}");
+    for server in ["pystdio", "pyhttp"] {
+        let entry = status.iter().find(|s| s.name == server).unwrap();
+        assert_eq!(entry.status, Status::Ready, "{server}");
+        let sum = tools
+            .execute(&format!("mcp__{server}__add"), r#"{"a":2,"b":40}"#)
+            .await;
+        assert_eq!(sum["ok"], true, "{server}: {sum}");
+        assert!(sum["result"].as_str().unwrap().contains("42"), "{sum}");
+        let greet = tools
+            .execute(&format!("mcp__{server}__greet"), r#"{"name":"Mako"}"#)
+            .await;
+        assert_eq!(greet["result"], "你好，Mako", "{server}: {greet}");
+    }
+    hub.shutdown().await;
+    let _ = http.kill();
+    let _ = http.wait();
+}
