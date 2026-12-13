@@ -46,3 +46,8 @@
 v0.5.1 于 2026-12-13T00:55:51Z 公开，资产 source 60ee30d7db353bce1fb92f50019ce320b387e83e 与主干 merge 9b93f3c8860ae40d43498e7d807b774893c93feb 映射一致；官网 built 4e590b0e205651745ed7e782371c10d6a201ac18。实际匿名下载、tar 解压运行、官网安装、0.5.0 原生升级与 0.5.1 强制重装通过，所有安装字节与 manifest 一致。正式程序 Qwen/folding/P0/resume 和启动/审批/工作台 PTY 通过。
 
 2026-12-13T00:58:48.355685+00:00 主动观察，官网部署后超过 154 秒，Release/tag/资产 ID 与摘要、Pages source、首页/安装器/manifest 无漂移。Release PR #21 承载证据，完整门禁通过后归并，再同步 main。未扩大到其它需求分支。
+
+
+## 完整门禁结果
+
+带 --release-matrix 的 check_release_integrity.sh --stage complete 已退出 0，passed=true、completionAllowed=true。回归、观察、来源、逐系统和工作树证据通过，发布状态 complete。Release PR #21 核销合并后在 main 上再次运行完整门禁，同步远端并还原 info/exclude；原始 HTML 字节保留，最终回执 work/release-0.5.1/final-reconciliation.json。
