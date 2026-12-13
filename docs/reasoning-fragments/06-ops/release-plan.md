@@ -32,3 +32,10 @@
 ## 执行核销
 
 来源以 dist/release-0.5.1/release-manifest.json 冻结；后续回填 source、PR merge、Pages source、草稿/生产/回归、观察、矩阵和本地归位证据。当前尚未公开 0.5.1。
+
+
+## 草稿验收与主干映射
+
+实际冻结构建来源 60ee30d7db353bce1fb92f50019ce320b387e83e（以 manifest 为准）。Code PR #20 merge 9b93f3c8860ae40d43498e7d807b774893c93feb。候选为远端 main 祖先，Cargo、apps、crates、install.sh 逐树相同；构建后的发布记录仅文档，不改变运行源码。10 组 PTY、141 项测试、P0 和恢复会话探针通过；草稿五资产实际下载、校验、隔离安装、folding 与 P0 均通过。测试报告见 ../05-testing/test-report.md。
+
+官网候选 4e590b0e205651745ed7e782371c10d6a201ac18，仅在既有 gh-pages 发布分支维护，无托管迁移。主 Agent 自审通过，本次生产授权沿用用户发布 ff8729c 功能的指令。
