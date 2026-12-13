@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一句“帮我读文件”，在四个 Rust 包里走了多远 · Mako 技术博客</title>
+<meta name="description" content="同一个问题，在终端里可以边看输出边按 Esc，在脚本里却只想拿到最后的答案。要是把进度条画在执行代码里，脚本收到的结果就会混进终端控制字符。Mako 把这两条路径分开，直到真正需要读文件时才汇合。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/architecture.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 核心架构 / Mako v0.8.0</div>
+<h1>一句“帮我读文件”，在四个 Rust 包里走了多远</h1>
+<p class="lead">同一个问题，在终端里可以边看输出边按 Esc，在脚本里却只想拿到最后的答案。要是把进度条画在执行代码里，脚本收到的结果就会混进终端控制字符。Mako 把这两条路径分开，直到真正需要读文件时才汇合。</p>
+<h2 id="how">从屏幕往下找</h2>
+<p>启动程序 <code>apps/mako</code> 负责选择入口、读配置、组装模型和工具。进入全屏界面后，<code>mako-tui</code> 把输入交给 <code>mako-runtime</code>。模型提出读取文件的请求，Runtime 再调用 <code>mako-sdk</code> 里的工具，把读到的内容送回模型。命令行的 <code>run</code> 可以跳过整层界面。</p>
+<figure class="diagram"><a href="architecture-1.svg" target="_blank" rel="noopener" title="打开原图"><img src="architecture-1.svg" alt="实线是现有调用关系。虚线是为 MyGo 图形界面预留的接入方式，0.8.0 还没有这个客户端。" width="731" height="512" ></a><figcaption>实线是现有调用关系。虚线是为 MyGo 图形界面预留的接入方式，0.8.0 还没有这个客户端。 <a class="enlarge" href="architecture-1.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">换一个入口，哪些代码可以留下</h2>
+<p>想把这段对话放进编辑器，可以先看 <code>mako serve</code>。它通过标准输入输出逐行交换 JSON。编辑器负责显示文字和审批按钮，文件读写、任务取消、会话保存仍交给同一个运行时。这样排查“界面卡住”时，就能先分清是执行停了，还是前端没把事件画出来。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/Cargo.toml">Cargo.toml ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/architecture.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">依赖边界</a>
+<a href="#part-6">Rust 宿主嵌入示例</a>
+<a href="#part-7">MyGo GUI 方向</a>
+<a href="#part-8">0.3 项目上下文与编码工作台</a></nav>
+<h2 id="part-0">多包架构与 MyGo 接入</h2>
+<p>采用单仓库、Cargo workspace 管理 Rust 多包。各功能的详细技术方案见 <a href="../#blog">技术文档索引</a>。</p>
+<pre><code class="language-text">mako/
+├── Cargo.toml                      # workspace、统一版本和依赖
+├── crates/
+│   ├── mako-sdk/               # Rust：模型、配置、工具契约与默认实现
+│   ├── mako-runtime/           # Rust：执行、会话、控制、事件
+│   └── mako-tui/               # Rust：Ratatui + Crossterm
+├── apps/
+│   ├── mako/                   # Rust：run/chat/tui/serve 启动入口
+│   └── mako-gui/               # MyGo 方向与接入约定，GUI 尚未实现
+├── docs/
+└── examples/
+</code></pre>
+<h2 id="part-1">依赖边界</h2>
+<figure class="diagram"><a href="architecture-1.svg" target="_blank" rel="noopener" title="打开原图"><img src="architecture-1.svg" alt="多包架构与 MyGo 接入 · 图 1" width="731" height="512" loading="lazy"></a><figcaption>多包架构与 MyGo 接入 · 图 1 <a class="enlarge" href="architecture-1.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><p>SDK 和 Runtime 不依赖 TUI、Clap、MyGo，不向 stdout/stderr 打印业务进度。终端日志、全屏绘制和 IPC 输出分别由各自前端处理。</p>
+<h3 id="part-2">SDK</h3>
+<p>公开 <code>ModelProvider</code>、<code>Message</code>、<code>Completion</code>、<code>Config</code>、<code>ProviderConfig</code>、<code>ToolExecutor</code>、<code>WorkspaceTools</code> 和 <code>Permissions</code>。新增 OpenAI 兼容厂商主要改配置；不同协议实现 <code>ModelProvider</code>。自定义工具集合实现 <code>ToolExecutor</code>，Runtime 不绑定默认文件工具。</p>
+<p>当前配置、HTTP 适配器、文件工具仍在同一 SDK crate 内，便于首版使用。如果后续需要更小的依赖集，可再将模型厂商和工具实现拆为插件 crate，公共 trait 保持在 SDK。</p>
+<h3 id="part-3">Runtime</h3>
+<p><code>Agent</code> 实现模型与工具循环，<code>Session</code> 实现会话校验与持久化。<code>RuntimeHandle</code> 提供前端一致使用的入口：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>接口</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>submit(prompt)</code></td>
+<td>启动任务，返回 <code>run_id</code>；同一 Runtime 同时只执行一个任务，忙时明确拒绝</td>
+</tr>
+<tr>
+<td><code>subscribe()</code></td>
+<td>订阅有序事件，多个前端可以分别读取</td>
+</tr>
+<tr>
+<td><code>watch()</code> / <code>snapshot()</code></td>
+<td>获取当前状态、序列号、最终结果与最近错误</td>
+</tr>
+<tr>
+<td><code>switch_model(provider, name, model)</code></td>
+<td>空闲时替换 provider，保存会话身份、保留通用历史并清除 opaque 扩展</td>
+</tr>
+<tr>
+<td><code>cancel(run_id)</code></td>
+<td>取消对应任务；旧 run_id 不会取消新任务</td>
+</tr>
+<tr>
+<td><code>shutdown().await</code></td>
+<td>禁止新任务，取消进行中的执行，等待会话和进程清理</td>
+</tr>
+<tr>
+<td><code>dispatch(RuntimeCommand)</code></td>
+<td>可序列化的命令入口，复用于 JSONL 或其他未来传输</td>
+</tr>
+</tbody>
+</table></div><p>事件包含任务开始、模型轮次开始、工具开始/结束、完成、失败、取消、关闭。每条事件携带 <code>run_id</code> 和 Runtime 内递增的 <code>sequence</code>。</p>
+<p>事件缓冲区保存最近 256 条。慢消费者不会阻塞执行；发生滞后时客户端读取快照恢复当前状态。快照用于状态恢复，不是完整事件历史，也不包含完整聊天记录。0.3 新增 ModelTextDelta 事件；OpenAI 兼容 provider 可用 SSE，旧 provider 的默认实现继续返回完整 Completion。只有收到正常结束标识才执行工具，流中断会报错。</p>
+<p>执行取消时，正在等待的模型/工具 future 会被取消。对已返回的整组工具调用，Runtime 为中止和未执行项补齐失败结果后保存会话，使工具 ID 保持成对。已经产生的文件或外部副作用不回滚。Unix shell 的进程组清理由 SDK 工具负责。</p>
+<p>所有前端 handle 被释放时，当前任务收到取消信号。需要确定性等待清理的宿主应主动调用 <code>shutdown</code>。自定义 provider/tool 发生 panic 时 Runtime 转为关闭状态，避免永远处于忙碌；需要创建新的 Runtime。</p>
+<h3 id="part-4">权限审批</h3>
+<p><code>RuntimeHandle::new_interactive(agent)</code> 启用内存中的审批控制器；默认 <code>new</code> 保留预授权 CLI 行为。模型可见写入/Shell schema，运行时在副作用前根据 <code>ToolExecutor::required_permission</code> 阻塞，生成带 run/id 的审批请求。TUI / JSONL 宿主展示完整参数并调用 <code>approve</code>；批准后仅对该调用使用 <code>execute_approved</code>，SDK 路径、符号链接、.git 等校验继续生效。会话授权按 Write/Shell/Mcp capability 分开，仅保存在 Runtime 内存中。MCP 工具由 <code>mako_sdk::McpTools</code> 包装 <code>WorkspaceTools</code> 提供，见 <a href="mcp.html">MCP 技术方案</a>。</p>
+<figure class="diagram"><a href="architecture-2.svg" target="_blank" rel="noopener" title="打开原图"><img src="architecture-2.svg" alt="多包架构与 MyGo 接入 · 图 2" width="1299" height="659" loading="lazy"></a><figcaption>多包架构与 MyGo 接入 · 图 2 <a class="enlarge" href="architecture-2.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><p>审批状态同步进快照，防止丢广播导致 UI 无法继续；取消和宿主释放解除等待。授权不由模型回复或会话文件授予。TUI 只返回决定，不执行文件/命令。此功能不新增云服务、网络监听或 GUI 窗口。</p>
+<h3 id="part-5">TUI</h3>
+<p><code>mako-tui</code> 是独立库，依赖 Runtime 控制/事件契约和终端渲染组件。通过宿主提供的设置回调处理 F2/<code>/model</code> 与 F3/<code>/key</code>；UI 不读取环境变量或 OS 凭证库，也不直接构造 SDK provider。CLI 宿主负责读取/保存系统凭证和创建 provider，再调用 Runtime 的空闲切换方法。</p>
+<p>对话使用 tui-markdown（Ratatui 0.29 兼容版本），在 adapter 中调整代码块外框；样式在 CJK 换行时保留。渲染结果按内容/宽度缓存，支持鼠标滚轮、键盘翻页、独立工具滚动和历史阅读锚点；输入区固定。当前未实现完整 GFM 表格/图片或语言级语法着色。系统凭证保存失败在面板内重试，用户可显式选择仅本次使用。终端用单一非阻塞轮询入口读取事件，避免多 EventStream 切页后输入失效。进入/退出/返回设置页时清屏并恢复鼠标/raw/alternate-screen 状态。</p>
+<p>凭证通过 keyring 原生后端存入 macOS Keychain、Windows Credential Manager 或 Linux Secret Service，按 provider+endpoint 隔离；SDK/Runtime 不拥有凭证存储，消息与会话不写 Key。命令行环境变量优先，当前进程的显式手动更新可覆盖它。</p>
+<p>日常入口 <code>./mako</code> 只 exec <code>dist/mako</code>，不会运行 Cargo；<code>scripts/build.sh</code> 单独构建并原子替换本机可执行文件。</p>
+<p><code>mako</code> 默认开启 <code>tui</code> feature。只需要无界面执行或 MyGo sidecar 时，可以：</p>
+<pre><code class="language-sh">cargo build -p mako --no-default-features --release --locked
+</code></pre>
+<p>SDK、Runtime 也可以单独构建，不会引入 Ratatui/Crossterm：</p>
+<pre><code class="language-sh">cargo check -p mako-sdk --locked
+cargo check -p mako-runtime --locked
+</code></pre>
+<h2 id="part-6">Rust 宿主嵌入示例</h2>
+<pre><code class="language-rust,no_run">use mako_sdk::{Config, OpenAiCompatible, Permissions, WorkspaceTools};
+use mako_runtime::{Agent, RuntimeEvent, RuntimeHandle};
+
+#[tokio::main]
+async fn main() -&gt; anyhow::Result&lt;()&gt; {
+let config = Config::default();
+let provider_config = config.select(&quot;qwen&quot;)?;
+let api_key = std::env::var(&amp;provider_config.api_key_env)?;
+let model = provider_config.model.clone();
+let provider = OpenAiCompatible::new(provider_config, api_key, config.timeout_secs)?;
+let tools = WorkspaceTools::new(std::path::Path::new(&quot;.&quot;), Permissions::default())?;
+let agent = Agent::new(Box::new(provider), tools, &quot;qwen&quot;, &amp;model,
+                       config.max_steps, config.max_context_bytes);
+let runtime = RuntimeHandle::new(agent);
+let mut events = runtime.subscribe(); // 先订阅，再提交
+runtime.submit(&quot;分析项目结构&quot;)?;
+while let Ok(event) = events.recv().await {
+    match event.event {
+        RuntimeEvent::Completed { result } =&gt; {
+            // 将 result.text 交给宿主 UI。
+            break;
+        }
+        RuntimeEvent::Failed { .. } | RuntimeEvent::Cancelled =&gt; break,
+        _ =&gt; {}
+    }
+}
+runtime.shutdown().await;
+Ok(())
+}
+</code></pre>
+<p>上面的示例省略了滞后恢复、宿主生命周期和错误展示；生产前端应显式处理这些情况。</p>
+<h2 id="part-7">MyGo GUI 方向</h2>
+<p>MyGo 是 Go 框架，因此 GUI 使用 Go，agent 的 SDK、Runtime、模型适配与工具执行继续使用 Rust。两者通过私有子进程 stdio 连接，不要求把 Rust 核心改写成 Go，也不需要在本机启动 HTTP 监听端口。</p>
+<p>当前已实现 sidecar 协议，详见 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/runtime-protocol.md">JSONL 协议</a>。GUI 的下一阶段是 MyGo 原生窗口、工作区选择、对话与运行记录、取消按钮和进程生命周期管理。此轮未构建 MyGo 桌面窗口或安装包。</p>
+<p>官方资料：<a href="https://github.com/egoist/mygo">MyGo</a>、<a href="https://mygo.run/zh/docs/ui">MyGo 原生 UI</a>、<a href="https://docs.rs/ratatui/0.29.0/ratatui/">Ratatui 0.29</a>。</p>
+<h2 id="part-8">0.3 项目上下文与编码工作台</h2>
+<p>SDK 的 ProjectContext 发现并解析工作区指令、规则、skills 与 agents，拒绝符号链接和越界、限制文件大小；元数据与正文指纹绑定，修改后需要 /reload。Runtime 将带来源/作用域的项目指令放入系统上下文，只给模型技能目录，activate_skill 才读取正文。项目声明不能更改宿主权限。</p>
+<p>run_subagent 创建独立会话、共享当前 provider client 和取消/审批控制器，模型和工具权限都由宿主限定；默认只读，支持 tools/disallowedTools 收紧，每任务最多 4 次委派、子任务最多 8 轮且禁止递归。子代理的每个工具调用仍经过父级审批。UI 接收子代理与模型文本事件，显示工具真实结果、作用主体和退出状态。</p>
+<p>Runtime 增加 transcript / project / reload_project / new_session / revoke_permissions / export_history 供宿主复用；transcript 过滤系统与推理扩展，保留用户/assistant/工具事实。模型对话记录仍采用 Session v1。新会话更换保存路径，保留旧文件。TUI 宿主负责工作区 .mako/ui.json 偏好、自动会话路径与系统凭证来源，SDK/Runtime 不读取系统钥匙串。</p>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="../#blog"><small>技术博客</small>查看全部文章</a><a href="agent-loop.html"><small>下一篇 →</small>只读了一次文件，为什么模型要回答两轮</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">从屏幕往下找</a><a href="#check">换一个入口，哪些代码可以留下</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">依赖边界</a>
+<a href="#part-6">Rust 宿主嵌入示例</a>
+<a href="#part-7">MyGo GUI 方向</a>
+<a href="#part-8">0.3 项目上下文与编码工作台</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

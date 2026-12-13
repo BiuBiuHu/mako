@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>流式输出里，思考片段和正文各去了哪里 · Mako 技术博客</title>
+<meta name="description" content="一次模拟 Qwen 流式响应的测试里，第一轮思考传到一半时，屏幕计数是 198 字。等第一轮结束，它变成了 395 字。界面只保留一个折叠项，而下一轮请求还需要这一整段内容。两边需要的数据形态不同。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/model-provider.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 核心架构 / Mako v0.8.0</div>
+<h1>流式输出里，思考片段和正文各去了哪里</h1>
+<p class="lead">一次模拟 Qwen 流式响应的测试里，第一轮思考传到一半时，屏幕计数是 198 字。等第一轮结束，它变成了 395 字。界面只保留一个折叠项，而下一轮请求还需要这一整段内容。两边需要的数据形态不同。</p>
+<h2 id="how">一个片段，两条去路</h2>
+<p>适配器从 SSE 事件中取出 <code>reasoning_content</code>，一边发进度事件让终端刷新，一边把片段拼回消息的扩展字段。正文走 <code>content</code>。支持思考回传的模型下一轮可以接收完整字段，用户复制的正文里则不会混入折叠项。</p>
+<figure class="diagram"><a href="model-provider-2.svg" target="_blank" rel="noopener" title="打开原图"><img src="model-provider-2.svg" alt="顺着两条箭头看，同一段模型输出分别用于绘制界面和构造后续请求。" width="1170" height="257" ></a><figcaption>顺着两条箭头看，同一段模型输出分别用于绘制界面和构造后续请求。 <a class="enlarge" href="model-provider-2.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">换模型时，保留到哪一层</h2>
+<p>按 F2 切换模型后，普通对话和工具结果还在，旧模型专用的推理字段会清掉。要查一段文字到底丢在哪儿，先看它来自哪个字段，再分别核对屏幕、会话文件和下一轮请求。只看屏幕上剩下几行，很容易把折叠误判成丢失。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/src/provider/streaming.rs">crates/mako-sdk/src/provider/streaming.rs ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/model-provider/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 架构</a>
+<a href="#part-7">4. 流式解析：complete_stream + Accumulator</a>
+<a href="#part-12">5. 思考内容的两条路</a>
+<a href="#part-13">6. 重试、错误与脱敏</a>
+<a href="#part-14">7. 厂商与模型配置</a>
+<a href="#part-15">8. 边界与已知限制</a>
+<a href="#part-16">9. 测试</a>
+<a href="#part-17">10. 延伸阅读</a></nav>
+<h2 id="part-0">模型接入、流式输出与思考内容：技术方案</h2>
+<h2 id="part-1">0. 版本历史</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1.0</td>
+<td>2026-12-13</td>
+<td>初版：按 0.7.0 main 分支代码补写，覆盖 provider 抽象、OpenAI 兼容协议、SSE 解析、思考内容、重试与超时、厂商配置</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-2">1. 一句话结论</h2>
+<p>Mako 用一个 trait <code>ModelProvider</code> 抽象“给我消息和工具定义，还我一条 assistant 消息”，目前只有一个实现 <code>OpenAiCompatible</code>，通过<strong>配置</strong>（而不是代码）接入通义千问、DeepSeek、智谱 GLM、Kimi、MiniMax 五家国内厂商。流式输出用手写的 SSE 解析器 <code>Accumulator</code> 逐块拼出最终消息，同时把正文和思考内容分别实时推给界面。只有收到完整的 <code>[DONE]</code> 和合法的 <code>finish_reason</code> 才认为这一轮成功，否则<strong>宁可报错也不执行半截工具调用</strong>。</p>
+<h2 id="part-3">2. 要解决的问题</h2>
+<ol>
+<li><strong>多厂商</strong>：国内主流厂商都提供 “OpenAI 兼容” 的 <code>/chat/completions</code> 接口，但细节各不相同（思考字段名、是否支持某些参数、模型列表）。</li>
+<li><strong>流式体验</strong>：思考 + 写大文件可能持续几分钟，用户需要看到实时输出，也需要看到模型“在想什么”。</li>
+<li><strong>正确性</strong>：流式下工具调用的参数是一段一段拼起来的 JSON 字符串，任何一块丢失都可能让 <code>write_file</code> 写进半个文件。</li>
+<li><strong>思考内容回放</strong>：Qwen 等推理模型要求下一轮请求原样带回上一轮的 <code>reasoning_content</code>（<code>preserve_thinking</code>），否则多轮工具调用中会“忘记”自己的推理。</li>
+<li><strong>安全</strong>：API Key 不能出现在错误信息、日志、会话文件中。</li>
+</ol>
+<h2 id="part-4">3. 架构</h2>
+<figure class="diagram"><a href="model-provider-1.svg" target="_blank" rel="noopener" title="打开原图"><img src="model-provider-1.svg" alt="模型接入、流式输出与思考内容 · 图 1" width="2068" height="270" loading="lazy"></a><figcaption>模型接入、流式输出与思考内容 · 图 1 <a class="enlarge" href="model-provider-1.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><h3 id="part-5">3.1 <code>ModelProvider</code> trait 的三层默认实现</h3>
+<p>位置：<code>crates/mako-sdk/src/provider.rs</code></p>
+<pre><code class="language-rust"><span class="hljs-keyword">trait</span> <span class="hljs-title class_">ModelProvider</span> {
+    <span class="hljs-keyword">async</span> <span class="hljs-keyword">fn</span> <span class="hljs-title function_">complete_streaming</span>(&amp;<span class="hljs-keyword">self</span>, messages, tools, emit: <span class="hljs-title function_ invoke__">Fn</span>(StreamDelta)) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;Completion&gt;; <span class="hljs-comment">// 默认调 ↓</span>
+    <span class="hljs-keyword">async</span> <span class="hljs-keyword">fn</span> <span class="hljs-title function_">complete_with_progress</span>(&amp;<span class="hljs-keyword">self</span>, messages, tools, emit: <span class="hljs-title function_ invoke__">Fn</span>(&amp;<span class="hljs-type">str</span>)) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;Completion&gt;;    <span class="hljs-comment">// 默认调 ↓</span>
+    <span class="hljs-keyword">async</span> <span class="hljs-keyword">fn</span> <span class="hljs-title function_">complete</span>(&amp;<span class="hljs-keyword">self</span>, messages, tools) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;Completion&gt;;                                   <span class="hljs-comment">// 必须实现</span>
+    <span class="hljs-keyword">fn</span> <span class="hljs-title function_">supports_images</span>(&amp;<span class="hljs-keyword">self</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">bool</span> { <span class="hljs-literal">false</span> }
+}
+</code></pre>
+<p>这是一个“逐步增强”的设计：</p>
+<ul>
+<li>写测试用的假 provider 或接入一个不支持流式的服务，只需实现 <code>complete</code>。</li>
+<li>0.3 加入文本流式时新增了 <code>complete_with_progress</code>，默认退化为 <code>complete</code>，老实现不用改。</li>
+<li>0.5 加入思考内容时新增了 <code>complete_streaming</code> 和 <code>StreamDelta::{Text, Reasoning}</code>，默认退化为 <code>complete_with_progress</code>（只报告正文）。</li>
+</ul>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>默认方法链（采用）</td>
+<td>每次扩展能力都不破坏已有实现；Agent 只调用最强的那个方法</td>
+</tr>
+<tr>
+<td>一个方法 + 能力标志位</td>
+<td>调用方要写 if/else，容易漏</td>
+</tr>
+<tr>
+<td>返回 <code>Stream&lt;Item = Delta&gt;</code></td>
+<td>更“Rust 味”，但 trait 里返回异步流需要 <code>Pin&lt;Box&lt;dyn Stream&gt;&gt;</code>，测试和默认实现都更啰嗦；回调足够</td>
+</tr>
+</tbody>
+</table></div><p><code>emit</code> 的类型 <code>&amp;(dyn for&lt;'text&gt; Fn(StreamDelta&lt;'text&gt;) + Send + Sync)</code> 里有个 HRTB（<code>for&lt;'text&gt;</code>）：它表示回调能接受<strong>任意生命周期</strong>的借用字符串。这样 SDK 可以直接把解析缓冲区里的 <code>&amp;str</code> 传出去，不需要每块都分配一个 <code>String</code>。</p>
+<h3 id="part-6">3.2 <code>OpenAiCompatible</code></h3>
+<p>构造（<code>OpenAiCompatible::new</code>）时就校验配置和 Key，并建好 <code>reqwest::Client</code>：</p>
+<ul>
+<li><strong><code>read_timeout</code> 而不是总超时</strong>：长回答可能持续十几分钟但一直在发数据。<code>read_timeout</code> 是“两次读到数据之间”的间隔上限（默认 <code>timeout_secs = 180</code>），只有连接沉默才会超时。总超时会误杀正常的长回答。</li>
+<li><code>connect_timeout(15s)</code>：连不上就快速失败。</li>
+<li><code>redirect(Policy::none())</code>：不跟随重定向，防止 <code>Authorization</code> 头被带到别的域名。</li>
+</ul>
+<p>请求体由 <code>request_body</code> 生成：<code>model</code>、<code>messages</code>（经 <code>wire_messages</code> 处理图片）、<code>tools</code>、<code>tool_choice: &quot;auto&quot;</code>，再合并配置里的 <code>extra_body</code>。<code>ProviderConfig::validate</code> 禁止 <code>extra_body</code> 覆盖 <code>model/messages/tools/tool_choice/stream/n</code>，避免配置把协议本身改坏。</p>
+<h2 id="part-7">4. 流式解析：<code>complete_stream</code> + <code>Accumulator</code></h2>
+<p>位置：<code>crates/mako-sdk/src/provider/streaming.rs</code></p>
+<h3 id="part-8">4.1 SSE 帧解析</h3>
+<p>SSE（Server-Sent Events）格式：每个事件由若干 <code>data: ...</code> 行组成，以空行结束。网络 chunk 的边界和行边界没有关系，所以代码维护一个 <code>pending</code> 字节缓冲：</p>
+<ol>
+<li>每收到一个 chunk 就追加到 <code>pending</code>。</li>
+<li>循环找 <code>\n</code>，取出完整的一行（按字节找，避免把 UTF-8 多字节字符切断后再解码）。</li>
+<li><code>data:</code> 行累积到 <code>event</code>；空行表示事件结束，交给 <code>acc.event()</code>。</li>
+<li><code>acc.done</code>（收到 <code>[DONE]</code>）后立即退出读取循环。</li>
+</ol>
+<p>两个防御：</p>
+<ul>
+<li>累计字节数超过 16 MiB 直接报错，防止异常服务端撑爆内存。</li>
+<li>如果响应头不是 <code>text/event-stream</code>（有的兼容服务忽略 <code>stream: true</code> 直接返回普通 JSON），就把整个 body 收集起来走 <code>parse_completion</code>。</li>
+</ul>
+<h3 id="part-9">4.2 <code>Accumulator::event</code>：一块数据做什么</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>字段</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>[DONE]</code></td>
+<td><code>done = true</code></td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>直接报错（有的厂商在流中途返回错误对象）</td>
+</tr>
+<tr>
+<td><code>usage</code></td>
+<td>记录（通常在最后一块）</td>
+</tr>
+<tr>
+<td><code>finish_reason</code></td>
+<td>记录</td>
+</tr>
+<tr>
+<td><code>delta.role</code></td>
+<td>必须是 <code>assistant</code></td>
+</tr>
+<tr>
+<td><code>delta.content</code></td>
+<td><strong>非空</strong>才追加并 <code>emit(Text)</code></td>
+</tr>
+<tr>
+<td><code>delta.tool_calls[]</code></td>
+<td>按 <code>index</code> 放进 <code>BTreeMap</code>，把 <code>id</code>、<code>name</code>、<code>arguments</code> 片段分别 <code>push_str</code> 拼接；<code>index &lt; 32</code></td>
+</tr>
+<tr>
+<td>其它字段（如 <code>reasoning_content</code>、<code>reasoning</code>）</td>
+<td>字符串类型的按 key 拼接进 <code>extra</code>；<code>reasoning_content</code>/<code>reasoning</code> 额外 <code>emit(Reasoning)</code></td>
+</tr>
+</tbody>
+</table></div><p><strong>为什么工具调用用 <code>BTreeMap&lt;index, ToolCall&gt;</code>？</strong> 流里每个工具调用由 <code>index</code> 标识，第一个片段带 <code>id</code> 和 <code>name</code>，后续片段只带 <code>arguments</code> 的一小段。多个工具调用可能交错出现。按 <code>index</code> 聚合、最后按 <code>index</code> 排序输出，正好还原模型给出的顺序。</p>
+<h3 id="part-10">4.3 Qwen 空 <code>content</code> 问题（0.5.1 修复）</h3>
+<p>通义千问在思考阶段的<strong>每一块</strong>都带 <code>&quot;content&quot;: &quot;&quot;</code>。旧代码只要看到 <code>content</code> 字段就 <code>emit(Text(&quot;&quot;))</code>，界面据此判断“正文开始了”，于是把思考内容切成了上百段折叠块。</p>
+<p>修复分两层：</p>
+<ol>
+<li>SDK：<code>delta[&quot;content&quot;].as_str().filter(|t| !t.is_empty())</code>，空字符串不算正文。思考内容同理过滤空串。</li>
+<li>TUI：在还没有正文时，忽略纯空白的文本片段（见 <code>crates/mako-tui/src/lib.rs</code> 的 <code>ModelTextDelta</code> 分支）。正文开始后保留空白，避免吞掉段落换行。</li>
+</ol>
+<p>这个问题的教训被写进了工作偏好：<strong>流式功能必须用模拟真实厂商格式的假 SSE 服务器 + 真实二进制 + PTY 验收</strong>（<code>scripts/acceptance_qwen_reasoning.py</code>），并证明旧版本能复现问题。</p>
+<h3 id="part-11">4.4 <code>Accumulator::complete</code>：完整性校验</h3>
+<pre><code class="language-text">必须收到 [DONE]                        → 否则 “模型流在 [DONE] 前中断，未执行本轮工具”
+必须有 finish_reason                   → 否则报错
+finish_reason ∈ {stop, tool_calls}     → length（被截断）、content_filter 等都报错
+finish_reason = tool_calls ⇒ 至少一个工具
+</code></pre>
+<p><strong>这是整个 provider 最重要的安全设计。</strong> 如果流在工具参数传到一半时断开，<code>arguments</code> 可能是 <code>{&quot;path&quot;:&quot;src/main.rs&quot;,&quot;content&quot;:&quot;fn main() {</code>。这是合法的字符串，下游 JSON 解析会失败，但如果是 <code>edit_file</code> 的 <code>new_text</code> 被截断而 JSON 恰好闭合了呢？唯一可靠的判断依据是协议层的结束标志。<code>finish_reason = &quot;length&quot;</code> 同理：模型输出被截断，工具参数不可信。所以 Mako 选择<strong>整轮作废</strong>，错误信息提示“可增加输出上限或关闭思考后重试”。</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>不完整就整轮报错（采用）</td>
+<td>绝不执行可能被截断的写操作；对话里也不会留下半截 assistant 消息</td>
+</tr>
+<tr>
+<td>尽量解析能用的部分</td>
+<td>体验“更顺滑”，但有静默写坏文件的风险</td>
+</tr>
+<tr>
+<td>自动重发请求</td>
+<td>可能重复消耗大量 token；网络问题通常需要用户介入。<code>/retry</code> 让用户决定</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-12">5. 思考内容的两条路</h2>
+<p>思考内容同时走两条路，目的不同：</p>
+<figure class="diagram"><a href="model-provider-2.svg" target="_blank" rel="noopener" title="打开原图"><img src="model-provider-2.svg" alt="模型接入、流式输出与思考内容 · 图 2" width="1170" height="257" loading="lazy"></a><figcaption>模型接入、流式输出与思考内容 · 图 2 <a class="enlarge" href="model-provider-2.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><ul>
+<li><strong>显示</strong>：<code>ProgressEvent::ReasoningDelta</code>，TUI 实时追加到“思考中”区域，第一块正文到来时折叠（见 collapsible-tools 方案）。</li>
+<li><strong>回放</strong>：<code>Message.extra</code> 用 <code>#[serde(flatten)]</code>，序列化时 <code>reasoning_content</code> 会作为顶层字段出现在请求里，就像厂商发来时那样。</li>
+<li><strong>不进入 UI 历史</strong>：<code>TranscriptEntry</code> 只取 <code>content</code>，导出和 <code>/history</code> 不包含思考内容。</li>
+</ul>
+<p>Qwen 的默认 <code>extra_body</code>（<code>crates/mako-sdk/src/config.rs</code> 的 <code>Config::default</code>）：</p>
+<pre><code class="language-json"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;enable_thinking&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;preserve_thinking&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;thinking_display&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;summarized&quot;</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;thinking_budget&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">8192</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;max_completion_tokens&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">32768</span><span class="hljs-punctuation">}</span>
+</code></pre>
+<p><code>thinking_display</code> 只有 Qwen4-Max 支持，Qwen3.x 收到会报错，所以 <code>ProviderConfig::omit_thinking_display</code> 在官方 Qwen 地址 + <code>qwen3.</code> 前缀模型时删掉它。这是“配置驱动但保留少量已知特判”的折中：特判集中在一个函数里，不散落在请求流程中。</p>
+<h2 id="part-13">6. 重试、错误与脱敏</h2>
+<p><code>complete</code> 和 <code>complete_stream</code> 共享同一套策略：</p>
+<ul>
+<li><strong>最多 3 次尝试</strong>，只对 HTTP 429 和 5xx 重试；等待时间优先用 <code>Retry-After</code> 头，否则指数退避 1s、2s，上限 30s。4xx（Key 错误、参数错误）重试没有意义，立即失败。</li>
+<li>只有在<strong>还没开始读流</strong>时才重试。一旦开始解析 SSE，出错就整轮失败，因为部分内容可能已经推给了界面。</li>
+<li>错误信息经过 <code>redact()</code>：把 API Key 原文替换为 <code>[REDACTED]</code>；<code>reqwest</code> 错误用 <code>without_url()</code> 去掉 URL。错误体截断到 2000 字节。</li>
+<li>响应体（非流式）也有 16 MiB 上限，即使服务器没有发 <code>Content-Length</code>。</li>
+</ul>
+<h2 id="part-14">7. 厂商与模型配置</h2>
+<p><code>ProviderConfig</code>（<code>crates/mako-sdk/src/config.rs</code>）字段：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>字段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>base_url</code></td>
+<td>只允许 HTTPS，或本机 <code>http://localhost/127.0.0.1/[::1]</code>（方便本地假服务器和测试）；不能带用户名密码、query、fragment</td>
+</tr>
+<tr>
+<td><code>model</code></td>
+<td>当前模型 ID</td>
+</tr>
+<tr>
+<td><code>models</code></td>
+<td>模型选择器里额外展示的 ID（最多 100 个，ASCII 无空格）</td>
+</tr>
+<tr>
+<td><code>streaming</code></td>
+<td>默认 true</td>
+</tr>
+<tr>
+<td><code>api_key_env</code></td>
+<td>读取 Key 的环境变量名，如 <code>DASHSCOPE_API_KEY</code></td>
+</tr>
+<tr>
+<td><code>extra_body</code></td>
+<td>合并进请求体的厂商参数</td>
+</tr>
+<tr>
+<td><code>vision_models</code></td>
+<td>支持图片的模型列表；未设置时用内置列表 + 名称启发式（<code>-vl</code>、<code>vision</code>、<code>omni</code>）</td>
+</tr>
+</tbody>
+</table></div><p><strong>官方模型目录按域名识别</strong>（<code>official_model_choices</code>）：只有 <code>base_url</code> 的 host 确实是 <code>dashscope.aliyuncs.com</code> 等官方地址时，F2 选择器才会列出内置模型列表。为什么不按 provider 名字？因为用户可能把名为 <code>qwen</code> 的 provider 指向自建网关，那里未必有这些模型；用户配置了 <code>models</code> 时则完全以用户为准。测试 <code>all_official_catalogs_have_current_defaults_and_allow_custom_overrides</code> 专门覆盖了 <code>dashscope.aliyuncs.com.example.org</code> 这种“看起来像官方”的域名。</p>
+<p><code>Config</code> 用 <code>#[serde(deny_unknown_fields)]</code>：配置文件里写错字段名会直接报错，而不是被静默忽略后出现“为什么配置不生效”。</p>
+<h2 id="part-15">8. 边界与已知限制</h2>
+<ul>
+<li>只实现了 OpenAI Chat Completions 协议；Anthropic Messages、OpenAI Responses、Gemini 原生协议需要新的 <code>ModelProvider</code> 实现。</li>
+<li>不做 prompt cache 控制、不做多候选（<code>n</code> 被禁止覆盖）。</li>
+<li>流中途断开不会自动续传。</li>
+<li><code>usage</code> 字段原样保存为 <code>serde_json::Value</code>，不同厂商结构不同，上层只读取 <code>prompt_tokens</code>。</li>
+</ul>
+<h2 id="part-16">9. 测试</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>测试</th>
+<th>覆盖</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>provider/streaming.rs</code> 内 <code>fragments_preserve_tools_and_thinking_but_incomplete_stream_cannot_execute</code></td>
+<td>工具参数分片拼接；没有 <code>[DONE]</code> 时拒绝完成</td>
+</tr>
+<tr>
+<td><code>reasoning_is_streamed_separately_and_still_kept_for_replay</code></td>
+<td>Qwen 风格空 <code>content</code>；思考单独推送且保留在 <code>extra</code></td>
+</tr>
+<tr>
+<td><code>provider.rs</code> 内 <code>image_tests</code></td>
+<td>图片转 content parts、非视觉模型占位、旧图省略</td>
+</tr>
+<tr>
+<td><code>config.rs</code> 内 <code>context_budget_tests</code></td>
+<td>官方目录识别、自定义网关、旧配置兼容</td>
+</tr>
+<tr>
+<td><code>scripts/acceptance_qwen_reasoning.py</code></td>
+<td>假 SSE 服务器按 Qwen 真实格式发送，真实二进制 + PTY 检查思考只折叠成一块</td>
+</tr>
+<tr>
+<td><code>scripts/smoke_real_model.py</code></td>
+<td>真实厂商冒烟（需要 Key，见 real-model-smoke 方案）</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-17">10. 延伸阅读</h2>
+<ul>
+<li><a href="agent-loop.html">Agent 主循环</a>：provider 在循环中的调用位置</li>
+<li><a href="image-input.html">图片输入</a>：<code>wire_messages</code> 的细节</li>
+<li><a href="credentials-model-switching.html">凭证与模型切换</a>：Key 从哪里来、切换模型时发生什么</li>
+<li><a href="collapsible-tools.html">工具折叠与思考显示</a>：思考内容在 TUI 的呈现</li>
+</ul>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="agent-loop.html"><small>← 上一篇</small>只读了一次文件，为什么模型要回答两轮</a><a href="runtime-control.html"><small>下一篇 →</small>审批窗口晚打开一步，还能接到刚才的请求吗</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">一个片段，两条去路</a><a href="#check">换模型时，保留到哪一层</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 架构</a>
+<a href="#part-7">4. 流式解析：complete_stream + Accumulator</a>
+<a href="#part-12">5. 思考内容的两条路</a>
+<a href="#part-13">6. 重试、错误与脱敏</a>
+<a href="#part-14">7. 厂商与模型配置</a>
+<a href="#part-15">8. 边界与已知限制</a>
+<a href="#part-16">9. 测试</a>
+<a href="#part-17">10. 延伸阅读</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

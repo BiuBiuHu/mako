@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>/init 写完 AGENTS.md，下一句话就能用上吗 · Mako 技术博客</title>
+<meta name="description" content="一个 Rust 项目的测试命令可能散落在 README 和 CI 脚本里。新会话每次都要再找一遍。可以试着输入 /init 重点整理单个测试的运行方式，让模型在仓库里找依据，再把有用的约定写下来。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/init-command.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 任务协作 / Mako v0.8.0</div>
+<h1>/init 写完 AGENTS.md，下一句话就能用上吗</h1>
+<p class="lead">一个 Rust 项目的测试命令可能散落在 README 和 CI 脚本里。新会话每次都要再找一遍。可以试着输入 <code>/init 重点整理单个测试的运行方式</code>，让模型在仓库里找依据，再把有用的约定写下来。</p>
+<h2 id="how">先决定该更新哪个文件</h2>
+<p>运行时先找根目录下已经生效的指令文件。若项目选中了 <code>AGENTS.override.md</code>，就优先改进它。没有可用指令时才创建 <code>AGENTS.md</code>。模型可以查目录、读文件，最后的写入仍走普通审批。</p>
+<figure class="screen"><a href="init-command.png" target="_blank" rel="noopener" title="打开原图"><img src="init-command.png" alt="测试项目把 INIT_RELOADED_MARKER 写进一条示例命令，方便检查新指令何时生效。审批时文件还没创建。" width="588" height="238" ></a><figcaption>测试项目把 INIT_RELOADED_MARKER 写进一条示例命令，方便检查新指令何时生效。审批时文件还没创建。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="init-command.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">用一个记号证明重载发生了</h2>
+<p>验收在批准后先读磁盘确认文件内容，再发送 <code>after-init</code>。本地模型服务检查新请求的系统消息，找到了刚写入的记号，整个过程没有重启。实际使用时更值得核对的是生成的命令，尤其要确认它用的是项目当前的包管理器和测试入口。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/init.rs">crates/mako-runtime/src/agent/init.rs ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/init-command/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 结论</a>
+<a href="#part-3">2. 背景与问题</a>
+<a href="#part-4">3. 目标与非目标</a>
+<a href="#part-5">4. 关键决策与理由</a>
+<a href="#part-11">5. 详细设计</a>
+<a href="#part-12">6. 风险与应对</a>
+<a href="#part-13">7. 测试计划</a></nav>
+<h2 id="part-0">/init 生成项目指令文件：技术方案</h2>
+<h2 id="part-1">0. 版本历史</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v0.1</td>
+<td>2026-12-11</td>
+<td>初版：<code>/init [重点]</code> 由模型分析仓库并生成或改进根目录指令文件</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-2">1. 结论</h2>
+<p>新增 <code>/init [重点]</code> 命令，对标 Claude Code 的 <code>/init</code>。</p>
+<ol>
+<li>运行时先确定目标文件。如果根目录已经有生效的指令文件（<code>AGENTS.override.md</code>、<code>AGENTS.md</code>、<code>agent.md</code>、<code>AGENT.md</code>、<code>CLAUDE.md</code> 中按优先级选中的那一个），就改进它；否则新建 <code>AGENTS.md</code>。</li>
+<li>运行时生成一段固定的分析提示交给模型。模型用只读工具（<code>glob</code>、<code>grep</code>、<code>read_file</code>、<code>list_files</code>）了解项目，再用普通的 <code>write_file</code>/<code>edit_file</code> 写入目标文件。</li>
+<li>写入走现有的权限与审批流程：TUI 里会弹出审批框，可以先看完整内容再决定是否写入。</li>
+<li>任务成功后自动重新加载项目配置，新指令从下一轮起生效。</li>
+</ol>
+<h2 id="part-3">2. 背景与问题</h2>
+<p>Mako 已支持 <code>AGENTS.md</code> 等项目指令文件，但新项目里通常没有这个文件，用户要从零手写：</p>
+<ul>
+<li>不知道该写什么。写成泛泛的编码规范，对模型帮助很小。</li>
+<li>真正有用的信息（怎么构建、怎么跑单个测试、哪些目录不要动、项目特有的坑）分散在 README、CI 配置、构建脚本里，手工整理费时。</li>
+<li>没有这份文件，每次新会话模型都要重新摸索项目结构，浪费轮次和 token。</li>
+</ul>
+<h2 id="part-4">3. 目标与非目标</h2>
+<p><strong>目标</strong></p>
+<ol>
+<li>一条命令生成一份简洁、针对本项目的指令文件。</li>
+<li>已有指令文件时做改进而不是覆盖，保留用户写的内容。</li>
+<li>不绕过任何权限：写文件与其他写操作一样需要授权或审批。</li>
+<li>生成后立即生效，不需要手动 <code>/reload</code>。</li>
+</ol>
+<p><strong>非目标</strong></p>
+<ul>
+<li>生成子目录指令、rules、skills、subagents：先把根目录指令做好，其他的由用户按需让模型生成。</li>
+<li>离线模板生成（不调用模型）：模板无法写出项目特有的命令和约定，价值低。</li>
+</ul>
+<h2 id="part-5">4. 关键决策与理由</h2>
+<h3 id="part-6">4.1 由模型用普通工具写入，而不是运行时直接写文件</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>缺点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A. 模型只返回文本，运行时写文件</td>
+<td>不需要写权限</td>
+<td>绕过审批，用户看不到要写什么；改进已有文件时，模型要输出全文</td>
+</tr>
+<tr>
+<td>B. 新增专用工具 <code>write_instructions</code></td>
+<td>可以限制只写一个文件</td>
+<td>又多一个工具和一套审批逻辑，与 <code>write_file</code> 重复</td>
+</tr>
+<tr>
+<td><strong>C. 模型用现有的 <code>write_file</code>/<code>edit_file</code>（选用）</strong></td>
+<td>复用审批与路径安全检查；改进已有文件时可以用 <code>edit_file</code> 精确修改</td>
+<td>没有写权限时无法完成，需要提前提示</td>
+</tr>
+</tbody>
+</table></div><p>运行时在调用模型之前检查：既没有写权限、又没有交互审批（例如 <code>mako run</code> 时没加 <code>--allow-write</code>），就直接返回说明，不浪费一次模型调用。</p>
+<h3 id="part-7">4.2 目标文件由运行时决定，而不是交给模型</h3>
+<p>Mako 在同一目录只加载一个指令文件，并且 <code>AGENTS.md</code> 的优先级高于 <code>CLAUDE.md</code>。如果项目原来只有 <code>CLAUDE.md</code>，而模型新建了 <code>AGENTS.md</code>，原来的 <code>CLAUDE.md</code> 会被悄悄“遮住”，用户写的约定就失效了。所以运行时按加载规则找出当前生效的文件，把路径明确写进提示：有就改进这一个，没有才新建 <code>AGENTS.md</code>。</p>
+<h3 id="part-8">4.3 提示词要求“具体、简短、可验证”</h3>
+<p>提示要求模型：</p>
+<ul>
+<li>先调研再写：查看 README、构建与依赖清单（<code>Cargo.toml</code>、<code>package.json</code>、<code>pyproject.toml</code> 等）、CI 配置，以及已有的 AI 助手规则文件（<code>.cursorrules</code>、<code>.github/copilot-instructions.md</code> 等）。</li>
+<li>只写模型无法从代码中一眼看出的信息：构建、测试（包括如何运行单个测试）和格式化命令，整体架构，项目特有的约定和坑。</li>
+<li>不写泛泛的建议（例如“写清晰的代码”），不编造命令，不写入密钥或个人信息。</li>
+<li>篇幅控制在大约 150 行以内，因为这份文件每一轮都会放进 system 提示，越长占用的上下文越多。</li>
+<li>使用项目文档的语言；没有文档时使用用户的语言。</li>
+<li>改进已有文件时保留用户原有内容，用 <code>edit_file</code> 做最小修改。</li>
+</ul>
+<p><code>/init 重点</code> 中的“重点”作为附加要求追加到提示末尾，例如 <code>/init 重点写清楚发布流程</code>。</p>
+<h3 id="part-9">4.4 与计划模式互斥</h3>
+<p>计划模式禁止写入，<code>/init</code> 在计划模式下无法完成，所以直接提示用户先 <code>/plan off</code>，而不是让模型白跑一轮。</p>
+<h3 id="part-10">4.5 成功后自动重新加载</h3>
+<p>任务成功结束后调用 <code>reload_project</code>。如果新文件有问题（例如超过大小上限），重新加载失败不影响任务结果，只在结果文本后附上提示，原来可用的项目配置保持不变（<code>reload_project</code> 本来就是先校验再替换）。</p>
+<h2 id="part-11">5. 详细设计</h2>
+<ul>
+<li>新模块 <code>crates/mako-runtime/src/agent/init.rs</code>：
+<ul>
+<li><code>instruction_target()</code>：按加载优先级返回根目录的目标文件名。</li>
+<li><code>init_prompt(focus)</code>：生成提示。</li>
+<li><code>run_init(...)</code>：负责前置检查、运行任务和重新加载。</li>
+</ul>
+</li>
+<li><code>run_with_control</code> 在主代理（depth 0）上识别 <code>/init</code>，与 <code>/compact</code>、<code>/plan</code> 一样作为文本命令，不新增协议命令。</li>
+<li>TUI：<code>/init</code> 加入命令列表、帮助与本地命令分派；<code>chat</code> 模式的帮助也加上说明。</li>
+</ul>
+<h2 id="part-12">6. 风险与应对</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>风险</th>
+<th>应对</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模型写出泛泛而谈的内容</td>
+<td>提示中明确列出该写和不该写的内容；用户审批时可以拒绝</td>
+</tr>
+<tr>
+<td>覆盖用户已有的指令</td>
+<td>提示要求改进已有文件、保留原内容；写入需要审批，审批框会显示完整内容</td>
+</tr>
+<tr>
+<td>新文件过大，占用上下文</td>
+<td>提示限制篇幅；加载时已有 256 KiB 上限</td>
+</tr>
+<tr>
+<td>模型把文件写到别的路径</td>
+<td>提示给出明确路径；写到别处的文件不会被当作根目录指令加载，用户在审批时也能看到路径</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-13">7. 测试计划</h2>
+<ul>
+<li>没有指令文件时：提示指向 <code>AGENTS.md</code>；模型写入后项目配置自动重新加载，下一轮 system 提示包含新内容。</li>
+<li>只有 <code>CLAUDE.md</code> 时：提示指向 <code>CLAUDE.md</code>，不会新建 <code>AGENTS.md</code>。</li>
+<li><code>/init 重点</code>：重点文本出现在提示中。</li>
+<li>计划模式下：直接返回说明，不调用模型。</li>
+<li>没有写权限且没有审批时：直接返回说明，不调用模型。</li>
+<li><code>/initial</code> 等相似文本不会被当作 <code>/init</code>。</li>
+<li>回归：<code>cargo test --workspace</code> 和 PTY 验收脚本全部通过。</li>
+</ul>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="todos-plan-mode.html"><small>← 上一篇</small>计划里写着“新建文件”，磁盘上该不该已经有它</a><a href="project-customization.html"><small>下一篇 →</small>一条项目约定、一项技能和一个审查助手，分别放在哪儿</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">先决定该更新哪个文件</a><a href="#check">用一个记号证明重载发生了</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 结论</a>
+<a href="#part-3">2. 背景与问题</a>
+<a href="#part-4">3. 目标与非目标</a>
+<a href="#part-5">4. 关键决策与理由</a>
+<a href="#part-11">5. 详细设计</a>
+<a href="#part-12">6. 风险与应对</a>
+<a href="#part-13">7. 测试计划</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

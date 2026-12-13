@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>同意改文件之后，为什么还要确认一次命令 · Mako 技术博客</title>
+<meta name="description" content="终端验收里有个专门用来发现误授权的文件，叫 forbidden.txt。测试先允许会话中的文件修改，接着让模型请求执行一条会创建它的 Shell 命令。只要这个文件出现在磁盘上，测试就失败。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/interactive-approvals.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 工具与权限 / Mako v0.8.0</div>
+<h1>同意改文件之后，为什么还要确认一次命令</h1>
+<p class="lead">终端验收里有个专门用来发现误授权的文件，叫 <code>forbidden.txt</code>。测试先允许会话中的文件修改，接着让模型请求执行一条会创建它的 Shell 命令。只要这个文件出现在磁盘上，测试就失败。</p>
+<h2 id="how">屏幕上停在哪一步</h2>
+<p>文件写入和命令执行是两种权限。审批框出现时，运行时还没有启动命令。测试选择拒绝后，再去工作区确认文件确实不存在。即使先前给过写入权限，模型也不能据此拿到整个 Shell 的能力。</p>
+<figure class="screen"><a href="interactive-approvals.png" target="_blank" rel="noopener" title="打开原图"><img src="interactive-approvals.png" alt="工具名变成了 run_command。看清这行，比记住自己上次按了哪个键更有用。" width="618" height="154" ></a><figcaption>工具名变成了 run_command。看清这行，比记住自己上次按了哪个键更有用。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="interactive-approvals.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">已经同意的操作还能撤回吗</h2>
+<p>文件工具会记录改动前后的文本。执行 <code>/undo</code> 时，如果编辑器又保存了一版，当前内容与记录不一致，撤销会停下来，避免覆盖后来的修改。Shell 可能在工作区之外产生影响，不能指望文件撤销栈替它收尾。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/approvals.rs">crates/mako-runtime/src/approvals.rs ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/interactive-approvals/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 架构</a>
+<a href="#part-11">4. 写文件的审批预览与撤销</a>
+<a href="#part-12">5. 界面：审批只是前端</a>
+<a href="#part-13">6. 生命周期与边界情况</a>
+<a href="#part-14">7. 关键设计决策</a>
+<a href="#part-15">8. 测试</a>
+<a href="#part-16">9. 延伸阅读</a></nav>
+<h2 id="part-0">交互审批、会话授权与撤销：技术方案</h2>
+<h2 id="part-1">0. 版本历史</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1.0</td>
+<td>2026-12-13</td>
+<td>初版技术方案：按 0.7.0 main 分支代码补写。同目录已有 <code>implementation-plan.md</code>（实施计划）和 <code>code-review.md</code>，本文侧重原理与取舍</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-2">1. 一句话结论</h2>
+<p>TUI 下，写文件、执行命令、调用 MCP 工具之前，Runtime 会<strong>暂停当前任务</strong>，生成一个带 <code>run_id + approval_id</code> 的审批请求，通过事件和快照告诉界面；界面展示<strong>原始参数</strong>（写文件时附带 diff），用户选择“仅本次允许 / 本次会话允许同类操作 / 拒绝”，再通过 <code>RuntimeHandle::approve</code> 回传。批准后只对<strong>这一次调用</strong>放开权限，路径校验等安全检查照常执行。授权只存在内存里，不进会话文件，<code>/new</code>、<code>/resume</code>、重启都会清空。成功的文件写入会进入一个 10 步的撤销栈，<code>/undo</code> 只在文件没被别人改过时才恢复。</p>
+<h2 id="part-3">2. 要解决的问题</h2>
+<p>早期版本只有启动参数 <code>--allow-write</code> / <code>--allow-shell</code>：</p>
+<ul>
+<li>不加参数，模型想改文件就失败，用户只能退出、加参数、重启，丢失上下文。</li>
+<li>加了参数，模型可以不经确认地做任何事。</li>
+</ul>
+<p>我们要的是 Claude Code / Codex 那样的“边干边问”，同时守住几条底线：</p>
+<ol>
+<li><strong>授权必须来自用户本人</strong>，不能来自模型回复、项目文件或会话文件。</li>
+<li><strong>用户看到的就是将要执行的</strong>：展示原始参数，而不是模型写的摘要。</li>
+<li><strong>迟到的点击不能授权别的操作</strong>：用户在 A 的审批框上按 Enter 时，A 可能已经被取消、B 的审批框刚好弹出。</li>
+<li><strong>拒绝要有记忆</strong>：模型被拒绝后换个空格再试一次，不应该再弹一次框。</li>
+<li>界面只负责“问”，不负责“做”：TUI 不执行文件或命令操作。</li>
+</ol>
+<h2 id="part-4">3. 架构</h2>
+<figure class="diagram"><a href="interactive-approvals-1.svg" target="_blank" rel="noopener" title="打开原图"><img src="interactive-approvals-1.svg" alt="交互审批、会话授权与撤销 · 图 1" width="1929" height="1138" loading="lazy"></a><figcaption>交互审批、会话授权与撤销 · 图 1 <a class="enlarge" href="interactive-approvals-1.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><h3 id="part-5">3.1 状态：<code>Approvals</code></h3>
+<p>位置：<code>crates/mako-runtime/src/approvals.rs</code></p>
+<pre><code class="language-rust"><span class="hljs-keyword">struct</span> <span class="hljs-title class_">State</span> {
+    run_id: <span class="hljs-type">u64</span>,                 <span class="hljs-comment">// 当前任务编号</span>
+    next_id: <span class="hljs-type">u64</span>,                <span class="hljs-comment">// 审批编号自增</span>
+    permissions: Permissions,    <span class="hljs-comment">// 当前会话授权（含启动预授权）</span>
+    startup: Permissions,        <span class="hljs-comment">// 启动参数给的预授权，/new 时恢复到它</span>
+    undo: VecDeque&lt;FileChange&gt;,  <span class="hljs-comment">// 最近 10 次文件变更</span>
+    pending: <span class="hljs-type">Option</span>&lt;Pending&gt;,    <span class="hljs-comment">// 正在等待的那一个审批（最多一个）</span>
+    denied: HashSet&lt;(<span class="hljs-type">String</span>, <span class="hljs-type">String</span>)&gt;, <span class="hljs-comment">// 本任务内被拒绝的 (工具名, 规范化参数)</span>
+}
+<span class="hljs-title function_ invoke__">pub</span>(<span class="hljs-keyword">crate</span>) <span class="hljs-keyword">struct</span> <span class="hljs-title class_">Approvals</span>(Arc&lt;Mutex&lt;State&gt;&gt;);
+</code></pre>
+<p>用 <code>Arc&lt;Mutex&lt;_&gt;&gt;</code> 是因为三方要共享它：Agent（发起请求）、RuntimeHandle（转交用户回答）、子代理（克隆了父代理的 <code>Approvals</code>，共用同一份授权）。锁只在读写状态时短暂持有，<strong>等待用户回答时不持锁</strong>。</p>
+<h3 id="part-6">3.2 阻塞等待：<code>oneshot</code> + <code>select!</code></h3>
+<p><code>request()</code> 创建一个 <code>tokio::sync::oneshot</code> 通道，把发送端放进 <code>pending</code>，然后：</p>
+<pre><code class="language-rust"><span class="hljs-keyword">let</span> <span class="hljs-variable">decision</span> = tokio::<span class="hljs-built_in">select!</span> {
+    biased;
+    _ = cancellation.<span class="hljs-title function_ invoke__">cancelled</span>() =&gt; <span class="hljs-literal">None</span>,   <span class="hljs-comment">// 取消优先</span>
+    response = receiver =&gt; response.<span class="hljs-title function_ invoke__">ok</span>(),   <span class="hljs-comment">// 用户回答，或发送端被丢弃</span>
+};
+</code></pre>
+<p><code>oneshot</code> 恰好表达“一个问题只有一个答案”。模型循环在这里 <code>await</code>，整个任务自然暂停，不需要额外的状态机。</p>
+<p><code>PendingGuard</code> 实现 <code>Drop</code>：无论 <code>request</code> 以什么方式结束（回答、取消、future 被丢弃），都会清掉 <code>pending</code>，防止残留的审批请求被之后的点击误答。</p>
+<h3 id="part-7">3.3 防止“迟到的点击”</h3>
+<p><code>RuntimeHandle::approve(run_id, approval_id, decision)</code> 层层检查：</p>
+<ol>
+<li>Runtime 未关闭、<code>run_id</code> 是当前任务、任务没被取消；</li>
+<li><code>Approvals::respond</code>：<code>pending</code> 存在且 <code>run_id</code> 和 <code>approval_id</code> <strong>都</strong>匹配；</li>
+<li><code>oneshot</code> 接收端还活着。</li>
+</ol>
+<p>任何一步不满足都返回 <code>false</code>，什么也不发生。为什么需要两个 ID？<code>approval_id</code> 区分同一任务内的不同审批；<code>run_id</code> 防止新任务里的 <code>approval_id</code> 恰好和旧任务的相同（<code>next_id</code> 不随任务重置，但多一层校验成本几乎为零）。</p>
+<h3 id="part-8">3.4 三种决定</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>决定</th>
+<th>效果</th>
+<th>生命周期</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AllowOnce</code>（默认选项）</td>
+<td>只执行这一次</td>
+<td>这一次调用</td>
+</tr>
+<tr>
+<td><code>AllowSession</code></td>
+<td><code>permissions.grant(kind)</code>，之后同类能力（Write / Shell / Mcp）不再询问</td>
+<td>到 <code>/new</code>、<code>/resume</code>、<code>/permissions reset</code> 或进程退出</td>
+</tr>
+<tr>
+<td><code>Deny</code></td>
+<td>不执行；记入 <code>denied</code></td>
+<td>本任务（<code>start_run</code> 时清空）</td>
+</tr>
+</tbody>
+</table></div><p>**默认选中“仅本次允许”**是 2026-12-12 交互复盘时用户的决定：参数完整显示在屏幕上，按 Enter 是有意识的操作；而“会话允许”影响范围大，必须显式选择。</p>
+<p><strong>会话授权按能力（capability）而不是按命令粒度</strong>：允许过一次 <code>run_command</code> 后，所有命令都不再询问。为什么不做“只允许 <code>cargo test</code>”这种命令级白名单？shell 命令可以用 <code>;</code>、<code>&amp;&amp;</code>、<code>$(...)</code> 拼接，前缀匹配很容易被绕过（<code>cargo test; rm -rf ~</code>），要做对需要完整的 shell 解析器。按能力授权语义清晰，用户知道自己授予了什么。</p>
+<h3 id="part-9">3.5 拒绝去重：<code>operation_key</code></h3>
+<p>模型被拒绝后常常原样或稍作改动重试。<code>operation_key</code> 把参数解析成 JSON 再序列化，消除空格和键顺序的差异，<code>(工具名, 规范化参数)</code> 命中 <code>denied</code> 就直接返回拒绝，不再弹框。工具结果里带 <code>&quot;denied&quot;: true</code> 和“不要重试或通过其他工具绕过拒绝”，系统提示词里也有“Respect denied operations”。测试 <code>explicit_denial_is_not_bypassed_by_a_later_session_grant_in_the_same_task</code> 还确认了：同一任务里先拒绝 A，再对 B 选择“会话允许”，A 依然被拒绝（<code>denied</code> 检查在 <code>permissions</code> 检查之前）。</p>
+<h3 id="part-10">3.6 系统提示词随审批状态变化</h3>
+<p><code>Agent::enable_approvals</code> 和 <code>refresh_system</code>（<code>agent/extensions.rs</code>）会改写系统提示词：</p>
+<ul>
+<li>非交互：“Unavailable tools cannot be authorized by chat … explain the needed CLI flag”。</li>
+<li>交互：“Call the needed tool; the host will ask the user for approval … Do not ask the user to restart”，并附上当前会话授权状态。</li>
+</ul>
+<p>否则模型会按旧提示词告诉用户“请用 --allow-write 重启”，这正是审批功能要消除的体验。</p>
+<h2 id="part-11">4. 写文件的审批预览与撤销</h2>
+<p><code>FileChange</code>（<code>crates/mako-sdk/src/tools/changes.rs</code>）在审批<strong>之前</strong>由 <code>prepare_change</code> 计算出来：</p>
+<pre><code class="language-text">before = 文件现有内容（不存在则 None）
+after  = write_file 的 content，或对 before 应用 edit_file 替换后的结果
+</code></pre>
+<p>它在三个时刻使用：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>时刻</th>
+<th>检查</th>
+<th>目的</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>审批界面</td>
+<td>用 <code>before</code> 和参数里的新内容生成 unified diff（<code>crates/mako-tui/src/approvals.rs</code> 的 <code>review_arguments</code>，基于 <code>similar</code> crate）</td>
+<td>用户看到真实改动，而不只是一大段 JSON</td>
+</tr>
+<tr>
+<td>执行前</td>
+<td><code>validate_before_write</code>：文件内容仍等于 <code>before</code></td>
+<td>用户审批期间文件被编辑器改了，就停止，避免覆盖用户刚写的东西</td>
+</tr>
+<tr>
+<td><code>/undo</code></td>
+<td>文件内容仍等于 <code>after</code>，才恢复 <code>before</code>（或删除新建的文件）</td>
+<td>之后又被别人改过就停止，保护外部修改</td>
+</tr>
+</tbody>
+</table></div><p><code>ApprovalRequest.previous_content</code> 标注 <code>#[serde(skip)]</code>：文件旧内容只在进程内给 TUI 做 diff，<strong>不会序列化</strong>进 <code>serve</code> 的 JSONL 事件，避免把可能含密钥的文件内容发给外部客户端。</p>
+<p>撤销的边界（写在 <code>/undo</code> 的确认文案里）：只撤销最近一次<strong>文件</strong>操作；不撤销命令的副作用；撤销栈只在当前进程内有效，最多 10 步；没有真正变化的写入（<code>changed() == false</code>）不入栈。<code>/undo</code> 只能由宿主调用（<code>RuntimeHandle::undo_file</code>），没有任何模型工具能触发撤销。</p>
+<h2 id="part-12">5. 界面：审批只是前端</h2>
+<p><code>crates/mako-tui/src/approvals.rs</code> 的 <code>ApprovalView</code>：</p>
+<ul>
+<li>只要快照里有 <code>pending_approval</code>，就全屏绘制审批框，并接管所有按键（<code>run_configurable</code> 里最先处理）。</li>
+<li><code>1/2/3</code>、<code>←/→/Tab</code> 选择，<code>Enter</code> 确认，<code>Esc</code> 拒绝，<code>Ctrl+C</code> 取消整个任务，<code>PgUp/PgDn</code> 滚动查看全部参数。</li>
+<li><strong>终端太小（&lt; 60×18）时只能拒绝</strong>：参数显示不全时允许操作等于盲签，所以 <code>decision()</code> 在 <code>blocked</code> 时强制返回 <code>Deny</code>。</li>
+<li>子代理发起的审批会显示 <code>actor</code>（子代理名），用户知道是谁在请求。</li>
+</ul>
+<p>为什么审批状态放进<strong>快照</strong>而不只是事件？事件通道是有界的 broadcast（256 条），慢消费者可能错过 <code>ApprovalRequested</code>。如果只靠事件，界面错过后任务会永远卡在等待审批。快照是 <code>watch</code> 通道，总能读到最新状态（见 Runtime 控制方案）。</p>
+<h2 id="part-13">6. 生命周期与边界情况</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>场景</th>
+<th>行为</th>
+<th>位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>新任务开始</td>
+<td><code>start_run</code>：更新 run_id、清空 denied 和 pending；<strong>保留</strong>会话授权</td>
+<td><code>Approvals::start_run</code></td>
+</tr>
+<tr>
+<td><code>/new</code>、<code>/resume</code></td>
+<td><code>reset_session</code>：清撤销栈、授权恢复为启动预授权、清 denied</td>
+<td><code>Agent::reset_conversation_state</code></td>
+</tr>
+<tr>
+<td><code>/permissions reset</code></td>
+<td><code>revoke</code>：授权和<strong>启动预授权</strong>都清零（手动撤销要在会话切换后依然有效）</td>
+<td><code>Approvals::revoke</code></td>
+</tr>
+<tr>
+<td>审批等待中取消</td>
+<td><code>select!</code> 返回 None → 不执行，工具结果为 cancelled</td>
+<td><code>Approvals::request</code></td>
+</tr>
+<tr>
+<td>审批等待中 Runtime 关闭或所有句柄被释放</td>
+<td>取消令牌触发，同上，不会挂死</td>
+<td>测试 <code>closing_or_dropping_runtime_while_waiting_does_not_execute_or_hang</code></td>
+</tr>
+<tr>
+<td>恢复旧会话</td>
+<td>授权不随会话文件恢复，必须重新询问</td>
+<td>测试 <code>session_grants_survive_tasks_but_are_scoped_and_do_not_survive_resume</code></td>
+</tr>
+</tbody>
+</table></div><h2 id="part-14">7. 关键设计决策</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>决策</th>
+<th>原因</th>
+<th>放弃的方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>审批在 Runtime 而不是 TUI</td>
+<td>所有前端（TUI、serve/GUI）共享同一套规则；TUI 只返回决定</td>
+<td>每个前端自己实现：规则不一致，容易出漏洞</td>
+</tr>
+<tr>
+<td>授权只在内存</td>
+<td>会话文件可以被复制、分享、被模型写入（它在工作区内），不能当作授权来源</td>
+<td>授权写入会话：恢复别人的会话等于继承别人的授权</td>
+</tr>
+<tr>
+<td>同一时刻最多一个 pending</td>
+<td>工具顺序执行，天然只有一个；界面也只需一个弹框</td>
+<td>批量审批：用户难以逐项判断</td>
+</tr>
+<tr>
+<td>审批后仍做全部安全校验</td>
+<td>审批是授予“能力”，不是豁免“规则”；用户批准写 <code>../x</code> 也会因路径越界失败</td>
+<td>批准即放行：一次误点可能越界</td>
+</tr>
+<tr>
+<td><code>serve --ask-permissions</code> 复用同一机制</td>
+<td>GUI 客户端通过 <code>approve</code> 命令回答</td>
+<td>—</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-15">8. 测试</h2>
+<p><code>crates/mako-runtime/tests/runtime.rs</code>：</p>
+<ul>
+<li><code>approvals_gate_side_effects_and_once_does_not_authorize_next_call</code></li>
+<li><code>session_grants_survive_tasks_but_are_scoped_and_do_not_survive_resume</code></li>
+<li><code>denial_suppresses_identical_retries_and_cancel_completes_tool_pairs</code></li>
+<li><code>preauthorized_capability_skips_prompt_but_approved_paths_are_still_validated</code></li>
+<li><code>closing_or_dropping_runtime_while_waiting_does_not_execute_or_hang</code></li>
+<li><code>explicit_denial_is_not_bypassed_by_a_later_session_grant_in_the_same_task</code></li>
+<li><code>new_and_resume_isolate_grants_and_preserve_startup_flags</code></li>
+<li><code>overwrite_review_rechecks_and_undo_protects_external_edits</code></li>
+</ul>
+<p>端到端：<code>scripts/acceptance_approvals.py</code>（真实二进制在 PTY 中弹出审批、按键选择、检查文件结果）。</p>
+<h2 id="part-16">9. 延伸阅读</h2>
+<ul>
+<li><a href="workspace-tools.html">工作区工具</a>：<code>execute_approved</code> 与路径校验</li>
+<li><a href="runtime-control.html">Runtime 控制与事件</a>：快照与事件为什么并存</li>
+<li><a href="mcp.html">MCP</a>：<code>PermissionKind::Mcp</code></li>
+<li>同目录 <code>implementation-plan.md</code>、<code>code-review.md</code>、<code>../05-testing/</code></li>
+</ul>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="grep-glob.html"><small>← 上一篇</small>查一个 Rust 函数，先找文件还是先搜内容</a><a href="mcp.html"><small>下一篇 →</small>项目带了一份 .mcp.json，打开目录会启动什么</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">屏幕上停在哪一步</a><a href="#check">已经同意的操作还能撤回吗</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 架构</a>
+<a href="#part-11">4. 写文件的审批预览与撤销</a>
+<a href="#part-12">5. 界面：审批只是前端</a>
+<a href="#part-13">6. 生命周期与边界情况</a>
+<a href="#part-14">7. 关键设计决策</a>
+<a href="#part-15">8. 测试</a>
+<a href="#part-16">9. 延伸阅读</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

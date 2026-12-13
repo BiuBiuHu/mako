@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>输入 /new 之后，旧对话去了哪里 · Mako 技术博客</title>
+<meta name="description" content="一条“已创建新会话”的提示，曾经挡住了整块输入区。要继续打字，得先按 Esc 关掉详情页。后来我们把这个场景放进终端测试。判断新会话是否准备好，有个很直观的办法，执行完 /new 就直接打下一句话。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/session-persistence.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 核心架构 / Mako v0.8.0</div>
+<h1>输入 /new 之后，旧对话去了哪里</h1>
+<p class="lead">一条“已创建新会话”的提示，曾经挡住了整块输入区。要继续打字，得先按 Esc 关掉详情页。后来我们把这个场景放进终端测试。判断新会话是否准备好，有个很直观的办法，执行完 <code>/new</code> 就直接打下一句话。</p>
+<h2 id="how">新会话要同时处理三件事</h2>
+<p>界面把提示放回对话区，输入框立即可用。运行时清掉这次对话临时授予的权限，旧会话文件仍留在工作区的 <code>.mako/sessions/</code>。因此新窗口里看不到先前的回答，磁盘上依然可以找到它。</p>
+<figure class="screen"><a href="session-persistence.png" target="_blank" rel="noopener" title="打开原图"><img src="session-persistence.png" alt="新会话在对话区显示一行提示。验收随后直接输入 next-draft，中间没有按 Esc。" width="588" height="98" ></a><figcaption>新会话在对话区显示一行提示。验收随后直接输入 next-draft，中间没有按 Esc。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="session-persistence.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">再把旧对话接回来</h2>
+<p>用 <code>/resume</code> 选择原来的会话。恢复时工具结果默认折叠，按 Ctrl+O 可以查看详情。验收还做了一个小检查，直接用 <code>/copy</code> 取回上次回答，确认没有因此多发一次模型请求。要彻底清理历史，需要单独处理保存的记录，<code>/new</code> 只负责开始下一段对话。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/session.rs">crates/mako-runtime/src/session.rs ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/session-persistence/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 文件格式</a>
+<a href="#part-5">4. 结构校验：Session::validate</a>
+<a href="#part-6">5. 原子保存：Session::save</a>
+<a href="#part-7">6. 何时保存：检查点</a>
+<a href="#part-8">7. 恢复：Session::load 与 set_session(resume=true)</a>
+<a href="#part-9">8. /new 与 /resume</a>
+<a href="#part-12">9. 与 TUI 启动的关系</a>
+<a href="#part-13">10. 边界与已知限制</a>
+<a href="#part-14">11. 测试</a>
+<a href="#part-15">12. 延伸阅读</a></nav>
+<h2 id="part-0">会话持久化、恢复与历史：技术方案</h2>
+<h2 id="part-1">0. 版本历史</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1.0</td>
+<td>2026-12-13</td>
+<td>初版：按 0.7.0 main 分支代码补写，覆盖会话文件格式、结构校验、原子保存、检查点、<code>/new</code>、<code>/resume</code>、历史列表</td>
+</tr>
+</tbody>
+</table></div><blockquote>
+<p>0.4.x 的会话安全加固过程记录在 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/session-safety/04-engineering/code-review.md">session-safety</a> 目录；本文讲最终的设计。</p>
+</blockquote>
+<h2 id="part-2">1. 一句话结论</h2>
+<p>一次对话就是一个 <code>Session</code>（<code>crates/mako-runtime/src/session.rs</code>），以 JSON 保存在工作区的 <code>.mako/sessions/conversation-&lt;纳秒时间戳&gt;.session.json</code>。Agent 在<strong>每一轮模型调用结束后</strong>都保存一次（检查点），保存前必须通过 <code>Session::validate()</code> 的结构校验，写入用“临时文件 + 原子 rename”。恢复时校验版本、工作目录、provider/模型，并用<strong>当前进程</strong>重新生成的 system 消息替换文件里的旧 system 消息，所以会话文件不能带来权限。</p>
+<h2 id="part-3">2. 要解决的问题</h2>
+<ol>
+<li>进程崩溃、断电、Ctrl+Q 后能接着干，不丢已完成的工作。</li>
+<li>会话文件可能被手工编辑、被模型写坏（它在工作区里）、被截断，加载时要能识别非法内容，而不是发给 API 换来一个 400。</li>
+<li>会话文件包含提示词、文件内容和厂商私有字段，不能被当作授权来源。</li>
+<li>用户要能列出最近的会话、选一个继续，或开一个新的。</li>
+</ol>
+<h2 id="part-4">3. 文件格式</h2>
+<pre><code class="language-json"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;version&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;provider&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;qwen&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;model&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;qwen4-max&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;workspace&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;/abs/path/to/project&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;messages&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;role&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;system&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;content&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;You are Mako...&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;role&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;user&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;content&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;修复测试&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;mako_images&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;a.png&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;...&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;...&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;role&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;assistant&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;content&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tool_calls&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;call_1&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;type&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;function&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;function&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;read_file&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;arguments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;{...}&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;reasoning_content&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;...&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;role&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tool&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tool_call_id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;call_1&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;content&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;{\&quot;ok\&quot;:true,...}&quot;</span><span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;todos&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;content&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;运行测试&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;status&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;in_progress&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span>
+</code></pre>
+<ul>
+<li>消息直接复用 SDK 的 <code>Message</code> 序列化格式，<strong>几乎就是 OpenAI 请求体里的 messages</strong>。这样保存/加载不需要转换层，厂商私有字段（<code>reasoning_content</code> 等，经 <code>extra</code> flatten）也原样保留，恢复后可以继续回放给同一个模型。</li>
+<li>图片字节不进 JSON，存放在 <code>.mako/images/&lt;sha256&gt;</code>，消息里只放引用（见图片输入方案）。</li>
+<li><code>#[serde(deny_unknown_fields)]</code>：顶层多出字段就拒绝加载，防止不同版本格式混淆。</li>
+<li><code>version: 1</code>：格式升级时可以识别旧文件。</li>
+</ul>
+<h2 id="part-5">4. 结构校验：<code>Session::validate</code></h2>
+<p>这是会话模块最核心的函数。它保证保存和加载的对话<strong>一定能被 API 接受</strong>：</p>
+<pre><code class="language-text">第 0 条必须是 system，且只能有这一条 system
+遍历每条消息，维护 pending（已发出但还没收到结果的 tool_call id 集合）：
+  role == tool：
+     必须有 tool_call_id，且必须在 pending 中（移除）
+     不能自己再发起 tool_calls
+  其它 role：
+     pending 必须为空    ← 工具结果必须紧跟在调用之后，中间不能插入别的消息
+     role ∈ {system, user, assistant}
+     不能有 tool_call_id
+     只有 assistant 可以有 tool_calls；每个 id 非空、类型 function、全局唯一 → 加入 pending
+结尾 pending 必须为空    ← 不能以“发起了调用但没有结果”结尾
+</code></pre>
+<p><strong>为什么在保存时也校验？</strong> <code>save()</code> 第一行就是 <code>self.validate()?</code>。如果代码某处有 bug 产生了非法对话，宁可保存失败报错，也不要写出一个下次加载才发现坏掉的文件。这把错误暴露在离 bug 最近的地方。</p>
+<p>这也解释了 Agent 主循环里很多看似啰嗦的做法：取消时为每个未执行的工具补一条 cancelled 结果、view_image 的图片作为<strong>整批工具结果之后</strong>的 user 消息追加、插话只在步骤边界投递——都是为了让任意时刻的检查点都能通过这个校验。</p>
+<p>测试：<code>apps/mako/tests/protocol.rs</code> 的 <code>rejects_sessions_with_unpaired_or_duplicated_tool_results</code>。</p>
+<h2 id="part-6">5. 原子保存：<code>Session::save</code></h2>
+<pre><code class="language-text">validate()
+create_dir_all(parent)
+NamedTempFile::new_in(parent)   ← 同目录临时文件（权限 0600，会话含敏感内容，私有正合适）
+serde_json::to_writer
+flush + sync_all                ← 确保落盘
+persist(path)                   ← 原子 rename
+</code></pre>
+<p>与工作区工具的写文件逻辑同理（见工作区工具方案 5.2）。注意这里<strong>有意保留</strong> <code>tempfile</code> 默认的 <code>0o600</code> 权限：会话文件可能包含读过的源码、命令输出，只应当前用户可读。</p>
+<p>读取时上限 16 MiB（<code>take(16 MiB + 1)</code>）。</p>
+<h2 id="part-7">6. 何时保存：检查点</h2>
+<p><code>Agent::checkpoint()</code>（<code>crates/mako-runtime/src/agent.rs</code>）在以下时刻调用：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>时刻</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模型给出最终回答后</td>
+<td>正常结束</td>
+</tr>
+<tr>
+<td>一批工具全部执行完后</td>
+<td>每一轮都落盘；最多丢失“正在进行的这一轮”</td>
+</tr>
+<tr>
+<td>计划模式提交计划后</td>
+<td></td>
+</tr>
+<tr>
+<td>子代理结果写回后</td>
+<td></td>
+</tr>
+<tr>
+<td><code>run_with_control</code> / <code>continue_with_control</code> <strong>出错</strong>时</td>
+<td>失败也要保存已完成的部分，方便 <code>/retry</code></td>
+</tr>
+<tr>
+<td>压缩完成后</td>
+<td>见上下文压缩方案</td>
+</tr>
+</tbody>
+</table></div><div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>每轮检查点（采用）</td>
+<td>崩溃最多丢一轮；JSON 全量写一次通常只有几十到几百 KB，开销可接受</td>
+</tr>
+<tr>
+<td>只在任务结束时保存</td>
+<td>一次 50 轮的任务崩溃就全丢</td>
+</tr>
+<tr>
+<td>追加式日志（JSONL，每条消息一行）</td>
+<td>写入更快，但需要处理“写了一半的行”和“日志 + 压缩”的合并，复杂度高；目前没有性能瓶颈</td>
+</tr>
+<tr>
+<td>SQLite</td>
+<td>支持查询，但引入依赖，且会话本身就是一个整体，不需要随机访问</td>
+</tr>
+</tbody>
+</table></div><p><code>set_session(path, resume=false)</code> 时要求文件<strong>不存在</strong>（“会话文件已存在，请使用 --resume 或更换 --session 路径”），防止意外覆盖另一份会话。</p>
+<h2 id="part-8">7. 恢复：<code>Session::load</code> 与 <code>set_session(resume=true)</code></h2>
+<pre><code class="language-text">read(path, workspace):
+  ≤ 16 MiB；JSON 合法；version == 1
+  session.workspace == 当前 workspace    ← 不能把 A 项目的会话加载到 B 项目
+  validate()
+load(): provider 和 model 必须与当前一致   ← “会话使用 X/Y，请先按 F2 切换到该模型”
+set_session(): loaded.messages[0] = 当前进程生成的 system 消息
+</code></pre>
+<p><strong>为什么替换 system 消息？</strong> 文件里的 system 消息记录的是<strong>当时</strong>的权限声明（“file writes=true”）。如果原样使用，用户这次没加 <code>--allow-write</code>，模型也会以为自己可以写。更糟的是，会话文件位于工作区内，可能被篡改来注入指令。用当前进程的配置重建 system 消息，保证权限声明永远反映真实状态。之后 <code>refresh_system</code> 还会再叠加项目指令和待办。</p>
+<p><strong>为什么要求模型一致？</strong> <code>extra</code> 里的思考签名等私有字段只能回放给同一个模型。如果需要换模型，先恢复会话、再用 F2 切换，<code>switch_model</code> 会清空 <code>extra</code>（见凭证与模型切换方案）。</p>
+<p>授权不随会话恢复：<code>change_session</code> 之后调用 <code>reset_conversation_state</code>，审批授权回到启动预授权（见交互审批方案）。</p>
+<h2 id="part-9">8. <code>/new</code> 与 <code>/resume</code></h2>
+<p><code>RuntimeHandle::new_session</code> / <code>resume_session</code> → <code>change_session</code>（<code>crates/mako-runtime/src/control.rs</code>）：</p>
+<ul>
+<li>都要求 Runtime 空闲。</li>
+<li><code>/new</code>（<code>Agent::new_conversation</code>）：若当前会话文件还没创建（一条消息都没发），先保存一份，避免丢失空会话路径的语义；然后在<strong>同一目录</strong>生成新的 <code>conversation-&lt;时间戳&gt;.session.json</code>，旧文件保留不动。</li>
+<li><code>/resume</code>：TUI 弹出 <code>crates/mako-tui/src/sessions.rs</code> 的选择列表，数据来自 <code>RuntimeHandle::recent_sessions</code>（<code>crates/mako-runtime/src/history.rs</code>）。</li>
+<li>两者都 <code>reset_conversation_state</code>：退出计划模式、清插话队列、清待发送图片、重置 MCP 项目信任、重置审批，system 消息回到基础版本。</li>
+<li>发出 <code>RuntimeEvent::SessionReset</code>，TUI 清空对话区。TUI 在调用 <code>new_session()</code> 后<strong>立即</strong>用同一个 <code>sequence</code> 重置界面，这样在读取下一个按键之前界面已经是新会话；稍后到达的同序号 <code>SessionReset</code> 事件会被忽略。这修掉了“/new 后马上输入，第一条消息被清屏吞掉”的问题。</li>
+</ul>
+<h3 id="part-10">8.1 历史列表：<code>recent_sessions</code></h3>
+<ul>
+<li>扫描 <code>.mako/sessions</code> 和旧目录 <code>.han-agent/sessions</code>（产品更名前的兼容）。</li>
+<li>只要 <code>*.session.json</code> 的普通文件，排除当前会话，按修改时间倒序。</li>
+<li>每个文件都用 <code>Session::read</code> 完整校验，坏文件直接跳过（不让一个坏文件弄坏整个列表）。</li>
+<li>标题取第一条 user 消息的前 40 个词、100 个字符；最多 50 条。</li>
+</ul>
+<h3 id="part-11">8.2 恢复路径的限制：<code>checked_path</code></h3>
+<p><code>resume_session(path)</code> 只接受这两个目录下、<code>.session.json</code> 结尾、经过工作区路径校验（无 <code>..</code>、无符号链接）的普通文件。即使 GUI 客户端传来任意路径，也不能让 Runtime 去读工作区外的文件。</p>
+<h2 id="part-12">9. 与 TUI 启动的关系</h2>
+<p><code>apps/mako/src/ui.rs</code> 的 <code>launch</code>：</p>
+<ul>
+<li>没有指定 <code>--session</code> 时，自动生成 <code>.mako/sessions/conversation-&lt;纳秒&gt;.session.json</code>，所以 TUI 的每次对话默认都会被保存。</li>
+<li>工作区偏好 <code>.mako/ui.json</code>（<code>apps/mako/src/preferences.rs</code>）记住上次用的 provider、model 和会话相对路径。它不含任何凭证或权限，大小 ≤ 4 KiB。</li>
+<li>启动后 <code>restore_transcript</code> 把会话里的 user/assistant/tool 消息还原到界面（工具结果还原为折叠条目）。</li>
+</ul>
+<p><code>run</code> / <code>chat</code> 默认不保存，需要显式 <code>--session PATH</code>，<code>--resume</code> 继续。</p>
+<h2 id="part-13">10. 边界与已知限制</h2>
+<ul>
+<li>会话文件随工作区存在，没有全局会话目录（Mako 目前没有用户级配置目录）。</li>
+<li>没有会话分叉、回退到某一轮（rewind）功能。</li>
+<li>撤销栈和审批授权不持久化（有意为之）。</li>
+<li>会话文件明文保存，包含读过的文件内容和命令输出；<code>.mako/</code> 是否加入 <code>.gitignore</code> 由用户决定。</li>
+<li>单文件 16 MiB 上限，超长会话需要 <code>/compact</code> 或新会话。</li>
+</ul>
+<h2 id="part-14">11. 测试</h2>
+<ul>
+<li><code>apps/mako/tests/protocol.rs</code>：<code>rejects_sessions_with_unpaired_or_duplicated_tool_results</code>、<code>step_limit_checkpoints_complete_tool_batch_and_can_resume_with_new_permissions</code>、<code>http_tool_loop_preserves_ciphertext_results_and_resumable_session</code></li>
+<li><code>crates/mako-runtime/tests/runtime.rs</code>：<code>cancellation_completes_pending_tool_pairing_and_saves_a_resumable_session</code>、<code>new_and_resume_isolate_grants_and_preserve_startup_flags</code></li>
+<li><code>crates/mako-runtime/tests/extensions.rs</code>：<code>project_reload_history_new_session_and_permission_revoke_are_real</code></li>
+<li>PTY：<code>scripts/acceptance_sessions.py</code></li>
+</ul>
+<h2 id="part-15">12. 延伸阅读</h2>
+<ul>
+<li><a href="agent-loop.html">Agent 主循环</a>：检查点的调用位置</li>
+<li><a href="context-compaction.html">上下文压缩</a>：压缩如何改写会话</li>
+<li><a href="interactive-approvals.html">交互审批</a>：为什么授权不进会话</li>
+</ul>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="runtime-control.html"><small>← 上一篇</small>审批窗口晚打开一步，还能接到刚才的请求吗</a><a href="workspace-tools.html"><small>下一篇 →</small>命令已经退出，为什么终端还在等</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">新会话要同时处理三件事</a><a href="#check">再把旧对话接回来</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 文件格式</a>
+<a href="#part-5">4. 结构校验：Session::validate</a>
+<a href="#part-6">5. 原子保存：Session::save</a>
+<a href="#part-7">6. 何时保存：检查点</a>
+<a href="#part-8">7. 恢复：Session::load 与 set_session(resume=true)</a>
+<a href="#part-9">8. /new 与 /resume</a>
+<a href="#part-12">9. 与 TUI 启动的关系</a>
+<a href="#part-13">10. 边界与已知限制</a>
+<a href="#part-14">11. 测试</a>
+<a href="#part-15">12. 延伸阅读</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

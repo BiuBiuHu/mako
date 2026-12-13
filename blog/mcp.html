@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>项目带了一份 .mcp.json，打开目录会启动什么 · Mako 技术博客</title>
+<meta name="description" content="我们在测试里配了两台本地 MCP 服务器，一台写进用户配置，一台叫 proj，跟着仓库里的 .mcp.json 走。两台都会把收到的请求记到各自的日志。刚启动 Mako 时，只有第一份日志出现。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/mcp.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 工具与权限 / Mako v0.8.0</div>
+<h1>项目带了一份 .mcp.json，打开目录会启动什么</h1>
+<p class="lead">我们在测试里配了两台本地 MCP 服务器，一台写进用户配置，一台叫 <code>proj</code>，跟着仓库里的 <code>.mcp.json</code> 走。两台都会把收到的请求记到各自的日志。刚启动 Mako 时，只有第一份日志出现。</p>
+<h2 id="how">先决定是否连接</h2>
+<p>项目配置可能包含本地启动命令。用 <code>/mcp</code> 查看来源，核对命令和参数后再决定是否 <code>/mcp trust</code>。测试给出信任后，第二台服务器才收到初始化请求。两个服务都提供 echo，Mako 用服务名前缀区分它们。</p>
+<figure class="screen"><a href="mcp.png" target="_blank" rel="noopener" title="打开原图"><img src="mcp.png" alt="模型申请的是项目服务的 mcp__proj__echo。工具名里可以直接读出请求将发给谁。" width="808" height="154" ></a><figcaption>模型申请的是项目服务的 mcp__proj__echo。工具名里可以直接读出请求将发给谁。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="mcp.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">连接成功后，调用还要单独看</h2>
+<p>测试模型传入了短短三个字符 <code>PTY</code>，终端仍然弹出审批。允许连接只让 Mako 能发现工具。真正调用时，参数会交给外部进程，作用范围也由那个进程决定。这是两次需要看不同信息的选择。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/src/mcp/mod.rs">crates/mako-sdk/src/mcp/mod.rs ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/mcp/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 结论</a>
+<a href="#part-3">2. 背景与问题</a>
+<a href="#part-4">3. 目标与非目标</a>
+<a href="#part-5">4. 关键决策与理由</a>
+<a href="#part-16">5. 结构与数据流</a>
+<a href="#part-17">6. 配置示例</a>
+<a href="#part-18">7. 测试与验证</a>
+<a href="#part-19">8. 风险与后续</a></nav>
+<h2 id="part-0">MCP 支持：技术方案</h2>
+<h2 id="part-1">0. 版本历史</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v0.1</td>
+<td>2026-12-13</td>
+<td>初版：MCP 工具客户端（stdio + Streamable HTTP，2026-07-28 与旧版握手双兼容）、MCP 权限与审批、项目配置信任、<code>/mcp</code></td>
+</tr>
+</tbody>
+</table></div><h2 id="part-2">1. 结论</h2>
+<p>Mako 作为 MCP 客户端，连接用户配置的 MCP 服务器，把服务器提供的<strong>工具</strong>以 <code>mcp__服务器名__工具名</code> 的形式和内置工具一起交给模型。</p>
+<ul>
+<li>传输：本地子进程（stdio）和远程 Streamable HTTP。</li>
+<li>协议：优先使用最新的 2026-07-28（无状态）协议，服务器不支持时自动退回 2025-11-25 及更早的 <code>initialize</code> 握手协议。</li>
+<li>权限：新增独立的 <code>mcp</code> 能力。交互模式下每次调用前审批（可选“本次会话允许”），非交互模式需要 <code>--allow-mcp</code>。</li>
+<li>配置：用户自己的 TOML（<code>--config</code>）里的 <code>[mcp_servers.名称]</code> 自动启动；工作区里的 <code>.mcp.json</code> / <code>.mako/mcp.json</code> 要用户确认信任（<code>/mcp trust</code> 或 <code>--trust-project-mcp</code>）后才启动。</li>
+<li>启动：后台并发连接，不阻塞 TUI 启动；每次任务开始前等连接完成（每台服务器有超时），保证第一轮模型调用就能看到工具。</li>
+</ul>
+<h2 id="part-3">2. 背景与问题</h2>
+<p>截至 0.6.0，Mako 的能力全部来自内置工具（读写文件、搜索、Shell）。用户想让 Agent 查 issue、读数据库、调内部 API，只能让模型拼 Shell 命令，既不可靠也难以审查。MCP 是目前各家编码 Agent（Claude Code、Codex 等）共同支持的扩展协议，生态里已有大量现成服务器。不支持 MCP，Mako 就用不上这个生态，这也是路线图 P3 的第一项。</p>
+<h2 id="part-4">3. 目标与非目标</h2>
+<p><strong>目标</strong></p>
+<ol>
+<li>能用上主流 MCP 服务器：本地 <code>npx</code>/<code>uvx</code> 启动的 stdio 服务器，以及带令牌的远程 HTTP 服务器。</li>
+<li>新旧服务器都能连：2026-07-28 改成了无状态协议，但大量已部署的服务器还是旧版握手协议。</li>
+<li>不降低安全底线：外部工具和 Shell 一样要经过审批；克隆来的仓库不能靠一个 <code>.mcp.json</code> 就在用户电脑上执行命令。</li>
+<li>可观察、可排错：<code>/mcp</code> 能看到每台服务器的状态、协议版本、工具列表和失败原因（含服务器最近的 stderr）。</li>
+<li>不影响没配置 MCP 的用户：没有服务器时没有任何额外开销和界面变化。</li>
+</ol>
+<p><strong>非目标（本轮不做）</strong></p>
+<ul>
+<li>OAuth 登录：需要浏览器回调和令牌存储，先用静态 <code>headers</code> + 环境变量。</li>
+<li>resources、prompts、sampling、elicitation、roots 等工具以外的能力（理由见 4.4）。</li>
+<li>工具列表变更通知（<code>list_changed</code> / <code>subscriptions/listen</code>）：用 <code>/mcp restart</code> 手动刷新。</li>
+<li>已弃用的 HTTP+SSE 传输（2024-11-05）。</li>
+<li>持久化的项目信任记录（理由见 4.7）。</li>
+</ul>
+<h2 id="part-5">4. 关键决策与理由</h2>
+<h3 id="part-6">4.1 自己实现客户端，而不是引入官方 Rust SDK（rmcp）</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>缺点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A. 引入 <code>rmcp</code></td>
+<td>协议覆盖全，跟随官方更新</td>
+<td>依赖 <code>reqwest 0.13</code>、<code>process-wrap 11</code>，而 Mako 用 <code>reqwest 0.12</code>，并为 MSRV 1.85 锁定了 <code>process-wrap =8.2.1</code>；会出现两套 HTTP/进程库，或者被迫升级打破 MSRV。还会带进 tracing、jiff 等十几个依赖</td>
+</tr>
+<tr>
+<td><strong>B. 自己实现工具子集（选用）</strong></td>
+<td>只需要 discover/initialize、tools/list、tools/call 三类请求，约 1,000 行；进程组/Job Object 清理、审批、输出上限都能复用现有代码</td>
+<td>协议升级要自己跟进</td>
+</tr>
+</tbody>
+</table></div><p>选 B。Mako 只用工具这一个能力，协议面很小；而进程管理（Unix 进程组、Windows Job Object、超时与取消）恰恰是 Mako 已经为 <code>run_command</code> 打磨过的部分，直接复用比适配 SDK 的抽象更可靠。协议版本常量集中在 <code>mcp/client.rs</code>，以后升级只改一处。</p>
+<h3 id="part-7">4.2 协议版本：2026-07-28 优先，自动退回旧版握手</h3>
+<p>2026-07-28 去掉了 <code>initialize</code> 握手和会话：每个请求在 <code>_meta</code> 里自带协议版本、客户端信息和能力，服务器必须实现 <code>server/discover</code>。规范把同时支持新旧两代的客户端称为 dual-era，并给出了探测方法。</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>只支持 2026-07-28</td>
+<td>大量现有服务器（各语言 SDK 的旧版本）连不上</td>
+</tr>
+<tr>
+<td>只支持旧版握手</td>
+<td>只支持新协议的服务器会直接拒绝 <code>initialize</code>，而且旧协议已在逐步淘汰</td>
+</tr>
+<tr>
+<td><strong>双兼容（选用）</strong></td>
+<td>实现多一条分支，但规范已给出确定的判定规则</td>
+</tr>
+</tbody>
+</table></div><p>判定规则完全按规范：</p>
+<ul>
+<li><strong>stdio</strong>：先发 <code>server/discover</code>（带新版 <code>_meta</code>）。返回 <code>DiscoverResult</code> → 新协议；返回新协议特有的错误（<code>-32022</code> 版本不支持、<code>-32020</code> 头不匹配、<code>-32021</code> 缺能力）→ 是新服务器但版本不兼容，报错，不退回；其他任何错误或 5 秒无响应 → 旧服务器，改发 <code>initialize</code>。规范明确要求不能只认某一个错误码，因为旧服务器对未知请求的反应各不相同。</li>
+<li>退回前如果旧服务器已经因为未知请求退出，就重新启动一次再握手。超时的探测请求<strong>不发</strong> <code>notifications/cancelled</code>，因为旧服务器要求 <code>initialize</code> 必须是第一条消息。</li>
+<li><strong>HTTP</strong>：同样先发 <code>server/discover</code>；<code>2xx</code> 成功即新协议，<code>4xx</code> 时检查响应体是否是新协议错误，否则退回旧版 Streamable HTTP（<code>Mcp-Session-Id</code> 会话、<code>MCP-Protocol-Version</code> 头）。</li>
+<li>旧版接受服务器协商出的 2025-11-25、2025-06-18、2025-03-26、2024-11-05，这几版的工具调用格式相同。</li>
+</ul>
+<h3 id="part-8">4.3 传输：stdio + Streamable HTTP</h3>
+<ul>
+<li><strong>stdio</strong> 覆盖绝大多数本地服务器。子进程放进独立进程组（Unix）或 Job Object（Windows），终止时连同 <code>npx → node</code> 这样的子孙进程一起结束；关闭时先关 stdin、等 2 秒、再强制终止，符合规范的关闭流程。Windows 上 <code>npx</code>、<code>uvx</code> 是 <code>.cmd</code> 包装脚本，按 <code>PATHEXT</code> 查找，用户不需要写 <code>cmd /c</code>。</li>
+<li><strong>Streamable HTTP</strong> 覆盖远程服务器。新协议要求的 <code>Mcp-Method</code>、<code>Mcp-Name</code> 头，以及工具参数上 <code>x-mcp-header</code> 标注的 <code>Mcp-Param-*</code> 头都已实现（规范要求客户端<strong>必须</strong>支持），非 ASCII 值用 <code>=?base64?…?=</code> 编码；<code>x-mcp-header</code> 标注不合法的工具按规范排除并给出诊断。响应既支持 <code>application/json</code> 也支持 SSE 流。</li>
+<li>不支持已弃用的 HTTP+SSE：配置 <code>type = &quot;sse&quot;</code> 会直接提示改用 Streamable HTTP 地址。</li>
+<li>URL 只允许 HTTPS 或本机 HTTP，和模型 <code>base_url</code> 的规则一致；URL 里不能带凭证，令牌放在 <code>headers</code> 中。</li>
+</ul>
+<h3 id="part-9">4.4 只接入工具</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>能力</th>
+<th>本轮</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>tools</td>
+<td>✅</td>
+<td>核心价值，模型直接可用</td>
+</tr>
+<tr>
+<td>resources</td>
+<td>❌</td>
+<td>需要“选择资源附加到上下文”的界面，单独设计</td>
+</tr>
+<tr>
+<td>prompts</td>
+<td>❌</td>
+<td>适合映射成斜杠命令，和 typed commands 重构一起做</td>
+</tr>
+<tr>
+<td>sampling / roots / logging</td>
+<td>❌</td>
+<td>2026-07-28 已标记弃用</td>
+</tr>
+<tr>
+<td>elicitation</td>
+<td>❌</td>
+<td>需要表单式交互界面</td>
+</tr>
+</tbody>
+</table></div><p>Mako 不声明任何客户端能力（<code>clientCapabilities: {}</code>），合规的服务器不会发来这些请求。旧服务器如果仍发请求（如 <code>roots/list</code>），Mako 立即回 <code>-32601</code>，而不是让服务器一直等。服务器返回需要交互输入的结果（<code>resultType: &quot;input_required&quot;</code>）时，工具调用失败并说明原因。</p>
+<h3 id="part-10">4.5 工具命名：<code>mcp__服务器__工具</code></h3>
+<p>OpenAI 兼容接口要求函数名匹配 <code>^[a-zA-Z0-9_-]{1,64}$</code>。MCP 工具名允许 <code>.</code>、<code>/</code> 等字符，长度也没有限制。</p>
+<ul>
+<li>服务器名限制为 1–32 位字母、数字、<code>-</code>、<code>_</code>，且不含 <code>__</code>，这样前缀可以无歧义地拆开。</li>
+<li>工具名中的非法字符换成 <code>_</code>；只要发生了替换或截断，就追加原名的 6 位哈希，保证 <code>a.b</code> 和 <code>a/b</code> 不会撞名。</li>
+<li>和 Claude Code 采用同样的前缀，用户在不同工具间迁移子代理的 <code>tools</code> 白名单时不用改名。</li>
+<li>描述前加 <code>[MCP 服务器名]</code>，让模型知道工具来源；描述截断到 2,000 字符，参数 schema 超过 32 KiB 的工具跳过，避免一个服务器撑爆上下文。</li>
+</ul>
+<h3 id="part-11">4.6 权限：独立的 <code>mcp</code> 能力，按次审批</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>复用 <code>shell</code> 权限</td>
+<td>用户授权“执行命令”时并不知道也授权了外部服务；反过来只想用 MCP 的人也被迫开放 Shell</td>
+</tr>
+<tr>
+<td>按工具的 <code>readOnlyHint</code> 自动放行只读工具</td>
+<td>规范明确说注解来自服务器，<strong>不可信</strong>，不能作为安全决策依据</td>
+</tr>
+<tr>
+<td><strong>新增 <code>mcp</code> 能力（选用）</strong></td>
+<td>审批弹窗可以准确说明“由你配置的 MCP 服务器执行，可能作用于工作区以外”</td>
+</tr>
+</tbody>
+</table></div><p>具体行为与写入、Shell 完全一致，复用现有审批状态机：</p>
+<ul>
+<li>交互模式（TUI、<code>serve --ask-permissions</code>）：每次调用弹出审批，显示完整参数；“本次会话允许”对后续所有 MCP 调用生效，<code>/permissions reset</code>、<code>/new</code> 会撤销。</li>
+<li>非交互模式（<code>run</code>、<code>chat</code>、<code>serve</code>）：需要 <code>--allow-mcp</code>，否则模型根本看不到 MCP 工具，强行调用也会被拒绝。</li>
+<li>计划模式只允许只读工具，MCP 工具一律拦截（需要审批的工具都被拦截，这是已有规则）。</li>
+<li>子代理默认工具不含 MCP；在 <code>tools</code> 里写出完整的 <code>mcp__…</code> 名称才可用，调用仍走父级审批。</li>
+</ul>
+<p>本轮“会话允许”的粒度是全部 MCP 工具，没有细到单台服务器或单个工具。这是为了不改动现有 <code>Permissions</code> 的布尔模型；更细的粒度列入后续。</p>
+<h3 id="part-12">4.7 配置来源与信任</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>来源</th>
+<th>谁写的</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--config</code> 指定的 TOML 中 <code>[mcp_servers.名称]</code></td>
+<td>用户本人</td>
+<td>自动启动</td>
+</tr>
+<tr>
+<td>工作区 <code>.mako/mcp.json</code>、<code>.mcp.json</code></td>
+<td>可能来自任何人的仓库</td>
+<td><strong>不启动</strong>，等用户确认信任</td>
+</tr>
+</tbody>
+</table></div><p><code>.mcp.json</code> 采用与 Claude Code 相同的 <code>{&quot;mcpServers&quot;: {...}}</code> 格式，已有项目配置可以直接用。项目文件和用户配置同名时以用户配置为准，并给出诊断。</p>
+<p>为什么项目配置必须先信任：stdio 服务器就是一条在用户电脑上执行的命令。如果打开一个刚克隆的仓库就自动运行 <code>.mcp.json</code> 里的命令，等于任何仓库都能在用户机器上执行任意代码。这与 Mako 现有原则一致：项目配置只提供上下文，不授予任何执行能力。</p>
+<p>信任只在本次会话有效。原因是 Mako 目前没有用户级的状态目录（配置只来自 <code>--config</code>），而信任记录不能放在工作区里，因为工作区内容恰恰是不受信任的一方。等 Mako 有了用户级配置目录，再按“工作区路径 + 配置文件指纹”持久化信任，文件内容一变就重新询问。</p>
+<p><code>${VAR}</code> 和 <code>${VAR:-默认值}</code> 会在连接时从环境变量展开，令牌不必写进配置文件。引用的变量未设置且没有默认值时，这台服务器直接报错，不会带着空令牌去请求。</p>
+<h3 id="part-13">4.8 启动时机：后台连接，任务开始前等待</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>启动时同步连接</td>
+<td>一台慢服务器（<code>npx</code> 首次下载可能几十秒）会卡住整个 TUI 启动</td>
+</tr>
+<tr>
+<td>完全异步，连上才出现工具</td>
+<td>用户启动后马上输入任务，第一轮模型调用看不到工具，结果不稳定</td>
+</tr>
+<tr>
+<td><strong>后台并发连接 + 任务开始前等待（选用）</strong></td>
+<td>两头兼顾</td>
+</tr>
+</tbody>
+</table></div><p><code>ToolExecutor</code> 增加了默认空实现的 <code>prepare()</code>，Runtime 在每次任务开始前调用。MCP 执行器在这里等所有“连接中”的服务器结束（成功或失败），等待可以被 Esc 取消。每台服务器的整个连接过程受 <code>startup_timeout_secs</code>（默认 30 秒）限制，失败只影响自己，其他服务器照常可用。TUI 在全部连接结束后给出一条提示（就绪的工具数，或失败的服务器名）。</p>
+<h3 id="part-14">4.9 健壮性</h3>
+<ul>
+<li><strong>超时与取消</strong>：单次调用受 <code>tool_timeout_secs</code>（默认 120 秒）限制；超时或用户取消任务时，stdio 会向服务器发送 <code>notifications/cancelled</code>，HTTP 直接断开连接（新协议规定断开即取消）。</li>
+<li><strong>服务器崩溃</strong>：stdio 服务器退出后，下一次调用会自动重启并重试一次（规范建议客户端重启意外退出的服务器）。</li>
+<li><strong>资源上限</strong>：单条消息 16 MiB、HTTP 响应 8 MiB、工具结果 32,000 字符（与 <code>run_command</code> 一致）、每台服务器 128 个工具、最多 16 台服务器、<code>tools/list</code> 最多翻 20 页。</li>
+<li><strong>排错信息</strong>：保留每台服务器最近 20 行 stderr，连接失败时在 <code>/mcp</code> 中显示；stdout 上的非 JSON 行也会记入，便于发现把日志写到 stdout 的服务器。</li>
+<li><strong>退出清理</strong>：<code>RuntimeHandle::shutdown</code> 关闭所有连接；Mako 被强制结束时，stdio 服务器会读到 stdin 结束而退出（规范要求服务器这样做），HTTP 旧版会话会尽力发送 <code>DELETE</code>。</li>
+</ul>
+<h3 id="part-15">4.10 工具结果转换</h3>
+<p>工具结果统一转成内置工具的格式（<code>{&quot;ok&quot;: true, &quot;result&quot;: &quot;…&quot;}</code> / <code>{&quot;ok&quot;: false, &quot;error&quot;: &quot;…&quot;}</code>），模型和界面都不需要区分来源。</p>
+<ul>
+<li><code>text</code> 原样保留；嵌入资源取其文本；<code>resource_link</code> 显示名称和 URI。</li>
+<li>图片、音频只给出类型和大小的占位说明：OpenAI 兼容接口的 tool 消息只能是文本，大部分国产模型也不接受图片输入。</li>
+<li>没有文本内容但有 <code>structuredContent</code> 时，以 JSON 文本返回。</li>
+<li><code>isError: true</code> 转为 <code>ok: false</code>，模型能看到服务器给出的错误信息。</li>
+</ul>
+<h2 id="part-16">5. 结构与数据流</h2>
+<pre><code class="language-text">mako-sdk/src/mcp/
+├── config.rs     ServerConfig（TOML 与 .mcp.json 共用）、校验、${VAR} 展开、项目文件发现
+├── transport.rs  Stdio（进程组/Job Object、请求表、取消）、Http（JSON/SSE、会话、MCP 头）
+├── client.rs     双版本协商：probe（server/discover）→ initialize 回退；tools/list、tools/call
+└── mod.rs        McpHub（服务器状态、后台连接、重启、信任）、工具命名与转换、McpTools 执行器
+
+启动：main.rs build_agent
+  WorkspaceTools ──┐
+  McpHub::new ─────┴→ McpTools（实现 ToolExecutor）→ Agent → RuntimeHandle（保存 McpHub 供 /mcp 使用）
+
+一次调用：
+  模型 tool_call mcp__fs__read
+   → Agent：required_permission = Mcp → Approvals（弹窗 / 会话授权 / --allow-mcp）
+   → McpTools::execute_approved → McpHub::call → Client::call_tool → Transport
+   → render_result → {&quot;ok&quot;:…} 写回会话
+</code></pre>
+<p><code>ToolExecutor</code> 新增两个带默认实现的方法：<code>prepare()</code>（任务开始前等待）和 <code>mcp()</code>（向宿主暴露连接状态）。自定义执行器不需要改动。<code>Permissions</code> 新增 <code>mcp</code> 字段（<code>serde(default)</code>，旧会话和旧协议客户端兼容），<code>PermissionKind</code> 新增 <code>Mcp</code>，JSONL 协议中审批请求的 <code>permission</code> 可能出现 <code>&quot;mcp&quot;</code>。</p>
+<h2 id="part-17">6. 配置示例</h2>
+<p>用户配置（<code>mako --config ~/mako.toml tui</code>）：</p>
+<pre><code class="language-toml"><span class="hljs-section">[mcp_servers.fs]</span>
+<span class="hljs-attr">command</span> = <span class="hljs-string">&quot;npx&quot;</span>
+<span class="hljs-attr">args</span> = [<span class="hljs-string">&quot;-y&quot;</span>, <span class="hljs-string">&quot;@modelcontextprotocol/server-filesystem&quot;</span>, <span class="hljs-string">&quot;.&quot;</span>]
+
+<span class="hljs-section">[mcp_servers.github]</span>
+<span class="hljs-attr">type</span> = <span class="hljs-string">&quot;http&quot;</span>
+<span class="hljs-attr">url</span> = <span class="hljs-string">&quot;https://api.githubcopilot.com/mcp/&quot;</span>
+<span class="hljs-attr">headers</span> = { Authorization = <span class="hljs-string">&quot;Bearer ${GITHUB_TOKEN}&quot;</span> }
+<span class="hljs-attr">tool_timeout_secs</span> = <span class="hljs-number">60</span>
+<span class="hljs-attr">disabled_tools</span> = [<span class="hljs-string">&quot;delete_repository&quot;</span>]
+</code></pre>
+<p>项目配置（<code>.mcp.json</code>，需要 <code>/mcp trust</code>）：</p>
+<pre><code class="language-json"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;mcpServers&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;docs&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;command&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;uvx&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;args&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;my-docs-mcp&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;env&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;DOCS_ROOT&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;./docs&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span>
+</code></pre>
+<h2 id="part-18">7. 测试与验证</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>层级</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单元测试（<code>mako-sdk</code>）</td>
+<td>配置校验与 <code>${VAR}</code> 展开、项目文件优先级、工具名规范化、<code>x-mcp-header</code> 校验、Base64 头编码（规范示例逐条对照）、SSE 分帧、结果转换、TOML 往返</td>
+</tr>
+<tr>
+<td>集成测试（<code>mako-sdk/tests/mcp.rs</code>，Python 假服务器）</td>
+<td>新协议 stdio：分页、<code>_meta</code> 每次携带、错误结果、超时发送取消通知、崩溃后自动重启；旧协议 stdio 的三种探测反应（返回错误/不响应/直接退出）都能退回握手，并回应服务器的 <code>roots/list</code>；项目配置未信任时不启动；未授权时模型看不到工具；新旧两代 Streamable HTTP（MCP 头校验、<code>Mcp-Param</code> 中文值、SSE 响应、会话 ID、401 提示）；启动失败互不影响</td>
+</tr>
+<tr>
+<td>Runtime 集成测试（<code>mako-runtime/tests/mcp.rs</code>）</td>
+<td>提交后立即运行也能看到工具；审批请求的权限为 <code>mcp</code>；会话授权后第二次调用不再询问</td>
+</tr>
+<tr>
+<td>PTY 验收（<code>scripts/acceptance_mcp.py</code>，真实二进制）</td>
+<td>用户服务器自动连接、项目服务器提示信任、<code>/mcp</code> 状态、<code>/mcp trust</code>、审批弹窗、会话授权、旧协议握手</td>
+</tr>
+<tr>
+<td>真实服务器（<code>#[ignore]</code>，手动运行）</td>
+<td>官方 <code>@modelcontextprotocol/server-filesystem</code>（npx，走旧版握手 2025-11-25，14 个工具，读文件成功）；官方 Python SDK <code>mcp</code> 2.3.0 的服务器，stdio 与 Streamable HTTP 都协商到 2026-07-28 并成功调用。命令见 <code>mako-sdk/tests/mcp.rs</code> 中 <code>real_</code> 开头的测试</td>
+</tr>
+<tr>
+<td>交叉编译</td>
+<td><code>cargo check --target x86_64-pc-windows-gnu --workspace --tests</code> 通过（Windows 专用的 Job Object 与 <code>PATHEXT</code> 代码路径）</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-19">8. 风险与后续</h2>
+<ol>
+<li><strong>OAuth</strong>：很多托管 MCP 服务器要求 OAuth，目前只能手动配置令牌。后续实现授权码流程，令牌存系统钥匙串（复用 API Key 的存储）。</li>
+<li><strong>持久化信任</strong>：等有用户级配置目录后实现（见 4.7）。</li>
+<li><strong>更细的会话授权</strong>：按服务器或按工具允许。</li>
+<li><strong>工具数量与上下文</strong>：工具定义会计入上下文（<code>/context</code> 的“工具定义”一项可见）。服务器很多时考虑按需加载工具（tool search）。</li>
+<li><strong>列表变更通知、resources、prompts</strong>：见 4.4，按需推进。</li>
+<li><strong>协议演进</strong>：MCP 仍在快速变化，版本常量和探测逻辑集中在 <code>client.rs</code>。</li>
+</ol>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="interactive-approvals.html"><small>← 上一篇</small>同意改文件之后，为什么还要确认一次命令</a><a href="code-mode.html"><small>下一篇 →</small>用 JavaScript 数一数两个文件里的 TODO</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">先决定是否连接</a><a href="#check">连接成功后，调用还要单独看</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 结论</a>
+<a href="#part-3">2. 背景与问题</a>
+<a href="#part-4">3. 目标与非目标</a>
+<a href="#part-5">4. 关键决策与理由</a>
+<a href="#part-16">5. 结构与数据流</a>
+<a href="#part-17">6. 配置示例</a>
+<a href="#part-18">7. 测试与验证</a>
+<a href="#part-19">8. 风险与后续</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

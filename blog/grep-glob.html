@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>查一个 Rust 函数，先找文件还是先搜内容 · Mako 技术博客</title>
+<meta name="description" content="“哪个文件定义了 compute_checksum？”这是仓库冒烟测试里的原题。答案藏在 src/util/hash.rs。只用文件名搜 checksum 会一无所获，因为函数名根本没出现在路径里。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/grep-glob.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 工具与权限 / Mako v0.8.0</div>
+<h1>查一个 Rust 函数，先找文件还是先搜内容</h1>
+<p class="lead">“哪个文件定义了 <code>compute_checksum</code>？”这是仓库冒烟测试里的原题。答案藏在 <code>src/util/hash.rs</code>。只用文件名搜 checksum 会一无所获，因为函数名根本没出现在路径里。</p>
+<h2 id="how">把路径和内容分成两个条件</h2>
+<p><code>glob</code> 负责匹配路径。不带斜杠的 <code>*.rs</code> 会逐个匹配文件名，因此也能找到深层目录里的 <code>hash.rs</code>。加上斜杠后，匹配对象变成相对路径，<code>src/*.rs</code> 就会漏掉这个文件。要找函数定义，再用 <code>grep</code> 搜索 <code>fn compute_checksum</code>。</p>
+<figure class="screen"><a href="grep-glob.png" target="_blank" rel="noopener" title="打开原图"><img src="grep-glob.png" alt="另一项计划模式测试里，模型先列 Rust 文件，再用正则找以 _marker 结尾的函数。" width="588" height="98" ></a><figcaption>另一项计划模式测试里，模型先列 Rust 文件，再用正则找以 _marker 结尾的函数。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="grep-glob.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">空结果也要看有没有查完</h2>
+<p>查找器给遍历设了 20,000 项的上限，内容搜索还有 64 MiB 的读取预算。碰到截断提示，先把范围缩到 <code>src</code> 再试。若只想知道函数在哪儿，返回路径就够了，等要改它时再读附近几行。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/src/tools/finder.rs">crates/mako-sdk/src/tools/finder.rs ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/grep-glob/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 结论</a>
+<a href="#part-3">2. 背景与问题</a>
+<a href="#part-4">3. 目标与非目标</a>
+<a href="#part-5">4. 关键决策与理由</a>
+<a href="#part-12">5. 详细设计</a>
+<a href="#part-16">6. 风险与应对</a>
+<a href="#part-17">7. 测试计划</a></nav>
+<h2 id="part-0">正则搜索（grep）与按模式找文件（glob）：技术方案</h2>
+<h2 id="part-1">0. 版本历史</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v0.1</td>
+<td>2026-12-11</td>
+<td>初版：新增 <code>grep</code>、<code>glob</code> 工具，<code>search</code> 退为兼容别名</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-2">1. 结论</h2>
+<p>新增两个只读工具，对标 Claude Code 的 Grep 和 Glob：</p>
+<ol>
+<li><strong><code>grep</code></strong>：正则搜索文件内容。支持按文件模式过滤、忽略大小写、按字面量搜索、上下文行，以及三种输出方式（匹配行、只列文件、按文件计数）。</li>
+<li><strong><code>glob</code></strong>：按模式找文件，例如 <code>**/*.rs</code>、<code>src/**/test_*.py</code>。结果按修改时间从新到旧排序。</li>
+</ol>
+<p>工具列表里用 <code>grep</code> 替换原来的 <code>search</code>。<code>search</code> 的执行代码保留，旧会话和直接调用不受影响；子代理配置里写 <code>search</code> 的会自动映射到 <code>grep</code>。<code>list_files</code> 保留，用于浏览目录结构。</p>
+<h2 id="part-3">2. 背景与问题</h2>
+<p>现在只有两个查找工具：</p>
+<ul>
+<li><code>search</code>：只支持字面量，不能用正则，也不能按文件类型过滤。模型想找 <code>fn \w+_test</code> 或只看 <code>*.rs</code> 时，只能在 shell 里跑 <code>grep</code>/<code>rg</code>。</li>
+<li><code>list_files</code>：只能列出一个目录下的全部文件，没有模式过滤，最多 500 个。大仓库里找“所有 <code>Cargo.toml</code>”要么被截断，要么要多次调用。</li>
+</ul>
+<p>后果：</p>
+<ol>
+<li>只读场景（默认权限、计划模式、只读子代理）下没有 shell，模型几乎无法高效定位代码。计划模式刚上线，这个问题更突出。</li>
+<li>有 shell 时，模型用 <code>run_command grep ...</code> 每次都要审批，而且平台差异大：Windows 上没有 grep，macOS 的 BSD grep 参数和 GNU 不同。</li>
+<li>上下文浪费：<code>list_files</code> 返回大量无关文件，<code>search</code> 不能限定范围，匹配结果里混着测试数据、文档等无关内容。</li>
+</ol>
+<h2 id="part-4">3. 目标与非目标</h2>
+<p><strong>目标</strong></p>
+<ol>
+<li>只读权限下就能完成“按正则找代码”和“按模式找文件”，不需要 shell，也不需要审批。</li>
+<li>跨平台行为一致，不依赖系统上的 grep/rg。</li>
+<li>输出有上限，不会撑爆上下文；截断时明确告诉模型。</li>
+<li>遵守现有安全边界：只在工作区内、不跟随符号链接、尊重 <code>.gitignore</code>、跳过 <code>.git</code>/<code>target</code>/<code>node_modules</code>。</li>
+</ol>
+<p><strong>非目标</strong></p>
+<ul>
+<li>跨行正则（multiline）：用得少，而且需要把整个文件当一个字符串匹配，先不做。</li>
+<li>搜索二进制文件、超过 2 MiB 的文件：与 <code>read_file</code> 的限制保持一致。</li>
+<li>调用外部 ripgrep：见 4.1。</li>
+</ul>
+<h2 id="part-5">4. 关键决策与理由</h2>
+<h3 id="part-6">4.1 在进程内实现，不调用外部 rg/grep</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>缺点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A. 调用系统 <code>rg</code> 或 <code>grep</code></td>
+<td>速度最快，功能全</td>
+<td>用户机器上不一定有；Windows 默认没有 grep；参数差异大；本质上是执行命令，需要 shell 权限和审批</td>
+</tr>
+<tr>
+<td>B. 打包 ripgrep 二进制</td>
+<td>速度快，行为一致</td>
+<td>每个平台多 5 MB 左右，发布流程更复杂，还要处理许可证和升级</td>
+</tr>
+<tr>
+<td><strong>C. 用 Rust 的 <code>regex</code> + 现有的 <code>ignore</code> 遍历（选用）</strong></td>
+<td>跨平台一致；只读工具无需审批；<code>ignore</code> 和 <code>regex</code> 本身就是 ripgrep 的核心组件，并且已经在依赖树中</td>
+<td>单线程，比 rg 慢；对代码仓库常见规模（几万个文件）够用</td>
+</tr>
+</tbody>
+</table></div><p><code>regex</code> 已经是 <code>globset</code> 和 <code>ignore</code> 的间接依赖，这次只是改为直接依赖，不会引入新的代码。</p>
+<h3 id="part-7">4.2 正则安全：用线性时间引擎并设置编译上限</h3>
+<p>模型提供的正则不可信。Rust 的 <code>regex</code> 保证匹配时间与输入长度成线性关系，不存在回溯爆炸（ReDoS）。我们另外把编译后的大小限制在 1 MiB，防止 <code>a{1000}{1000}</code> 这类模式占用大量内存。代价是不支持反向引用和环视，这和 ripgrep 默认模式一致，模型通常知道这一点；编译失败时会返回包含原因的工具错误。</p>
+<h3 id="part-8">4.3 用 <code>grep</code> 替换 <code>search</code>，而不是两个都暴露</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>保留 <code>search</code>，再加 <code>grep</code></td>
+<td>两个工具功能重叠，模型要猜用哪个，弱模型容易选错</td>
+</tr>
+<tr>
+<td>直接删除 <code>search</code></td>
+<td>子代理配置里写了 <code>search</code> 的项目会报错</td>
+</tr>
+<tr>
+<td><strong>工具列表只提供 <code>grep</code>；<code>search</code> 的执行代码保留，并在子代理配置中映射到 <code>grep</code>（选用）</strong></td>
+<td>模型只看到一个工具；旧配置继续可用</td>
+</tr>
+</tbody>
+</table></div><p><code>grep</code> 设置 <code>literal: true</code> 时就是原来的 <code>search</code>，能力只多不少。子代理别名 <code>Grep</code> 映射到 <code>grep</code>，<code>Glob</code> 映射到 <code>glob</code>，与 Claude Code 的含义一致。原来 <code>Glob</code> 映射到 <code>list_files</code>，因为当时没有真正的 glob 工具。子代理默认工具变为 <code>read_file</code>、<code>list_files</code>、<code>glob</code>、<code>grep</code>。</p>
+<h3 id="part-9">4.4 输出方式与上限</h3>
+<p>三种 <code>output_mode</code> 对应三个常见意图，目的是用尽量少的 token 回答问题：</p>
+<ul>
+<li><code>content</code>（默认）：匹配行加上可选的上下文行。用于看代码。</li>
+<li><code>files_with_matches</code>：只返回文件路径。用于“哪些文件用到了 X”。</li>
+<li><code>count</code>：每个文件的匹配数。用于评估改动范围。</li>
+</ul>
+<p>上限：</p>
+<ul>
+<li>结果条数由 <code>max_results</code> 控制，默认 100，最多 500。</li>
+<li>每行截断到 300 字符。</li>
+<li>扫描最多 20000 个条目、累计读取 64 MiB，超过就停止并返回 <code>truncated: true</code>。</li>
+</ul>
+<p><code>content</code> 模式下，上下文行与匹配行分开标记（<code>&quot;match&quot;: false</code>），相邻片段不重复输出。</p>
+<h3 id="part-10">4.5 glob 匹配规则与排序</h3>
+<ul>
+<li>模式相对于 <code>path</code> 匹配，使用 <code>globset</code>（与 rules 的 <code>paths</code> 一样），<code>*</code> 不跨目录，<code>**</code> 跨目录。</li>
+<li>模式里没有 <code>/</code> 时，按文件名匹配，因此 <code>*.rs</code> 能找到任何目录下的 rs 文件。这是模型最常见的写法；如果严格按路径匹配，<code>*.rs</code> 只能匹配根目录，模型会以为“没有 rs 文件”。</li>
+<li>结果按修改时间从新到旧排序，最近改过的文件通常和当前任务最相关。Claude Code 也是这样做的。</li>
+<li>默认最多返回 200 个，上限 1000 个。</li>
+</ul>
+<h3 id="part-11">4.6 坏条目跳过而不是中断</h3>
+<p>遍历中遇到无权限的目录、读取失败或非 UTF-8 的文件，直接跳过并计入 <code>skipped</code>，不让整个搜索失败。这与 P0（#5）对 <code>search</code>/<code>list_files</code> 的修复思路一致。新工具的代码在独立模块里，与 #5 不冲突。</p>
+<h2 id="part-12">5. 详细设计</h2>
+<h3 id="part-13">5.1 参数</h3>
+<pre><code class="language-text">grep {
+  pattern: string            // 必填，正则（literal=true 时按字面量）
+  path?: string = &quot;.&quot;        // 目录或单个文件
+  glob?: string              // 文件过滤，如 &quot;*.rs&quot;、&quot;src/**/*.ts&quot;
+  case_insensitive?: bool = false
+  literal?: bool = false
+  output_mode?: &quot;content&quot; | &quot;files_with_matches&quot; | &quot;count&quot; = &quot;content&quot;
+  context?: 0..=10 = 0
+  max_results?: 1..=500 = 100
+}
+glob {
+  pattern: string            // 必填
+  path?: string = &quot;.&quot;
+  max_results?: 1..=1000 = 200
+}
+</code></pre>
+<h3 id="part-14">5.2 返回</h3>
+<pre><code class="language-text">grep content:            {matches:[{path,line,text,match}], files_searched, skipped, truncated}
+grep files_with_matches: {files:[path], files_searched, skipped, truncated}
+grep count:              {counts:[{path,count}], total, files_searched, skipped, truncated}
+glob:                    {files:[path], total_matched, skipped, truncated}
+</code></pre>
+<h3 id="part-15">5.3 代码位置</h3>
+<ul>
+<li><code>crates/mako-sdk/src/tools/finder.rs</code>：<code>grep</code>、<code>glob</code> 的实现，以及 glob 编译的公共函数。</li>
+<li><code>tools.rs</code>：在 <code>definitions</code> 中用 <code>grep</code> 替换 <code>search</code>，加入 <code>glob</code>；<code>execute</code> 中把这两个名字分派给 finder 模块。</li>
+<li><code>extensions.rs</code>：子代理别名与默认工具的调整。</li>
+<li>TUI <code>tool_output.rs</code>：为两个工具提供简洁的结果显示（路径:行号）。</li>
+</ul>
+<h2 id="part-16">6. 风险与应对</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>风险</th>
+<th>应对</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>大仓库搜索慢</td>
+<td>扫描数量和读取字节数都有上限，超过就截断并提示模型缩小 <code>path</code> 或加 <code>glob</code></td>
+</tr>
+<tr>
+<td>模型写出 PCRE 语法（如环视）</td>
+<td>编译失败时返回明确的错误，模型可以改写或改用 <code>literal</code></td>
+</tr>
+<tr>
+<td>现有提示词或文档里引用了 <code>search</code></td>
+<td>README 与项目定制文档一起更新；<code>search</code> 仍可执行</td>
+</tr>
+<tr>
+<td>修改时间排序在不同平台上精度不同</td>
+<td>时间相同时按路径排序，保证结果稳定</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-17">7. 测试计划</h2>
+<ul>
+<li>grep：正则匹配；<code>literal</code> 下正则元字符按字面处理；忽略大小写；<code>glob</code> 过滤；三种输出模式；上下文行与匹配行区分且相邻片段不重复；结果上限与 <code>truncated</code>；无效正则和超大正则返回错误；尊重 <code>.gitignore</code>、隐藏文件和 <code>target</code>；非 UTF-8 文件跳过；单文件路径；越出工作区的路径被拒绝。</li>
+<li>glob：<code>**/*.rs</code> 跨目录；无 <code>/</code> 的模式按文件名匹配；按修改时间排序；结果上限；无效模式报错；尊重 <code>.gitignore</code>。</li>
+<li>子代理：<code>Grep</code>/<code>Glob</code>/<code>search</code> 映射正确；默认工具集包含 <code>grep</code>、<code>glob</code>。</li>
+<li>回归：<code>cargo test --workspace</code> 和 PTY 验收脚本全部通过。</li>
+</ul>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="workspace-tools.html"><small>← 上一篇</small>命令已经退出，为什么终端还在等</a><a href="interactive-approvals.html"><small>下一篇 →</small>同意改文件之后，为什么还要确认一次命令</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">把路径和内容分成两个条件</a><a href="#check">空结果也要看有没有查完</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 结论</a>
+<a href="#part-3">2. 背景与问题</a>
+<a href="#part-4">3. 目标与非目标</a>
+<a href="#part-5">4. 关键决策与理由</a>
+<a href="#part-12">5. 详细设计</a>
+<a href="#part-16">6. 风险与应对</a>
+<a href="#part-17">7. 测试计划</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

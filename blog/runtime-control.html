@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>审批窗口晚打开一步，还能接到刚才的请求吗 · Mako 技术博客</title>
+<meta name="description" content="假设你在做一个编辑器插件。用户提交任务后切走了面板，等他回来，Mako 已经停在一次写入审批上。插件这时才开始听新事件，运行时却正等用户回答。双方都等下去，界面就像卡死了一样。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/runtime-control.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 核心架构 / Mako v0.8.0</div>
+<h1>审批窗口晚打开一步，还能接到刚才的请求吗</h1>
+<p class="lead">假设你在做一个编辑器插件。用户提交任务后切走了面板，等他回来，Mako 已经停在一次写入审批上。插件这时才开始听新事件，运行时却正等用户回答。双方都等下去，界面就像卡死了一样。</p>
+<h2 id="how">先知道现在，再追踪变化</h2>
+<p><code>RuntimeHandle</code> 同时提供事件订阅和状态快照。实现前端时，可以先订阅，再读一份快照，按序号跳过已经包含在快照里的事件。审批是否仍在等待、属于哪次任务，都有当前状态可查。遇到订阅落后，也可以重新对齐。</p>
+<figure class="diagram"><a href="runtime-control-2.svg" target="_blank" rel="noopener" title="打开原图"><img src="runtime-control-2.svg" alt="控制层把任务执行和前端操作分开。前端可以在任务尚未结束时继续发送控制请求。" width="925" height="577" ></a><figcaption>控制层把任务执行和前端操作分开。前端可以在任务尚未结束时继续发送控制请求。 <a class="enlarge" href="runtime-control-2.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">别让旧按钮批准新操作</h2>
+<p>审批答复要带上 <code>run_id</code> 和 <code>approval_id</code>。同一轮运行里可能先写文件，再执行命令，光知道“这是第一个任务”就不够了。前端应在请求失效后收起按钮，恢复页面时根据当前快照重新生成它。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/control.rs">crates/mako-runtime/src/control.rs ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/runtime-control/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 架构</a>
+<a href="#part-11">4. 可序列化的命令：RuntimeCommand / RuntimeReply</a>
+<a href="#part-12">5. serve：JSONL 子进程协议</a>
+<a href="#part-13">6. 非交互前端：run 与 chat</a>
+<a href="#part-14">7. 边界与已知限制</a>
+<a href="#part-15">8. 测试</a>
+<a href="#part-16">9. 延伸阅读</a></nav>
+<h2 id="part-0">Runtime 控制层、事件与快照、JSONL 协议：技术方案</h2>
+<h2 id="part-1">0. 版本历史</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1.0</td>
+<td>2026-12-13</td>
+<td>初版：按 0.7.0 main 分支代码补写，覆盖 <code>RuntimeHandle</code>、事件/快照双通道、单任务调度、取消与关闭、<code>serve</code> 子进程协议</td>
+</tr>
+</tbody>
+</table></div><blockquote>
+<p>协议的使用说明（命令和事件的 JSON 样例）见 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/runtime-protocol.md">runtime-protocol.md</a>。本文解释它<strong>为什么这样设计、内部怎么实现</strong>。</p>
+</blockquote>
+<h2 id="part-2">1. 一句话结论</h2>
+<p><code>RuntimeHandle</code>（<code>crates/mako-runtime/src/control.rs</code>）是所有前端（TUI、<code>run</code>/<code>chat</code>、<code>serve</code>）与 Agent 之间唯一的门面。它把一个需要 <code>&amp;mut</code> 独占访问的 <code>Agent</code> 包装成<strong>可克隆、可并发调用</strong>的句柄：任务在后台 tokio 任务中运行，前端通过 <strong>broadcast 事件流</strong>获得有序的增量变化，通过 <strong>watch 快照</strong>随时读取完整的当前状态。同一时刻只允许一个任务；每个任务有递增的 <code>run_id</code>，取消、审批、插话都必须带上它，防止过期的操作作用到新任务。<code>serve</code> 子命令把这一切原样映射成 stdin/stdout 上的 JSONL。</p>
+<h2 id="part-3">2. 要解决的问题</h2>
+<ol>
+<li><code>Agent::run_with_control</code> 需要 <code>&amp;mut self</code> 并可能运行几十分钟；前端在这期间要能取消、回答审批、插话、读状态、画进度。</li>
+<li>前端可能不止一个（TUI 自身 + 未来的 GUI 观察者），也可能一个都没有（脚本模式）。</li>
+<li>前端可能处理得慢（终端渲染卡顿），不能因此拖慢 Agent。</li>
+<li>前端可能错过事件，必须有办法“对齐”到正确状态，而不是永远卡在错误画面上。</li>
+<li>用户的操作可能“迟到”：按下取消时任务刚好结束、新任务刚好开始。</li>
+<li>进程退出、前端崩溃时，正在执行的命令和 MCP 子进程要被清理。</li>
+</ol>
+<h2 id="part-4">3. 架构</h2>
+<figure class="diagram"><a href="runtime-control-1.svg" target="_blank" rel="noopener" title="打开原图"><img src="runtime-control-1.svg" alt="Runtime 控制层、事件与快照、JSONL 协议 · 图 1" width="1303" height="746" loading="lazy"></a><figcaption>Runtime 控制层、事件与快照、JSONL 协议 · 图 1 <a class="enlarge" href="runtime-control-1.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><h3 id="part-5">3.1 两把锁，各管一件事</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>锁</th>
+<th>类型</th>
+<th>保护什么</th>
+<th>为什么是这种锁</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>agent</code></td>
+<td><code>tokio::sync::Mutex&lt;Agent&gt;</code></td>
+<td>Agent 本体</td>
+<td>任务执行期间要跨 <code>.await</code> 一直持有，只能用异步锁</td>
+</tr>
+<tr>
+<td><code>state</code></td>
+<td><code>std::sync::Mutex&lt;State&gt;</code></td>
+<td>快照、当前任务的取消令牌、关闭标志</td>
+<td>只做短小的同步修改，从不跨 <code>.await</code>；std 锁更快，也能在同步回调 <code>emit</code> 里使用</td>
+</tr>
+</tbody>
+</table></div><p>前端的“只读查询”（如 <code>transcript()</code>、<code>project()</code>）用 <code>agent.try_lock()</code>：拿不到锁说明任务正在运行，直接返回“任务执行中，请稍后”，<strong>永远不会让界面线程等待一个几分钟的任务</strong>。</p>
+<h3 id="part-6">3.2 单任务调度：<code>start()</code></h3>
+<pre><code class="language-text">lock(state)
+  ensure !closed &amp;&amp; active.is_none()      ← 忙时明确拒绝，不排队
+  run_id += 1
+  approvals.start_run(run_id)
+  status = Running；清空 last_result / last_error
+  active = Some(child_token)               ← 子令牌，挂在 ClientLifetime 根令牌下
+  清空插话队列（旧任务的插话不能漏进新任务）
+  emit(Started)
+unlock(state)
+tokio::spawn(async {
+  lock(agent).await
+  outcome = catch_unwind(agent.run_with_control(prompt, token, progress)).await
+  lock(state)
+    更新 context 快照
+    panic? → closed = true
+    active = None
+    还有未送达的插话 → emit(SteeringDropped)（TUI 把它们放回输入框）
+    emit(Completed / Cancelled / Failed)
+    closed? → emit(Closed)
+})
+</code></pre>
+<p>几个细节：</p>
+<ul>
+<li><strong>先占位再执行</strong>：<code>active</code> 在 <code>spawn</code> 之前就设置好，所以两次几乎同时的 <code>submit</code> 只会有一个成功。</li>
+<li><code>progress</code> 回调就是 <code>|event| { lock(state); emit(Progress{event}) }</code>，Agent 内部的每个 <code>ProgressEvent</code> 都经过这里被编号、写入快照、广播。</li>
+<li><strong>panic 隔离</strong>：自定义 provider 或工具 panic 时，<code>catch_unwind</code> 接住它，Runtime 标记为关闭并发出 <code>Failed</code> + <code>Closed</code>。否则 <code>active</code> 永远不会被清除，Runtime 会永远“忙”。测试：<code>provider_panic_does_not_leave_runtime_busy_forever</code>。</li>
+</ul>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>忙时拒绝（采用）</td>
+<td>语义清晰；运行中输入的内容走插话（steer）通道</td>
+</tr>
+<tr>
+<td>排队执行</td>
+<td>用户难以理解排队消息和当前对话的关系；取消一个任务时队列怎么办？</td>
+</tr>
+<tr>
+<td>允许并发任务</td>
+<td>同一份对话不可能被两个任务同时追加</td>
+</tr>
+</tbody>
+</table></div><h3 id="part-7">3.3 事件（broadcast）与快照（watch）为什么并存</h3>
+<p><code>Inner::emit</code> 每次都<strong>同时</strong>做两件事：更新快照并 <code>send_replace</code> 到 watch，再把带序号的事件 <code>send</code> 到 broadcast。</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th></th>
+<th>broadcast 事件</th>
+<th>watch 快照</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>内容</td>
+<td>增量：一段文本、一个工具开始…</td>
+<td>全量当前状态：status、phase、run_id、pending_approval、权限、模型、上下文占用、最后结果/错误</td>
+</tr>
+<tr>
+<td>历史</td>
+<td>保留最近 256 条，慢消费者会 <code>Lagged</code></td>
+<td>只保留最新值，永不丢</td>
+</tr>
+<tr>
+<td>用途</td>
+<td>画流式输出、工具列表</td>
+<td>状态栏；错过事件后的恢复；判断“现在有没有审批在等”</td>
+</tr>
+</tbody>
+</table></div><p>为什么不只用一个？</p>
+<ul>
+<li>只有事件：消费者一旦落后，就不知道当前是否在等审批、任务是否已结束，界面会卡死。</li>
+<li>只有快照：流式文本是“增量”，快照里不可能存所有中间片段；而且多次状态变化之间的过程会丢失。</li>
+</ul>
+<p><strong>慢消费者不阻塞执行</strong>：<code>broadcast::send</code> 从不等待接收方；没有订阅者（<code>run</code> 模式只等结果）也是合法的，返回的错误被忽略。</p>
+<p><strong>恢复流程</strong>（TUI <code>run_configurable</code> 中 <code>RecvError::Lagged</code> 分支、<code>serve</code> 中发送 <code>{&quot;type&quot;:&quot;snapshot&quot;,&quot;reason&quot;:&quot;lagged&quot;}</code>）：读快照 → 丢弃半截流式文本 → 把 <code>last_sequence</code> 设成快照的 <code>sequence</code> → 之后序号 ≤ 它的事件全部忽略（<code>View::event</code> 第一行）。测试：<code>ignores_old_events_after_snapshot_recovery</code>（TUI）。</p>
+<h3 id="part-8">3.4 <code>sequence</code> 和 <code>run_id</code></h3>
+<ul>
+<li><code>sequence</code>：Runtime 内全局递增，每个事件一个。前端用它去重和判断新旧。</li>
+<li><code>run_id</code>：每个任务一个。<code>cancel(run_id)</code>、<code>approve(run_id, approval_id, ..)</code>、<code>steer(run_id, ..)</code> 都要求 <code>run_id</code> 等于当前任务，否则返回 <code>false</code> 或报错。</li>
+</ul>
+<p>场景：用户看到任务 3 在跑，按下 Esc；就在这一刻任务 3 结束、用户又通过另一个前端启动了任务 4。不带 <code>run_id</code> 的取消会误杀任务 4。测试：<code>busy_submission_and_stale_cancel_are_rejected_and_shutdown_cleans_up</code>。</p>
+<h3 id="part-9">3.5 取消、句柄释放与关闭</h3>
+<p>令牌层级：<code>ClientLifetime</code> 持有根令牌，每个任务拿 <code>child_token()</code>。</p>
+<ul>
+<li><code>cancel(run_id)</code>：只取消该任务的子令牌。</li>
+<li><strong>最后一个 <code>RuntimeHandle</code> 被 drop</strong>：<code>ClientLifetime::drop</code> 取消根令牌，子令牌随之取消。前端崩溃或忘记调用 <code>shutdown</code> 时，正在执行的命令也会被清理。注意 <code>subscribe()</code> 得到的事件接收端<strong>不</strong>持有句柄，所以“只剩一个事件接收者”时仍会取消。测试：<code>last_client_drop_cancels_run_even_when_event_receiver_remains</code>。</li>
+<li><code>shutdown().await</code>：标记 <code>closed</code>（拒绝新任务）→ 取消当前任务 → <strong>等待</strong>快照状态变成 <code>Closed</code> → 关闭 MCP 服务器子进程。需要确定性清理的宿主（TUI 退出、<code>serve</code> 收到 EOF）都会调用它。</li>
+</ul>
+<h3 id="part-10">3.6 只能在空闲时做的操作</h3>
+<p><code>switch_model</code>、<code>new_session</code>、<code>resume_session</code>、<code>reload_project</code>、<code>undo_file</code>、<code>revoke_permissions</code> 都要求 <code>try_lock</code> 成功<strong>并且</strong> <code>active.is_none()</code>。两个条件都检查是因为 <code>start()</code> 设置 <code>active</code> 和后台任务拿到 <code>agent</code> 锁之间有一个小窗口。</p>
+<p><code>switch_model</code> 还有一个“先保存再提交”的细节（<code>Agent::switch_model</code>）：在会话的<strong>副本</strong>上修改 provider/model、清空 <code>extra</code>，保存成功后才替换真正的 provider 和 session。保存失败时 Runtime 保持原样。测试：<code>failed_session_save_does_not_commit_model_replacement</code>。</p>
+<h2 id="part-11">4. 可序列化的命令：<code>RuntimeCommand</code> / <code>RuntimeReply</code></h2>
+<p>位置：<code>crates/mako-runtime/src/events.rs</code></p>
+<p>所有前端操作都有对应的枚举变体（<code>Submit</code>、<code>Continue</code>、<code>Steer</code>、<code>Cancel</code>、<code>Approve</code>、<code>Snapshot</code>、<code>Context</code>、<code>History</code>、<code>Project</code>、<code>ReloadProject</code>、<code>NewSession</code>、<code>RevokePermissions</code>、<code>Shutdown</code>），<code>RuntimeHandle::dispatch</code> 把它们分派到对应方法。</p>
+<ul>
+<li><code>#[serde(tag = &quot;type&quot;, rename_all = &quot;snake_case&quot;)]</code>：JSON 形如 <code>{&quot;type&quot;:&quot;cancel&quot;,&quot;run_id&quot;:3}</code>，对 Go/TypeScript 客户端友好。</li>
+<li><code>deny_unknown_fields</code>：多一个字段就报错，协议演进时旧服务端不会静默忽略新客户端的意图。测试：<code>protocol_rejects_unknown_commands_and_extra_fields</code>。</li>
+<li>事件同理：<code>RuntimeEvent</code>（任务级：Started/Completed/Failed/Cancelled/Closed/Notice/SessionReset/ModelChanged）包着 <code>ProgressEvent</code>（步骤级）。</li>
+</ul>
+<p>这层抽象让“进程内调用”和“跨进程调用”共用同一份语义：TUI 直接调方法，<code>serve</code> 调 <code>dispatch</code>，行为完全一致。</p>
+<h2 id="part-12">5. <code>serve</code>：JSONL 子进程协议</h2>
+<p>位置：<code>apps/mako/src/bridge.rs</code></p>
+<figure class="diagram"><a href="runtime-control-2.svg" target="_blank" rel="noopener" title="打开原图"><img src="runtime-control-2.svg" alt="Runtime 控制层、事件与快照、JSONL 协议 · 图 2" width="925" height="577" loading="lazy"></a><figcaption>Runtime 控制层、事件与快照、JSONL 协议 · 图 2 <a class="enlarge" href="runtime-control-2.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><p>设计选择：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>决策</th>
+<th>原因</th>
+<th>放弃的方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>stdin/stdout 子进程，而不是监听端口</td>
+<td>没有端口就没有“谁能连接”的认证问题；父进程独占管道就是天然的访问控制；进程生命周期跟随父进程</td>
+<td>HTTP/WebSocket：需要认证、端口冲突、防 DNS rebinding</td>
+</tr>
+<tr>
+<td>一行一个 JSON（JSONL）</td>
+<td>任何语言都能逐行读；不需要长度前缀或分帧库</td>
+<td>gRPC/protobuf：引入代码生成和依赖，对本机通信过重</td>
+</tr>
+<tr>
+<td>请求带 <code>id</code>，响应回显</td>
+<td>客户端可以并发发请求并配对响应</td>
+<td>—</td>
+</tr>
+<tr>
+<td>stdout 只写协议，诊断走 stderr</td>
+<td>一行日志混进 stdout 就会破坏客户端解析</td>
+<td>—</td>
+</tr>
+<tr>
+<td>单行最长 1 000 000 字节（<code>LinesCodec::new_with_max_length</code>）</td>
+<td>防止恶意或错误客户端发送无限长的行耗尽内存；超长视为协议错误并结束连接</td>
+<td>不限制</td>
+</tr>
+<tr>
+<td>格式错误的请求只回错误，连接继续</td>
+<td>一个 bug 不应杀死整个会话</td>
+<td>—</td>
+</tr>
+<tr>
+<td>EOF 视为关闭</td>
+<td>父进程崩溃时子进程自动清理</td>
+<td>等待显式 shutdown：父进程崩溃会留下孤儿</td>
+</tr>
+</tbody>
+</table></div><p><code>--ask-permissions</code> 时使用 <code>RuntimeHandle::new_interactive</code>，客户端必须对 <code>approval_requested</code> 事件回 <code>approve</code> 命令。测试：<code>jsonl_interactive_approval_gates_write_and_rejects_stale_replies</code>。</p>
+<h2 id="part-13">6. 非交互前端：<code>run</code> 与 <code>chat</code></h2>
+<p><code>apps/mako/src/main.rs</code> 的 <code>run_once_with_images</code>：订阅事件 → <code>submit</code> → 循环读事件，工具开始/失败/待办打到 stderr，遇到终止事件返回；<code>Lagged</code> 时读快照判断是否已经结束。<code>run</code> 模式默认使用 <code>RuntimeHandle::new</code>（无审批，权限由 <code>--allow-*</code> 决定），<code>--json</code> 输出结构化结果。退出码：成功 0、失败 1、取消 130（与 shell 约定一致）、到达轮数上限视为失败。</p>
+<h2 id="part-14">7. 边界与已知限制</h2>
+<ul>
+<li>快照不是完整历史：不包含聊天记录，历史要用 <code>History</code> 命令（任务运行时不可用）。</li>
+<li>事件缓冲固定 256 条。</li>
+<li><code>serve</code> 一个进程一个 Runtime 一个会话；多会话需要多个子进程。</li>
+<li>协议没有认证，安全性完全依赖“父进程私有管道”这一前提。</li>
+</ul>
+<h2 id="part-15">8. 测试</h2>
+<ul>
+<li><code>crates/mako-runtime/tests/runtime.rs</code>：<code>serializable_commands_deliver_ordered_events_to_multiple_frontends</code>、<code>busy_submission_and_stale_cancel_are_rejected_and_shutdown_cleans_up</code>、<code>last_client_drop_cancels_run_even_when_event_receiver_remains</code>、<code>provider_panic_does_not_leave_runtime_busy_forever</code>、<code>model_switch_cannot_mutate_a_busy_runtime</code></li>
+<li><code>apps/mako/tests/protocol.rs</code>：<code>jsonl_sidecar_supports_submit_events_invalid_requests_snapshot_and_shutdown</code>、<code>jsonl_cancel_stops_shell_descendants_and_leaves_session_valid</code>、<code>real_cli_runs_against_mock_and_outputs_machine_readable_result</code></li>
+</ul>
+<h2 id="part-16">9. 延伸阅读</h2>
+<ul>
+<li><a href="agent-loop.html">Agent 主循环</a></li>
+<li><a href="interactive-approvals.html">交互审批</a></li>
+<li><a href="mid-run-steering.html">运行中插话</a></li>
+<li><a href="tui-architecture.html">TUI 架构与交互</a></li>
+<li><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/runtime-protocol.md">runtime-protocol.md</a>：协议使用手册</li>
+</ul>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="model-provider.html"><small>← 上一篇</small>流式输出里，思考片段和正文各去了哪里</a><a href="session-persistence.html"><small>下一篇 →</small>输入 /new 之后，旧对话去了哪里</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">先知道现在，再追踪变化</a><a href="#check">别让旧按钮批准新操作</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 架构</a>
+<a href="#part-11">4. 可序列化的命令：RuntimeCommand / RuntimeReply</a>
+<a href="#part-12">5. serve：JSONL 子进程协议</a>
+<a href="#part-13">6. 非交互前端：run 与 chat</a>
+<a href="#part-14">7. 边界与已知限制</a>
+<a href="#part-15">8. 测试</a>
+<a href="#part-16">9. 延伸阅读</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

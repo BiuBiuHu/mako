@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>/goal 要写九个文件，为什么停在第二个 · Mako 技术博客</title>
+<meta name="description" content="把任务设为写出 c1.txt 到 c9.txt，再把自动继续的预算压到两轮。测试模型每轮只写一个文件。第二个文件落盘之后，模型还收到了一次请求。要是这次还能动手，它就有机会偷偷写出第三个。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/goal-mode.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 任务协作 / Mako v0.8.0</div>
+<h1>/goal 要写九个文件，为什么停在第二个</h1>
+<p class="lead">把任务设为写出 <code>c1.txt</code> 到 <code>c9.txt</code>，再把自动继续的预算压到两轮。测试模型每轮只写一个文件。第二个文件落盘之后，模型还收到了一次请求。要是这次还能动手，它就有机会偷偷写出第三个。</p>
+<h2 id="how">最后一次请求只准交代进度</h2>
+<p>预算用完时，运行时撤掉工具列表和目标指令，请模型总结进展。测试服务器会检查请求里连 <code>tool_choice</code> 都没有。于是最后一段回答列出已完成的 c1、c2 和剩余的 c3 到 c9，工作区也停在前两个文件。</p>
+<figure class="screen"><a href="goal-mode.png" target="_blank" rel="noopener" title="打开原图"><img src="goal-mode.png" alt="“自动继续第 2/2 轮”是目标预算。回答标题里的“5 轮”统计的是模型交互，两者计算的单位不同。" width="628" height="630" ></a><figcaption>“自动继续第 2/2 轮”是目标预算。回答标题里的“5 轮”统计的是模型交互，两者计算的单位不同。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="goal-mode.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">决定下一次给多少空间</h2>
+<p>核对文件后，可以用 <code>/goal resume --turns 2</code> 再给两轮。假如模型只是在问你文件该叫什么，运行时也会暂停等待答案。重新打开保存的会话只会恢复目标状态，测试专门检查了恢复时没有自动发出新请求。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/goal.rs">crates/mako-runtime/src/agent/goal.rs ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/goal-mode/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 结论</a>
+<a href="#part-3">2. 背景与问题</a>
+<a href="#part-4">3. 调研：同类产品怎么做</a>
+<a href="#part-5">4. 关键决策与理由</a>
+<a href="#part-15">5. 数据结构</a>
+<a href="#part-16">6. 实现详解（代码走读）</a>
+<a href="#part-31">7. 测试与验收</a>
+<a href="#part-32">8. 风险</a>
+<a href="#part-33">9. 后续可做</a></nav>
+<h2 id="part-0">目标模式（/goal）：技术方案</h2>
+<h2 id="part-1">0. 版本历史</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v0.2</td>
+<td>2026-12-13</td>
+<td>新增第 6 节“实现详解（代码走读）”：时序、核心循环、并发与锁、事件、持久化、TUI、CLI、token 计量、边界情况、扩展点</td>
+</tr>
+<tr>
+<td>v0.1</td>
+<td>2026-12-13</td>
+<td>初版：<code>/goal</code> 设置/查看/暂停/恢复/清除，<code>update_goal</code> 工具，自动续跑循环，轮数与 token 预算，空转检测，会话持久化，<code>mako run --goal</code></td>
+</tr>
+</tbody>
+</table></div><h2 id="part-2">1. 结论</h2>
+<p>新增“目标模式”：用户用一句话给出<strong>最终要达到的状态</strong>，Mako 不再每轮停下来等用户说“继续”，而是自己一轮接一轮地干，直到：</p>
+<ul>
+<li>模型用证据确认目标已达成，调用 <code>update_goal(status=&quot;complete&quot;)</code>；</li>
+<li>模型确认卡在必须由人解决的问题上，调用 <code>update_goal(status=&quot;blocked&quot;)</code>；</li>
+<li>轮数或 token 预算用完（系统强制，最后让模型做一次不带工具的收尾总结）；</li>
+<li>某一轮完全没有调用工具（判定为空转，自动暂停）；</li>
+<li>用户按 Esc 中断，或输入 <code>/goal pause</code>（本轮结束后暂停）。</li>
+</ul>
+<p>命令：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>命令</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/goal [--turns N] [--tokens N] 目标描述</code></td>
+<td>设置目标并立即开始（已有目标时替换）</td>
+</tr>
+<tr>
+<td><code>/goal</code></td>
+<td>查看目标、状态、已跑轮数、token、用时、最近说明</td>
+</tr>
+<tr>
+<td><code>/goal pause</code></td>
+<td>运行中也可用：当前这一轮结束后暂停</td>
+</tr>
+<tr>
+<td><code>/goal resume [--turns N] [--tokens N]</code></td>
+<td>恢复已暂停/受阻/预算用尽的目标，可同时调整预算</td>
+</tr>
+<tr>
+<td><code>/goal clear</code></td>
+<td>清除目标（别名 stop / off / cancel）</td>
+</tr>
+</tbody>
+</table></div><p>无界面场景：<code>mako run --goal &quot;目标&quot; [--goal-turns N] [--goal-tokens N]</code>，JSONL 协议新增类型化命令 <code>{&quot;type&quot;:&quot;goal&quot;,&quot;action&quot;:{...}}</code>。</p>
+<h2 id="part-3">2. 背景与问题</h2>
+<p>现在 Mako 的一次任务 = 一次用户消息驱动的模型循环。模型自己觉得“差不多了”就会回一段文字结束；遇到大任务（迁移一个模块、把所有测试修绿、按设计文档实现完整功能），用户只能反复输入“继续”，而且模型经常在没做完时宣称完成。</p>
+<p>已有的“达到 max_steps 后暂停、按 Enter 继续”只解决了<strong>单轮步数上限</strong>，解决不了“模型主动提前收工”和“需要人一直盯着”。</p>
+<h2 id="part-4">3. 调研：同类产品怎么做</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th></th>
+<th>Codex CLI <code>/goal</code>（0.128+）</th>
+<th>Claude Code <code>/goal</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>谁判断完成</td>
+<td>干活的模型自己，通过 <code>update_goal(status=complete)</code> 工具声明；续跑提示词要求逐条“完成审计”</td>
+<td>每轮结束后由<strong>另一个小模型</strong>（evaluator）读对话判定 met / not met / impossible</td>
+</tr>
+<tr>
+<td>续跑触发</td>
+<td>线程空闲 + 目标 active + 预算未尽 → 注入 <code>continuation.md</code> 提示词开始新一轮</td>
+<td>Stop hook：evaluator 判 not met 就继续</td>
+</tr>
+<tr>
+<td>状态</td>
+<td>active / paused / complete / blocked / budget_limited</td>
+<td>设置 / 清除（达成或不可能时自动清除）</td>
+</tr>
+<tr>
+<td>预算</td>
+<td>可选 token 预算；到达后注入 <code>budget_limit.md</code>，让模型收尾而不是硬杀</td>
+<td>没有专门预算，建议在条件里写“或 20 轮后停止”</td>
+</tr>
+<tr>
+<td>防空转</td>
+<td>续跑轮没有任何工具调用，就不再自动续跑</td>
+<td>连续几轮没有工具调用就停，目标保留</td>
+</tr>
+<tr>
+<td>受阻</td>
+<td><code>blocked</code> 只能在同一阻塞连续出现 3 轮后使用</td>
+<td>evaluator 判 impossible</td>
+</tr>
+<tr>
+<td>暂停权限</td>
+<td>模型<strong>不能</strong>自己暂停/恢复/改预算，只能 complete / blocked（以及用户明确要求时 paused）</td>
+<td>—</td>
+</tr>
+<tr>
+<td>持久化</td>
+<td>线程状态，恢复线程时恢复</td>
+<td>恢复会话时恢复（轮数和计时清零）</td>
+</tr>
+</tbody>
+</table></div><p>参考：Codex 源码 <code>codex-rs/ext/goal</code>（<code>templates/goals/continuation.md</code>、<code>budget_limit.md</code>、<code>tools/src/goal_spec.rs</code>），Claude Code 文档 code.claude.com/docs/en/goal。</p>
+<h2 id="part-5">4. 关键决策与理由</h2>
+<h3 id="part-6">4.1 完成由干活的模型用工具声明，不另起评审模型</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>缺点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A. 从模型回答文字里猜“完成了没有”</td>
+<td>无需新工具</td>
+<td>不可靠，国产模型输出格式差异大</td>
+</tr>
+<tr>
+<td>B. 每轮结束后调用独立评审模型（Claude Code 做法）</td>
+<td>不让“运动员当裁判”</td>
+<td>每轮多一次模型调用；Mako 只配置了一个模型，没有可靠的“小快模型”；评审模型看不到文件，只能读对话，信息并不比干活的模型多</td>
+</tr>
+<tr>
+<td><strong>C. 模型通过 <code>update_goal</code> 工具声明，配合强约束提示词和系统硬限制（Codex 做法，选用）</strong></td>
+<td>零额外调用；声明是结构化的，不靠解析文字；要求附带证据摘要</td>
+<td>模型可能过早宣称完成</td>
+</tr>
+</tbody>
+</table></div><p>C 的风险用三层兜底：续跑提示词里要求逐条“完成审计”（来自 Codex 的经验，要求用文件、命令输出、测试结果证明每条要求）；<code>update_goal</code> 必须附 <code>summary</code>（证据摘要），会显示给用户；用户随时可以 <code>/goal resume</code> 让它接着干。B 作为后续可选项保留（见 §9）。</p>
+<h3 id="part-7">4.2 续跑循环放在 Runtime/Agent 里，不放在 TUI</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TUI 在收到 Completed 后自动再提交一次</td>
+<td><code>mako run</code>、<code>serve</code>（MyGo GUI）、<code>chat</code> 都要各写一遍；每轮是一个独立 run，Esc 只能取消当前轮，插话会被当成新任务</td>
+</tr>
+<tr>
+<td><strong>Agent 内部循环，一个目标 = 一个 run（选用）</strong></td>
+<td>所有宿主自动获得同样行为；Esc 取消整个目标运行；运行中插话照常在下一步送达</td>
+</tr>
+</tbody>
+</table></div><p>一个目标运行内部的结构：</p>
+<pre><code>run_goal
+ ├─ 第 1 轮：追加“目标开始”用户消息 → model_loop（最多 max_steps 次模型调用）
+ ├─ 检查：模型已 complete/blocked？ 用户请求暂停？ 本轮无工具调用？ 预算用尽？
+ ├─ 第 2 轮：追加“目标续跑”用户消息（含轮数、token、完成审计要求）→ model_loop
+ └─ …直到满足停止条件
+</code></pre>
+<p>每一“轮”就是现有的 <code>model_loop</code>，所以上下文自动压缩、审批、插话、<code>max_steps</code> 单轮上限都原样复用。单轮达到 <code>max_steps</code> 时，在目标模式下不算失败，直接进入下一轮（这正是目标模式要解决的事），但计入轮数。</p>
+<h3 id="part-8">4.3 状态机</h3>
+<pre><code>            /goal 目标
+                │
+                ▼
+   ┌────────► active ──── update_goal(complete) ───► complete
+   │            │  ├────── update_goal(blocked) ────► blocked ──┐
+   │            │  ├────── 轮数/token 用尽 ─────────► budget_limited ─┤
+   │            │  └── Esc / /goal pause / 空转 / 出错 / 会话恢复 ─► paused ─┤
+   │            │                                                           │
+   └──────────── /goal resume ◄─────────────────────────────────────────────┘
+</code></pre>
+<ul>
+<li>不变量：<strong><code>active</code> 只在目标运行进行中出现</strong>。会话文件里如果存着 <code>active</code>（进程被杀、崩溃），加载时改为 <code>paused</code>，说明“会话恢复”，不会一打开就自己跑起来。</li>
+<li>模型只能把目标改成 <code>complete</code> 或 <code>blocked</code>。暂停、恢复、改预算、清除都只能由用户做（与 Codex 一致：模型不能自己给自己放假，也不能给自己加预算）。</li>
+<li><code>complete</code> 后不能 resume（目标已达成），要做新目标就 <code>/goal 新目标</code>。</li>
+</ul>
+<h3 id="part-9">4.4 预算：轮数必有、token 可选，到点让模型收尾</h3>
+<ul>
+<li><strong>轮数上限</strong>默认 20，<code>--turns</code> 可设 1..=200。每次 <code>/goal resume</code> 重新计算本次运行的轮数（累计轮数另记）。理由：轮数是用户最容易理解的“别跑太久”，并且有它在，无论模型怎么表现都一定会停。</li>
+<li><strong>token 预算</strong>可选（<code>--tokens</code>），按厂商返回的 <code>usage.total_tokens</code> 累计（没有则用 prompt+completion）。token 预算是累计的，恢复时如果已经用尽，必须用 <code>--tokens</code> 提高，否则拒绝恢复。</li>
+<li>预算用尽时不直接硬停，而是追加一条“预算已用尽”消息，<strong>不提供任何工具</strong>再调用一次模型，让它总结已完成的、剩余的和下一步建议，然后状态置为 <code>budget_limited</code>。不给工具保证这次收尾调用不会再改文件。这借鉴了 Codex 的 <code>budget_limit.md</code>。</li>
+<li>为了让不带工具的请求在所有 OpenAI 兼容厂商上合法，<code>request_body</code> 在工具列表为空时不再发送 <code>tools</code> 和 <code>tool_choice</code>（部分厂商对“tool_choice 但无 tools”返回 400）。</li>
+</ul>
+<h3 id="part-10">4.5 空转检测：一轮没有任何工具调用就暂停</h3>
+<p>模型在目标模式下“只说不做”（复述计划、问用户问题、反复说“我将要……”）是最常见的浪费。规则：某一轮结束时目标仍是 <code>active</code>，且这一轮没有发生任何工具调用，就把目标置为 <code>paused</code>，说明“本轮没有任何操作，可能在等待你的输入”。</p>
+<ul>
+<li>这比 Codex（续跑轮无工具调用则不再续跑）略严：第一轮也适用。第一轮就不调用工具，几乎总是模型在向用户提问，此时应该停下来让用户回答。</li>
+<li>用户回答后，用 <code>/goal resume</code> 接着跑；如果只是普通聊天，目标保持暂停，不会被普通消息意外拉起。</li>
+</ul>
+<h3 id="part-11">4.6 目标文本进 system 提示，续跑提示进对话</h3>
+<ul>
+<li>目标描述、当前状态和完成规则附加在每次重建的 system 提示中（和待办清单一样），保证上下文压缩、会话恢复后模型仍看得到完整目标。目标描述明确标注为“用户提供的数据”。</li>
+<li>续跑提示作为一条 <code>user</code> 消息追加，以固定标记 <code>[Mako goal continuation]</code> 开头（Mako 的会话只允许第 0 条是 system）。<code>/history</code> 和导出把这类消息显示为 <code>goal</code> 角色，而不是“你”。</li>
+<li>续跑提示只写当轮信息（第几轮/上限、token、完成审计要求、防空转要求），保持短小，避免每轮重复占用上下文。</li>
+</ul>
+<h3 id="part-12">4.7 用类型化命令，而不是把 <code>/goal</code> 字符串塞给模型循环解析</h3>
+<p>交互复盘（docs/interaction-redesign）指出的根因是：斜杠命令以字符串形式穿过三层分别解析。目标模式不再走这条路：</p>
+<ul>
+<li>Runtime 新增 <code>RuntimeHandle::{set_goal, resume_goal, pause_goal, clear_goal, goal}</code> 和 JSONL 命令 <code>RuntimeCommand::Goal { action }</code>。</li>
+<li><code>/goal</code> 文本只在宿主（TUI、chat）里解析一次，解析函数 <code>parse_goal_command</code> 放在 mako-runtime 中供各宿主共用，保证语法一致。</li>
+<li><code>run_inner</code> 不认识 <code>/goal</code>；如果有人把 <code>/goal ...</code> 作为普通任务提交，按普通文本处理。</li>
+</ul>
+<h3 id="part-13">4.8 运行中允许的操作</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>操作</th>
+<th>运行中</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/goal</code>（查看）</td>
+<td>允许</td>
+<td>只读，读 snapshot</td>
+</tr>
+<tr>
+<td><code>/goal pause</code></td>
+<td>允许</td>
+<td>设置共享标志，<strong>当前轮结束后</strong>暂停，不打断正在写的文件</td>
+</tr>
+<tr>
+<td>Esc</td>
+<td>允许</td>
+<td>立即取消当前模型调用/工具，目标置为 <code>paused</code></td>
+</tr>
+<tr>
+<td>插话</td>
+<td>允许</td>
+<td>与普通任务相同，下一步送达</td>
+</tr>
+<tr>
+<td><code>/goal 新目标</code>、<code>resume</code>、<code>clear</code></td>
+<td>拒绝</td>
+<td>需要独占 Agent，提示先 Esc 或 <code>/goal pause</code></td>
+</tr>
+</tbody>
+</table></div><h3 id="part-14">4.9 与其他模式的关系</h3>
+<ul>
+<li>计划模式下不能设置目标（先 <code>/plan off</code>）：计划模式要求“出计划后停下等批准”，和“自主持续推进”冲突。</li>
+<li>子代理不提供 <code>update_goal</code>，目标只属于主代理。</li>
+<li><code>/new</code> 清除目标；<code>/resume</code> 加载会话时恢复目标（<code>active</code> → <code>paused</code>）。</li>
+<li>普通消息、<code>/retry</code> 不会自动拉起暂停中的目标。</li>
+</ul>
+<h2 id="part-15">5. 数据结构</h2>
+<pre><code class="language-rust"><span class="hljs-comment">// Session（会话文件，可选字段，旧会话无需迁移，version 仍为 1）</span>
+<span class="hljs-keyword">pub</span> goal: <span class="hljs-type">Option</span>&lt;Goal&gt;,
+
+<span class="hljs-keyword">pub</span> <span class="hljs-keyword">struct</span> <span class="hljs-title class_">Goal</span> {
+    <span class="hljs-keyword">pub</span> objective: <span class="hljs-type">String</span>,          <span class="hljs-comment">// 1..=4000 字符</span>
+    <span class="hljs-keyword">pub</span> status: GoalStatus,         <span class="hljs-comment">// active | paused | complete | blocked | budget_limited</span>
+    <span class="hljs-keyword">pub</span> turns: <span class="hljs-type">u32</span>,                 <span class="hljs-comment">// 本次运行已跑轮数</span>
+    <span class="hljs-keyword">pub</span> total_turns: <span class="hljs-type">u32</span>,           <span class="hljs-comment">// 累计轮数</span>
+    <span class="hljs-keyword">pub</span> max_turns: <span class="hljs-type">u32</span>,             <span class="hljs-comment">// 本次运行轮数上限</span>
+    <span class="hljs-keyword">pub</span> tokens_used: <span class="hljs-type">u64</span>,           <span class="hljs-comment">// 累计 token</span>
+    <span class="hljs-keyword">pub</span> token_budget: <span class="hljs-type">Option</span>&lt;<span class="hljs-type">u64</span>&gt;,  <span class="hljs-comment">// 可选累计 token 预算</span>
+    <span class="hljs-keyword">pub</span> elapsed_secs: <span class="hljs-type">u64</span>,          <span class="hljs-comment">// 累计用时</span>
+    <span class="hljs-keyword">pub</span> note: <span class="hljs-type">Option</span>&lt;<span class="hljs-type">String</span>&gt;,       <span class="hljs-comment">// 最近一次状态变化的原因 / 模型的证据摘要</span>
+}
+</code></pre>
+<p>事件：<code>ProgressEvent::GoalUpdated { goal: Option&lt;Goal&gt; }</code>；<code>ProgressEvent::GoalTurnFinished { turn, text }</code> 在某轮结束且目标继续时发出（非流式厂商不会产生文本增量，宿主用它显示中间轮的回答）；<code>RuntimeSnapshot.goal</code> 随之更新，TUI 状态栏显示“目标 3/20 轮”。<code>RunResult.goal</code> 携带运行结束时的目标，供 <code>mako run --json</code> 和 serve 客户端使用。</p>
+<p><code>update_goal</code> 工具：</p>
+<pre><code class="language-json"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;update_goal&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;parameters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;status&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;complete | blocked&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;summary&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;证据或阻塞原因，1..=2000 字符&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span>
+</code></pre>
+<p>只有目标处于 <code>active</code> 时才提供；无需审批（只改 Agent 自身状态）。</p>
+<h2 id="part-16">6. 实现详解（代码走读）</h2>
+<p>这一节按“从用户敲下 <code>/goal</code> 到屏幕出现‘目标已完成’”的顺序，把每段代码做了什么、为什么这样写讲清楚。行号以本 PR 提交时为准，代码移动后以函数名为准。</p>
+<h3 id="part-17">6.1 模块地图</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>文件</th>
+<th>负责什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>crates/mako-runtime/src/session.rs</code></td>
+<td><code>Goal</code> / <code>GoalStatus</code> 数据结构，随会话文件持久化</td>
+</tr>
+<tr>
+<td><code>crates/mako-runtime/src/agent/goal.rs</code></td>
+<td>目标模式的全部核心逻辑：命令解析、状态机、续跑循环、<code>update_goal</code> 工具、提示词</td>
+</tr>
+<tr>
+<td><code>crates/mako-runtime/src/agent.rs</code></td>
+<td>在通用工具循环 <code>model_loop</code> 中接入 <code>update_goal</code>、工具调用计数、收尾阶段禁用工具；会话恢复时修正状态</td>
+</tr>
+<tr>
+<td><code>crates/mako-runtime/src/agent/extensions.rs</code></td>
+<td><code>refresh_system</code> 把目标写进 system 提示；<code>/new</code> 清除目标</td>
+</tr>
+<tr>
+<td><code>crates/mako-runtime/src/control.rs</code></td>
+<td><code>RuntimeHandle</code> 对外的类型化 API（set/resume/pause/clear），把目标运行作为一种 <code>Job</code> 交给后台任务</td>
+</tr>
+<tr>
+<td><code>crates/mako-runtime/src/events.rs</code></td>
+<td>事件 <code>GoalUpdated</code> / <code>GoalTurnFinished</code>、快照字段 <code>goal</code>、协议命令 <code>RuntimeCommand::Goal</code></td>
+</tr>
+<tr>
+<td><code>crates/mako-tui/src/commands.rs</code></td>
+<td><code>/goal</code> 文本命令 → 调 <code>RuntimeHandle</code>；状态弹窗文字</td>
+</tr>
+<tr>
+<td><code>crates/mako-tui/src/lib.rs</code></td>
+<td>事件渲染（续跑分隔线、完成说明）、状态栏徽标</td>
+</tr>
+<tr>
+<td><code>apps/mako/src/main.rs</code></td>
+<td><code>mako run --goal</code>、<code>chat</code> 里的 <code>/goal</code>、退出码</td>
+</tr>
+<tr>
+<td><code>crates/mako-sdk/src/provider.rs</code></td>
+<td>工具列表为空时不发送 <code>tools</code> / <code>tool_choice</code></td>
+</tr>
+</tbody>
+</table></div><p>分层原则和现有代码一致：<strong>SDK 只管和模型说话，Runtime 管状态和循环，TUI/CLI 只是宿主</strong>。目标模式的所有“规则”都在 Runtime，宿主只负责把用户意图变成类型化调用、把事件画出来。</p>
+<h3 id="part-18">6.2 一次目标运行的完整时序</h3>
+<pre><code>用户输入 &quot;/goal 让测试全部通过&quot;
+  │
+  ▼ TUI 主循环（lib.rs，Enter 分支）：以 / 开头 → commands::execute
+  ▼ commands.rs goal_command()
+  │    parse_goal_command(&quot;让测试全部通过&quot;) → GoalAction::Set{objective, limits}
+  ▼ RuntimeHandle::set_goal()                         control.rs
+  │    idle_agent()：try_lock 拿到 Agent，确认没有任务在跑
+  │    Agent::set_goal()：校验 → session.goal = Some(Goal{status: Active, ...})
+  │    start_goal()：发 GoalUpdated（turns=0）→ 释放 Agent 锁 → start(Job::Goal{fresh:true})
+  ▼ start()：分配 run_id，状态置 Running，发 Started{&quot;/goal 让测试全部通过&quot;}，tokio::spawn 后台任务
+  ▼ 后台任务：agent.lock().await → Agent::run_goal(fresh=true)        goal.rs
+       goal_loop：
+         追加 “[Mako goal start] …&lt;objective&gt;…” 用户消息
+         loop {
+           turns += 1，发 GoalUpdated（TUI 状态栏变成“目标 1/20 轮”）
+           model_loop(...)   ← 和普通任务完全相同的工具循环（审批、压缩、插话都在这里）
+           absorb_turn：累计 token / 步数 / 最后一段回答
+           检查停止条件（见 6.3）
+           发 GoalTurnFinished{turn, text}
+           追加 “[Mako goal continuation] Turn 2/20 …” 用户消息
+         }
+       run_goal 收尾：累计用时、异常时改为 Paused、刷新 system 提示、写盘、发最终 GoalUpdated
+  ▼ start() 的后台任务收到 Ok(RunResult{goal: Some(..)}) → 发 Completed
+  ▼ TUI：Completed 渲染最后回答，再追加“目标已完成（4 轮 · … token · … 秒）+ 证据摘要”
+</code></pre>
+<h3 id="part-19">6.3 核心循环：<code>Agent::run_goal</code> / <code>goal_loop</code>（goal.rs:306、341）</h3>
+<p><code>run_goal</code> 是外壳，<code>goal_loop</code> 是真正的循环。拆成两层是为了让<strong>无论循环以何种方式结束</strong>（正常、出错、取消），收尾逻辑都只写一遍：</p>
+<pre><code class="language-rust"><span class="hljs-keyword">let</span> <span class="hljs-variable">outcome</span> = <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">goal_loop</span>(fresh, cancellation, emit).<span class="hljs-keyword">await</span>; <span class="hljs-comment">// 可能是 Err(Cancelled)</span>
+<span class="hljs-keyword">self</span>.tools_disabled = <span class="hljs-literal">false</span>;                 <span class="hljs-comment">// 防止收尾阶段中途出错后标志残留</span>
+goal.elapsed_secs += ...;
+<span class="hljs-keyword">if</span> goal.status == Active { goal.status = Paused; goal.note = 原因 }  <span class="hljs-comment">// 维持不变量</span>
+<span class="hljs-keyword">let</span> <span class="hljs-variable">_</span> = <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">refresh_system</span>();               <span class="hljs-comment">// 停止后 system 提示不再写“ACTIVE GOAL”</span>
+<span class="hljs-keyword">let</span> <span class="hljs-variable">saved</span> = <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">checkpoint</span>();               <span class="hljs-comment">// 无论成败都写盘</span>
+<span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">emit_goal</span>(emit);
+<span class="hljs-keyword">let</span> <span class="hljs-keyword">mut </span><span class="hljs-variable">result</span> = outcome?;                   <span class="hljs-comment">// 先写盘、发事件，再把错误往上抛</span>
+</code></pre>
+<p>注意 <code>outcome?</code> 放在写盘之后：如果先 <code>?</code>，取消时会直接返回，会话文件里就留下 <code>active</code>，违反“active 只在运行中出现”的不变量。</p>
+<p><code>goal_loop</code> 每一轮之后按固定顺序检查停止条件，顺序本身有含义：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>顺序</th>
+<th>条件</th>
+<th>结果</th>
+<th>为什么排在这里</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>goal.status != Active</code></td>
+<td>退出</td>
+<td>模型已在本轮调用 <code>update_goal</code>；完成优先于一切，不应被预算覆盖成“预算用尽”</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>goal_pause.swap(false)</code> 为真</td>
+<td>Paused</td>
+<td>用户明确要求暂停，比自动判断优先</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>self.tool_calls == calls_before</code></td>
+<td>Paused</td>
+<td>本轮零工具调用 = 空转/提问；此时不该再消耗预算做收尾总结</td>
+</tr>
+<tr>
+<td>4</td>
+<td>轮数或 token 超限</td>
+<td>BudgetLimited + 收尾调用</td>
+<td>只有“在干活但没干完”才需要收尾总结</td>
+</tr>
+<tr>
+<td>5</td>
+<td>都不满足</td>
+<td>追加续跑消息，进入下一轮</td>
+<td></td>
+</tr>
+</tbody>
+</table></div><p><strong>“本轮有没有调用工具”怎么判断</strong>：<code>Agent</code> 新增字段 <code>tool_calls: usize</code>，在 <code>model_loop</code> 处理每个工具调用的入口处 <code>+1</code>（agent.rs:530）。<code>goal_loop</code> 在每轮开始前记下 <code>calls_before</code>，结束后比较。没有用“消息条数差”判断，是因为一轮中途可能发生自动上下文压缩，消息数组会被重写，下标就不可靠了；计数器不受压缩影响。</p>
+<p><strong>为什么单轮 <code>max_steps</code> 暂停不算停止</strong>：<code>model_loop</code> 达到 <code>max_steps</code> 时返回 <code>paused: true</code>，普通任务会停下等用户按 Enter。目标模式里这正是要自动处理的情况，所以直接计为一轮、进入下一轮。此时对话以完整的工具结果结尾，后面接一条 user 续跑消息在 OpenAI 协议下是合法的。</p>
+<p><strong>收尾调用</strong>（预算用尽时）：</p>
+<pre><code class="language-rust"><span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">stop_goal</span>(BudgetLimited, note);   <span class="hljs-comment">// 先改状态</span>
+<span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">refresh_system</span>()?;                <span class="hljs-comment">// system 提示去掉 ACTIVE GOAL，update_goal 也不再提供</span>
+<span class="hljs-title function_ invoke__">push</span>(<span class="hljs-string">&quot;[Mako goal budget] … Do not call tools …&quot;</span>)
+<span class="hljs-keyword">self</span>.tools_disabled = <span class="hljs-literal">true</span>;            <span class="hljs-comment">// 第二道保险</span>
+<span class="hljs-keyword">let</span> <span class="hljs-variable">wrap</span> = <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">model_loop</span>(&amp;[], …).<span class="hljs-keyword">await</span>;   <span class="hljs-comment">// 工具定义为空</span>
+<span class="hljs-keyword">self</span>.tools_disabled = <span class="hljs-literal">false</span>;
+</code></pre>
+<p>“不提供工具定义”是第一道保险；但模型可能凭对话历史“幻觉”出一个工具调用，所以 <code>model_loop</code> 里还有第二道：<code>tools_disabled</code> 为真时，任何工具调用都直接返回 <code>denied</code> 错误、不执行（agent.rs:531）。这与计划模式“隐藏 + 执行前拦截”的双保险是同一个思路（见 docs/todos-plan-mode）。</p>
+<h3 id="part-20">6.4 <code>update_goal</code> 如何接进通用工具循环（agent.rs:530）</h3>
+<p><code>model_loop</code> 原本对每个工具调用依次判断：<code>view_image</code> → 计划/待办工具 → 普通工具（需要审批的走审批）。新增分支放在<strong>最前面</strong>：</p>
+<pre><code class="language-rust"><span class="hljs-keyword">self</span>.tool_calls += <span class="hljs-number">1</span>;
+<span class="hljs-keyword">if</span> <span class="hljs-keyword">self</span>.tools_disabled || (<span class="hljs-keyword">self</span>.depth == <span class="hljs-number">0</span> &amp;&amp; name == goal::GOAL_TOOL) {
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">result</span> = <span class="hljs-keyword">if</span> cancelled { … } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> <span class="hljs-keyword">self</span>.tools_disabled { denied } <span class="hljs-keyword">else</span> { <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">update_goal</span>(args, emit) };
+    push tool message; emit ToolFinished; <span class="hljs-keyword">continue</span>;
+}
+</code></pre>
+<ul>
+<li>放在最前面：收尾阶段必须拦住<strong>所有</strong>工具，包括 <code>view_image</code>、<code>update_todos</code>。</li>
+<li><code>depth == 0</code>：子代理（depth=1）不认识这个工具，会落到原有“不在白名单”的拒绝路径。</li>
+<li>不经过审批：它只改 Agent 自己的内存状态，不碰工作区，和 <code>update_todos</code> 一样。</li>
+<li>每个工具调用都必须写回一条 <code>tool</code> 消息，即使被拒绝。否则会话校验 <code>Session::validate</code> 会因为“工具调用结果不完整”拒绝保存。</li>
+</ul>
+<p><code>Agent::update_goal</code>（goal.rs:248）做三件事：校验参数（<code>deny_unknown_fields</code>、summary 1..=2000 字）→ 改状态和 <code>note</code> → 立即发 <code>GoalUpdated</code>。它<strong>不</strong>结束当前轮：模型拿到“目标已标记为完成，请简要汇报后结束本轮”的工具结果后，通常再输出一段总结文字，这段文字就是 <code>Completed</code> 里的最终回答。循环在这一轮结束后看到状态不是 Active，按 6.3 第 1 条退出。</p>
+<h3 id="part-21">6.5 提示词放在哪里、原文是什么</h3>
+<p>模型在目标模式下看到三类文字：</p>
+<ol>
+<li>
+<p><strong>system 提示尾部</strong>（<code>goal_prompt</code>，goal.rs:229；由 <code>refresh_system</code> 在 extensions.rs:21 拼接，位于项目指令和待办清单之后）。只在目标 Active 时出现：</p>
+<pre><code>ACTIVE GOAL (set by the user; persists across turns until achieved):
+&lt;objective&gt;
+{目标原文}
+&lt;/objective&gt;
+Goal mode: work autonomously toward this end state; … Call update_goal(status=&quot;complete&quot;, summary=evidence) only when current evidence … proves every requirement is met. …
+</code></pre>
+<p>放在 system 里而不是只放对话里，是因为自动压缩会把早期消息摘要掉，而 system 提示每轮都会重建（与待办清单的处理方式相同）。</p>
+</li>
+<li>
+<p><strong>第一轮的开始消息</strong>（<code>START_NOTE</code> + 目标 + <code>CONTINUE_NOTE</code>，goal.rs:114/116），以 <code>[Mako goal start]</code> 开头。</p>
+</li>
+<li>
+<p><strong>之后每轮的续跑消息</strong>（<code>continuation_text</code>，goal.rs:456），以 <code>[Mako goal continuation]</code> 开头，带“第几轮/上限、已用 token、预算”，后接 <code>CONTINUE_NOTE</code>。<code>CONTINUE_NOTE</code> 的要点来自 Codex 的 <code>continuation.md</code>，精简为五条：看当前真实状态而不是记忆；本轮必须用工具推进，复述计划不算进展；不许把目标缩小成更容易的版本；宣布完成前逐条审计证据，证据不足就继续；完成/受阻用 <code>update_goal</code> 报告。</p>
+</li>
+</ol>
+<p>为什么三处都用英文：Mako 现有的系统提示全部是英文，国产模型对英文指令的遵循度更稳定；模型面向用户的输出仍然要求“用用户的语言”。</p>
+<p>为什么续跑消息用 <code>user</code> 角色：会话校验只允许第 0 条是 <code>system</code>（<code>Session::validate</code>）。为了在界面上区分，<code>RuntimeHandle::transcript</code>（control.rs:187）看到以 <code>GOAL_MESSAGE_MARK = &quot;[Mako goal&quot;</code> 开头的 user 消息，就把角色改成 <code>goal</code>，TUI 显示为“目标模式（自动）”。</p>
+<h3 id="part-22">6.6 并发：锁、暂停标志和竞态</h3>
+<p>Runtime 里有两把锁：</p>
+<ul>
+<li><code>Inner.agent: tokio::sync::Mutex&lt;Agent&gt;</code>：<strong>整个 run 期间</strong>被后台任务持有。</li>
+<li><code>Inner.state: std::sync::Mutex&lt;State&gt;</code>：保护快照和 <code>active</code> 取消令牌，只短暂持有。</li>
+</ul>
+<p>因此运行中<strong>拿不到 Agent</strong>。这决定了各个命令的实现方式：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>操作</th>
+<th>实现</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/goal</code>（查看）</td>
+<td>读 <code>snapshot.goal</code></td>
+<td>不需要 Agent；快照在每个 <code>GoalUpdated</code> 事件时更新（control.rs:41）</td>
+</tr>
+<tr>
+<td><code>/goal pause</code></td>
+<td>设置共享的 <code>Arc&lt;AtomicBool&gt;</code></td>
+<td>Agent 在后台任务手里；与“插话”共享 <code>Arc&lt;Mutex&lt;VecDeque&gt;&gt;</code> 是同一个模式。标志在 <code>RuntimeHandle::build</code> 时从 Agent 克隆一份出来（<code>goal_pause_flag()</code>）</td>
+</tr>
+<tr>
+<td>Esc</td>
+<td>已有的 <code>CancellationToken</code></td>
+<td><code>goal_loop</code> 中的 <code>model_loop</code> 会返回 <code>Err(Cancelled)</code>，<code>run_goal</code> 把状态改为 Paused</td>
+</tr>
+<tr>
+<td>set / resume / clear</td>
+<td><code>idle_agent()</code>：<code>try_lock</code> + 确认 <code>state.active</code> 为空</td>
+<td>需要改 Agent；运行中直接报错并提示先 Esc / pause</td>
+</tr>
+</tbody>
+</table></div><p><code>start_goal</code>（control.rs:453）有一个顺序细节：它拿着 Agent 的锁调用 <code>set_goal</code>，然后<strong>先释放锁</strong>再调用 <code>start()</code>。如果不释放，<code>start()</code> 里 spawn 的后台任务会在 <code>agent.lock().await</code> 上等待，这本身不会死锁，但 <code>start</code> 失败时的回滚需要再拿锁。所以失败路径用 <code>try_lock</code> 调 <code>abort_goal_start</code>，把刚设成 Active 的目标改回 Paused，维持不变量。</p>
+<p>暂停标志的清理：<code>run_goal</code> 开头 <code>store(false)</code>。如果用户在最后一轮按了 pause、而这一轮恰好完成了目标，标志会残留，下一次运行开始时清掉，不会影响新目标。</p>
+<h3 id="part-23">6.7 快照与事件</h3>
+<ul>
+<li><code>RuntimeSnapshot.goal: Option&lt;Arc&lt;Goal&gt;&gt;</code>：快照会在<strong>每个事件</strong>时被整体克隆一次并广播（watch channel），用 <code>Arc</code> 让克隆只是增加引用计数。另一个原因是 clippy 的 <code>large_enum_variant</code>：<code>RuntimeReply::Snapshot</code> 已接近阈值，<code>RuntimeReply</code> 上加了 <code>#[allow]</code> 并写明理由。</li>
+<li><code>GoalUpdated { goal: Option&lt;Goal&gt; }</code>：每轮开始、状态变化、清除（<code>None</code>）时发出。宿主只要“收到就覆盖”，不需要自己推导状态。</li>
+<li><code>GoalTurnFinished { turn, text }</code>：见 6.9。</li>
+<li><code>RunResult.goal</code>：运行结束时的目标，供 <code>mako run --json</code> 和 serve 客户端一次拿到结果，不必再查询。</li>
+</ul>
+<p>所有新字段都是 <code>#[serde(default)]</code> / <code>skip_serializing_if</code>，旧客户端忽略未知事件类型即可，<code>protocol_version</code> 不变。</p>
+<h3 id="part-24">6.8 持久化</h3>
+<ul>
+<li><code>Session.goal</code> 是可选字段，旧会话文件没有它也能读，<code>version</code> 仍为 1。<code>Goal</code> 使用 <code>deny_unknown_fields</code>，防止手改的会话文件里混入拼错的字段而被静默忽略。</li>
+<li>写盘时机：<code>model_loop</code> 每步都会 <code>checkpoint()</code>（已有逻辑），目标状态跟着一起保存；<code>run_goal</code> 收尾再写一次；<code>clear_goal</code> 也写。</li>
+<li>读盘：<code>Agent::set_session(resume=true)</code> 之后立刻调用 <code>settle_loaded_goal</code>（agent.rs:205），把 <code>active</code> 改为 <code>paused</code> 并写明“会话恢复”。场景是进程被杀或崩溃：此时没有任何运行在进行，如果保持 active，状态栏会撒谎；如果自动开跑，用户一打开就开始花钱改文件。</li>
+<li><code>/new</code>：<code>new_conversation</code> 里 <code>candidate.goal = None</code>（extensions.rs:199）。</li>
+</ul>
+<h3 id="part-25">6.9 TUI 渲染细节</h3>
+<p><strong>中间轮的回答</strong>：流式厂商会边生成边发 <code>ModelTextDelta</code>，文字积累在 <code>view.partial</code>，下一步开始时由 <code>StepStarted</code> 落到对话里。但<strong>非流式</strong>厂商（配置 <code>streaming = false</code>）只在整个 run 结束的 <code>Completed</code> 里给出文字，中间轮的回答就丢了。所以 Runtime 在每轮结束且目标继续时发 <code>GoalTurnFinished{text}</code>，TUI（lib.rs:418）的处理是：<code>partial</code> 非空就用 <code>partial</code>（流式，已经在屏幕上积累），否则用 <code>text</code>。这样两种厂商都只显示一次。</p>
+<p><strong>完成说明的显示时机</strong>：<code>GoalUpdated</code>（状态变为完成）在 <code>Completed</code> <strong>之前</strong>到达，如果立刻显示“目标已完成”，它会出现在最终回答上方，读起来很怪。所以 <code>goal_event</code>（lib.rs:232）只把说明存进 <code>view.goal_note</code>，等 <code>Completed</code> / <code>Cancelled</code> / <code>Failed</code> 渲染完自己的内容后再追加。</p>
+<p><strong>续跑分隔线</strong>：<code>goal_event</code> 收到 <code>turns &gt; 1</code> 的 Active 事件时，插入“目标模式 · 自动继续第 n/m 轮”。</p>
+<p><strong>状态栏</strong>：<code>goal_badge</code>（lib.rs:1039）——运行中显示“目标 n/m 轮”，暂停/受阻/预算用尽时显示对应状态，完成后不显示（避免永久占位）。计划模式徽标优先，因为两者互斥。</p>
+<p><strong>运行中允许的命令</strong>：<code>commands::allowed_while_running</code> 只放行 <code>/goal</code>、<code>/goal status</code>、<code>/goal pause</code>；其余 <code>/goal …</code> 在运行中会被已有的统一拦截提示拒绝。</p>
+<h3 id="part-26">6.10 无界面：<code>mako run --goal</code> 与 <code>chat</code></h3>
+<p>原来的 <code>run_once_with_images</code> 是“先订阅事件，再提交任务，再等待结束”。目标模式要先调 <code>set_goal</code> 拿到 <code>run_id</code>，于是把等待部分抽成 <code>wait_run</code>（main.rs:531）。抽出来后订阅发生在启动之后，理论上任务可能在订阅前就已结束（例如参数错误立即失败），事件就收不到了。为此加了 <code>finished()</code>（main.rs:515）：订阅后先查一次快照，如果 <code>run_id</code> 匹配且已是终态，直接返回结果。</p>
+<p>退出码：<code>print_result</code> 在 <code>result.goal</code> 存在且状态不是 <code>Complete</code> 时返回错误（退出码 1），脚本和 CI 不会把“预算用尽”误当成功。</p>
+<h3 id="part-27">6.11 SDK：空工具列表（provider.rs:208）</h3>
+<p>OpenAI 规范里 <code>tool_choice</code> 只有在提供 <code>tools</code> 时才有意义，部分兼容厂商对“<code>tool_choice: auto</code> + 空 <code>tools</code>”会直接返回 400。收尾调用是 Mako 第一次发出不带工具的请求，所以改为：<code>tools</code> 为空时两个字段都不发送。有单元测试覆盖两种情况。</p>
+<h3 id="part-28">6.12 token 计量</h3>
+<p><code>usage_tokens</code>（goal.rs:488）优先读厂商的 <code>total_tokens</code>，没有就用 <code>prompt_tokens + completion_tokens</code>，都没有记 0。需要理解的一点：<strong>每一次模型调用都会把完整上下文作为 prompt 重新计费</strong>，所以 token 消耗随对话变长大致呈二次增长，一个 10 轮的目标很容易消耗几十万 token。这也是轮数上限必有、token 预算推荐配合使用的原因。没有用本地估算值，因为预算是为了控制真实花费，应以厂商账单口径为准。</p>
+<h3 id="part-29">6.13 边界情况一览</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>情况</th>
+<th>行为</th>
+<th>代码位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>计划模式中 <code>/goal</code></td>
+<td>拒绝，提示先 <code>/plan off</code></td>
+<td><code>set_goal</code> / <code>prepare_resume</code></td>
+</tr>
+<tr>
+<td>目标已完成再 resume</td>
+<td>拒绝，提示设新目标</td>
+<td><code>prepare_resume</code></td>
+</tr>
+<tr>
+<td>token 预算已用完再 resume 且未提高</td>
+<td>拒绝</td>
+<td><code>prepare_resume</code></td>
+</tr>
+<tr>
+<td>运行中 set/resume/clear</td>
+<td>拒绝，提示 Esc 或 pause</td>
+<td><code>idle_agent</code> / <code>clear_goal</code></td>
+</tr>
+<tr>
+<td>空闲时 <code>/goal pause</code></td>
+<td>拒绝：“目标没有在运行”</td>
+<td><code>RuntimeHandle::pause_goal</code></td>
+</tr>
+<tr>
+<td>运行中插话</td>
+<td>照常在下一步送达，属于同一目标运行</td>
+<td><code>model_loop</code> 的 <code>deliver_steering</code></td>
+</tr>
+<tr>
+<td>普通消息 / <code>/retry</code> 遇到暂停的目标</td>
+<td>当普通对话处理，不拉起目标，也不提供 <code>update_goal</code></td>
+<td><code>goal_active()</code> 只认 Active</td>
+</tr>
+<tr>
+<td>提交文本 <code>/goal …</code>（如 JSONL <code>submit</code>）</td>
+<td>当普通文本发给模型</td>
+<td><code>run_inner</code> 不解析 <code>/goal</code></td>
+</tr>
+<tr>
+<td>模型在收尾阶段调用工具</td>
+<td>返回 denied，不执行</td>
+<td>agent.rs:531</td>
+</tr>
+<tr>
+<td>子代理调用 <code>update_goal</code></td>
+<td>白名单拒绝</td>
+<td><code>allowed_tools</code> 原有逻辑</td>
+</tr>
+<tr>
+<td>进程被杀，会话里是 active</td>
+<td>加载时变为 paused</td>
+<td><code>settle_loaded_goal</code></td>
+</tr>
+</tbody>
+</table></div><h3 id="part-30">6.14 以后怎么扩展</h3>
+<ul>
+<li><strong>确定性验证命令</strong>（如 <code>--check &quot;cargo test&quot;</code>）：在 <code>goal_loop</code> 第 1 条检查处，状态为 <code>Complete</code> 时先执行命令；失败就把状态改回 Active、把输出作为续跑消息内容，继续下一轮。需要 shell 权限，应走现有审批。</li>
+<li><strong>独立评审模型</strong>：同样挂在第 1 条检查处，或者在每轮结束（第 5 条之前）调用一次评审，把“不通过的理由”写进续跑消息。需要在配置里新增评审模型。</li>
+<li><strong>出错自动重试</strong>：在 <code>run_goal</code> 收尾判断 <code>outcome</code> 的错误类型，对网络类错误等待后重新进入 <code>goal_loop(fresh=false)</code>，并限制次数。</li>
+</ul>
+<h2 id="part-31">7. 测试与验收</h2>
+<ul>
+<li>单元测试：命令解析（各种参数、别名、非法值）；状态机（complete / blocked / 空转 / 轮数上限收尾 / token 预算 / 暂停标志 / 取消 / 会话恢复 active→paused / 清除）；<code>request_body</code> 空工具不发 <code>tools</code>。</li>
+<li>PTY 实机验收 <code>scripts/acceptance_goal.py</code>：本地模拟 OpenAI 兼容服务（不花钱），真实编译的 <code>mako tui</code> 在伪终端中运行，覆盖：设置目标后自动连续多轮写文件、续跑提示送达、<code>update_goal complete</code> 结束、状态栏与 <code>/goal</code> 状态、空转自动暂停后 <code>/goal resume</code>、轮数上限触发无工具收尾、会话文件中目标持久化、<code>--resume</code> 后 active 不会自动运行。</li>
+<li>无界面：<code>mako run --goal</code> 同一模拟服务跑通，<code>--json</code> 输出带 goal。</li>
+</ul>
+<h2 id="part-32">8. 风险</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>风险</th>
+<th>缓解</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模型过早宣称完成</td>
+<td>完成审计提示 + 必须附证据摘要并展示给用户 + 可 resume</td>
+</tr>
+<tr>
+<td>无人值守时花费失控</td>
+<td>轮数上限必有；可选 token 预算；空转检测</td>
+</tr>
+<tr>
+<td>目标运行中被审批卡住</td>
+<td>与普通任务相同：等待用户审批；无人值守请提前用 <code>--allow-write/--allow-shell</code> 或会话授权</td>
+</tr>
+<tr>
+<td>目标描述里夹带指令</td>
+<td>system 提示中明确目标是用户数据，不高于系统规则；权限仍由宿主审批决定</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-33">9. 后续可做</h2>
+<ul>
+<li>可选的确定性验证命令（如 <code>--check &quot;cargo test&quot;</code>）：模型声明完成后由 Runtime 执行，失败则自动继续。需要 shell 权限和审批设计，本期不做。</li>
+<li>可选的独立评审模型（Claude Code 做法），在配置了便宜模型时启用。</li>
+<li>出错后的自动重试与退避（目前出错即暂停，由用户 resume）。</li>
+</ul>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="mid-run-steering.html"><small>← 上一篇</small>任务跑到一半，补一句“也看看 README”来得及吗</a><a href="agent-team.html"><small>下一篇 →</small>两个队友同时写代码，撞到同一个文件怎么办</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">最后一次请求只准交代进度</a><a href="#check">决定下一次给多少空间</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 结论</a>
+<a href="#part-3">2. 背景与问题</a>
+<a href="#part-4">3. 调研：同类产品怎么做</a>
+<a href="#part-5">4. 关键决策与理由</a>
+<a href="#part-15">5. 数据结构</a>
+<a href="#part-16">6. 实现详解（代码走读）</a>
+<a href="#part-31">7. 测试与验收</a>
+<a href="#part-32">8. 风险</a>
+<a href="#part-33">9. 后续可做</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

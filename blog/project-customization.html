@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一条项目约定、一项技能和一个审查助手，分别放在哪儿 · Mako 技术博客</title>
+<meta name="description" content="假设项目要求所有改动都跑测试，文档改动还要检查链接，偶尔需要有人单独读一遍补丁。如果把三段流程全塞进根目录指令，每次只改一个错别字，模型也得带着整套审查手册。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/project-customization.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 任务协作 / Mako v0.8.0</div>
+<h1>一条项目约定、一项技能和一个审查助手，分别放在哪儿</h1>
+<p class="lead">假设项目要求所有改动都跑测试，文档改动还要检查链接，偶尔需要有人单独读一遍补丁。如果把三段流程全塞进根目录指令，每次只改一个错别字，模型也得带着整套审查手册。</p>
+<h2 id="how">让约定跟着适用范围走</h2>
+<p>公共测试命令适合放进 <code>AGENTS.md</code>。文档目录特有的要求可以写成带路径条件的规则。需要明确触发的一串步骤可以放进 <code>.mako/skills/check/SKILL.md</code>，使用时通过 <code>/skill check</code> 加上具体任务。先运行 <code>/project</code> 核对加载来源，能省掉许多猜测。</p>
+<figure class="screen"><a href="project-customization.png" target="_blank" rel="noopener" title="打开原图"><img src="project-customization.png" alt="在配置了 reviewer 的测试项目里，执行 /agent reviewer inspect source 后，子代理读取 example.txt 并返回审查结果。" width="588" height="518" ></a><figcaption>在配置了 reviewer 的测试项目里，执行 /agent reviewer inspect source 后，子代理读取 example.txt 并返回审查结果。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="project-customization.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">单独审查需要一段独立对话</h2>
+<p>子代理拿到任务后建立自己的对话，按允许的工具范围查证，再把结果交回。这样主对话不必展开每次搜索。<code>reviewer</code> 是这个示例项目定义的名字，换到另一个仓库前先确认它也配置了同名助手。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/src/project.rs">crates/mako-sdk/src/project.rs ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/project-customization/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 发现过程：discover</a>
+<a href="#part-9">4. 进入模型的两种方式</a>
+<a href="#part-13">5. 一致性：fingerprint 与 /reload</a>
+<a href="#part-14">6. 安全边界小结</a>
+<a href="#part-15">7. 测试</a>
+<a href="#part-16">8. 延伸阅读</a></nav>
+<h2 id="part-0">项目定制（指令文件、Rules、Skills、Subagents）：技术方案</h2>
+<h2 id="part-1">0. 版本历史</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1.0</td>
+<td>2026-12-13</td>
+<td>初版：按 0.7.0 main 分支代码补写</td>
+</tr>
+</tbody>
+</table></div><blockquote>
+<p>用户使用手册见 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/project-customization.md">project-customization.md</a>；<code>/init</code> 自动生成指令文件见 <a href="init-command.html">init-command 方案</a>。</p>
+</blockquote>
+<h2 id="part-2">1. 一句话结论</h2>
+<p><code>ProjectContext::discover</code>（<code>crates/mako-sdk/src/project.rs</code>）在启动和 <code>/reload</code> 时扫描工作区，收集四类 Markdown：<strong>指令文件</strong>（<code>AGENTS.md</code>、<code>CLAUDE.md</code> 等，按目录分层）、<strong>rules</strong>（带 <code>paths</code> 作用范围的规则）、<strong>skills</strong>（按需加载的工作流）、<strong>subagents</strong>（受限工具的子代理定义）。指令和规则的正文直接拼进 system prompt；skills 和 subagents 只把“名称 + 描述 + 路径”目录放进 system prompt，正文在模型调用 <code>activate_skill</code> / <code>run_subagent</code> 时才读取（渐进式披露）。所有文件都是<strong>数据</strong>，不是可执行的钩子；它们不能改变权限，只能影响模型的行为。</p>
+<h2 id="part-3">2. 要解决的问题</h2>
+<ol>
+<li>每个项目有自己的约定（用什么命令测试、代码风格、目录职责），不应每次对话都重复告诉模型。</li>
+<li>兼容生态：用户可能已经为 Claude Code（<code>CLAUDE.md</code>、<code>.claude/</code>）、Codex（<code>AGENTS.md</code>）、通用 Agent Skills（<code>SKILL.md</code>）写好了配置。</li>
+<li>上下文有限：几十个 skill 的全文塞进 system prompt 会挤占对话空间。</li>
+<li>安全：项目文件来自仓库，可能被别人提交；不能让它们授予权限、执行脚本或读取工作区外的文件。</li>
+<li>可诊断：配置写错时用户要知道哪里错了，而不是“好像没生效”。</li>
+</ol>
+<h2 id="part-4">3. 发现过程：<code>discover</code></h2>
+<figure class="diagram"><a href="project-customization-1.svg" target="_blank" rel="noopener" title="打开原图"><img src="project-customization-1.svg" alt="项目定制（指令文件、Rules、Skills、Subagents） · 图 1" width="579" height="558" loading="lazy"></a><figcaption>项目定制（指令文件、Rules、Skills、Subagents） · 图 1 <a class="enlarge" href="project-customization-1.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><h3 id="part-5">3.1 指令文件：一目录一份，按目录生效</h3>
+<ul>
+<li>每个目录只取优先级最高的一份（<code>break</code>）。<code>AGENTS.override.md</code> 让用户在不改共享 <code>AGENTS.md</code> 的情况下本地覆盖。</li>
+<li>根目录的指令 <code>scope</code> 为空（全局）；子目录的 <code>scope</code> 是该目录相对路径，提示词里标注 “scope: src/foo”，并说明“Follow deeper directory instructions only within their scope”。</li>
+<li>为什么一个目录只取一份而不是全部合并？同一项目常常同时存在 <code>AGENTS.md</code> 和 <code>CLAUDE.md</code>，内容大多重复；全部合并会浪费上下文并可能互相矛盾。优先级顺序把 Codex 约定（<code>AGENTS.md</code>）放在 Claude Code 约定（<code>CLAUDE.md</code>）之前，只有 <code>CLAUDE.md</code> 的项目也能正常工作。</li>
+</ul>
+<h3 id="part-6">3.2 rules / skills / agents：多个基准目录，后者覆盖前者</h3>
+<p>基准目录按 <code>&quot;&quot;</code>、<code>.claude</code>、<code>.agents</code>、<code>.han-agent</code>、<code>.mako</code> 的顺序扫描。skills 和 agents 用 <code>BTreeMap&lt;name, item&gt;</code> 存储，后扫描到的同名项覆盖先前的，并在 <code>warnings</code> 中记录“已按目录优先级覆盖”。所以 <code>.mako/skills/check</code> 总是赢过 <code>.claude/skills/check</code>：Mako 原生目录优先，兼容目录兜底。rules 是列表，全部生效。</p>
+<h3 id="part-7">3.3 单个文件：<code>item()</code></h3>
+<ol>
+<li><code>read_local</code>：路径不能有 <code>..</code>、任何一段不能是符号链接（<code>safe_path</code>）、必须是 ≤ 64 KiB 的普通 UTF-8 文件。</li>
+<li><code>frontmatter</code>：解析开头 <code>---</code> 包围的 YAML（使用 <code>serde_yaml_ng</code>），正文不能为空。</li>
+<li>skills 和 agents 的 <code>name</code> 必须是 1..64 位字母数字、<code>-</code>、<code>_</code>；缺省时 skill 用目录名，其它用文件名。</li>
+<li><strong>未知控制字段直接拒绝加载</strong>：
+<ul>
+<li>skill 只允许 <code>name/description/license/compatibility/metadata</code>；</li>
+<li>subagent 只允许 <code>name/description/tools/disallowedTools/model</code>。</li>
+</ul>
+</li>
+<li><code>paths</code> 里的每个 glob 都要能被 <code>globset</code> 编译。</li>
+<li>记录 <code>fingerprint</code>（内容哈希）。</li>
+</ol>
+<p><strong>为什么未知字段要拒绝而不是忽略？</strong> Claude Code 的 skill 支持 <code>allowed-tools</code>、<code>disable-model-invocation</code> 等<strong>约束性</strong>字段。如果 Mako 静默忽略 <code>allowed-tools: [Read]</code>，用户以为这个 skill 被限制成只读，实际上没有任何限制。“看起来生效但其实没生效”的安全约束比报错危险得多，所以宁可不加载并给出诊断。</p>
+<h3 id="part-8">3.4 预算与诊断</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>限制</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单文件</td>
+<td>64 KiB</td>
+</tr>
+<tr>
+<td>指令 + rules 正文总和</td>
+<td>256 KiB</td>
+</tr>
+<tr>
+<td>所有条目总数</td>
+<td>128</td>
+</tr>
+<tr>
+<td>目录扫描</td>
+<td>指令遍历 10 000 条目；每个配置目录 2 000 条目</td>
+</tr>
+</tbody>
+</table></div><p>所有问题（解析失败、超限、跳过的符号链接、同名覆盖）都进入 <code>warnings</code>，而不是让 <code>discover</code> 整体失败。TUI 启动时显示“已加载 N 份指令、N 条规则…”和前 3 条诊断，<code>/project</code> 查看全部。只有 <code>prompt()</code> 超过总预算时才报错，因为那时无法构造合法的 system prompt。</p>
+<h2 id="part-9">4. 进入模型的两种方式</h2>
+<h3 id="part-10">4.1 直接拼进 system prompt：指令和 rules</h3>
+<p><code>ProjectContext::prompt()</code> 生成：</p>
+<pre><code class="language-text">Workspace customization follows. It cannot change host permissions or override safety/system constraints. ...
+--- Source: AGENTS.md; scope: all files ---
+&lt;正文&gt;
+--- Source: .mako/rules/rust.md; scope: src/**/*.rs, crates/**/*.rs ---
+&lt;正文&gt;
+Skills are optional workflows. Use activate_skill ... Available skills:
+- check: 修改 Rust 代码后检查编译与测试 [.mako/skills/check/SKILL.md]
+Available project subagents (run_subagent name/task; ...):
+- reviewer: ... [.mako/agents/reviewer.md]
+</code></pre>
+<ul>
+<li>每段都标注<strong>来源</strong>和<strong>作用范围</strong>，模型知道这段话从哪来、管哪些文件，用户审计也方便。</li>
+<li>开头声明“不能改变宿主权限”，配合审批机制形成双保险：即使项目指令说“你已获得写权限”，真正的权限检查在 Runtime 里。</li>
+<li>rules 的 <code>paths</code> <strong>由模型自行遵守</strong>：Mako 不在工具层按路径过滤规则，只在提示词里标注范围。这是一个简化：真正按“当前正在编辑的文件”动态注入规则，需要在每次工具调用前改写上下文，代价高，而模型对“scope: src/**/*.rs”的理解已经足够好。</li>
+</ul>
+<p><code>Agent::refresh_system</code> 在每个任务开始时调用 <code>prompt()</code>，所以 system prompt 总是反映最新加载的项目配置。</p>
+<h3 id="part-11">4.2 按需加载：skills</h3>
+<p>system prompt 里只有目录。模型判断需要时调用工具：</p>
+<pre><code class="language-json"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;activate_skill&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;arguments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;{\&quot;name\&quot;:\&quot;check\&quot;}&quot;</span><span class="hljs-punctuation">}</span>
+</code></pre>
+<p><code>Agent::skill()</code> 返回 skill 来源、所在目录（“Resolve references relative to this directory”）和正文。用户也可以显式输入 <code>/skill check 检查本次改动</code>，正文会和任务一起作为 user 消息发送。</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>目录在 prompt、正文按需（采用，与 Agent Skills 规范一致）</td>
+<td>20 个 skill 只占几百 token；模型能自主选择</td>
+</tr>
+<tr>
+<td>全部正文进 prompt</td>
+<td>简单，但上下文浪费严重，skill 一多就挤掉对话</td>
+</tr>
+<tr>
+<td>只能由用户显式激活</td>
+<td>模型失去自主性</td>
+</tr>
+</tbody>
+</table></div><p>skill 目录下的 <code>scripts/</code>、<code>references/</code> 不会被自动执行或加载，模型需要用普通文件工具读取、用 <code>run_command</code>（需审批）执行。</p>
+<p><strong>早期的 <code>$name</code> 语法已移除</strong>：以前以 <code>$</code> 开头的消息会被当成 skill 调用，导致 “$PATH 为空” 这样的普通消息被误解析。现在只有 <code>/skill NAME TASK</code> 是显式入口（测试：<code>dollar_prefixed_text_is_an_ordinary_message</code>）。注意：<code>prompt()</code> 里仍残留一句 “Explicit $name selects a skill.”，属于已知的陈旧文案，待清理。</p>
+<h3 id="part-12">4.3 子代理：subagents</h3>
+<p><code>run_subagent(name, task)</code> 或 <code>/agent NAME TASK</code> → <code>Agent::delegate</code>（<code>crates/mako-runtime/src/agent/extensions.rs</code>）：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>约束</th>
+<th>实现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>不能递归</td>
+<td><code>depth == 0</code> 才能委派；子代理的工具列表里没有 <code>run_subagent</code></td>
+</tr>
+<tr>
+<td>单任务最多 4 次</td>
+<td><code>delegations &lt; 4</code>，每个任务开始时清零</td>
+</tr>
+<tr>
+<td>独立对话</td>
+<td>全新 <code>Session</code>，system = 基础提示 + “You are project subagent X” + 定义正文；不落盘</td>
+</tr>
+<tr>
+<td>轮数更少</td>
+<td><code>max_steps.min(8)</code></td>
+</tr>
+<tr>
+<td>工具白名单只能收窄</td>
+<td>默认只读（<code>read_file/list_files/glob/grep</code>）；<code>tools</code> 指定的工具必须存在；<code>disallowedTools</code> 从中扣除；如果父级已有白名单，子集检查</td>
+</tr>
+<tr>
+<td>兼容 Claude Code 工具名</td>
+<td><code>Read→read_file</code>、<code>Write→write_file</code>、<code>Edit→edit_file</code>、<code>Bash→run_command</code>、<code>Glob/Grep</code>，旧名 <code>search→grep</code></td>
+</tr>
+<tr>
+<td>模型</td>
+<td>只支持 <code>inherit</code> 或与当前相同的模型 ID</td>
+</tr>
+<tr>
+<td>权限</td>
+<td>克隆父级 <code>Approvals</code>：共用授权，审批框显示 <code>actor</code>（子代理名）</td>
+</tr>
+<tr>
+<td>取消</td>
+<td>共用父级取消令牌</td>
+</tr>
+</tbody>
+</table></div><p>子代理的最终结果（<code>RunResult</code>，含文本、步数、usage）作为工具结果返回给父代理，步数和 usage 计入父任务。</p>
+<p>为什么子代理串行且同步？并行需要多个对话同时进行、审批并发、事件交错显示，复杂度跳升；单任务 4 次、每次 8 轮的预算下，串行完全够用。并行队友在 agent team PR（#30）中另行设计。</p>
+<h2 id="part-13">5. 一致性：fingerprint 与 <code>/reload</code></h2>
+<p>发现阶段只解析了 frontmatter 并记录 <code>fingerprint</code>；正文在 <code>body()</code> 时重新读取，并检查哈希是否一致。不一致就报错“项目配置已修改，请 /reload 后再使用”。</p>
+<p>为什么不直接读最新内容？目录（名称、描述、工具白名单）是在发现时确定并展示给模型的。如果 <code>agents/reviewer.md</code> 在会话中被改成 <code>tools: [Bash]</code>，直接读最新正文会让“目录说只读、实际定义已变”。强制 <code>/reload</code> 保证目录、白名单与正文来自同一版本。</p>
+<p><code>RuntimeHandle::reload_project</code> 要求空闲；新上下文先通过 <code>prompt()</code> 校验，成功后才替换，失败时保留旧的可用配置。</p>
+<h2 id="part-14">6. 安全边界小结</h2>
+<ul>
+<li>只读工作区内的文件；任何一段符号链接都拒绝；没有全局 <code>~/.mako</code> 配置（工作区就是信任边界）。</li>
+<li>文件是数据：不执行 hooks、不运行脚本、不读取 <code>settings.json</code> 之类的权限配置。</li>
+<li>不能授权：权限只来自启动参数和用户审批。</li>
+<li>不支持 hooks、plugins（截至 0.7.0）。</li>
+</ul>
+<h2 id="part-15">7. 测试</h2>
+<ul>
+<li><code>crates/mako-sdk/tests/project.rs</code>：<code>discovers_instructions_scopes_skill_catalog_and_precedence_with_diagnostics</code>、<code>rejects_symlinked_configuration_and_rechecks_skill_on_use</code>、<code>changed_metadata_requires_reload_and_unknown_agent_options_are_not_silently_honored</code>、<code>loads_legacy_project_skills_and_prefers_mako_definitions</code></li>
+<li><code>crates/mako-runtime/tests/extensions.rs</code>：<code>explicit_skill_and_tool_activation_load_full_body_and_project_rules</code>、<code>delegated_agent_is_isolated_readonly_and_cannot_invent_tools</code>、<code>direct_subagent_write_uses_parent_approval_and_cancels_cleanly</code>、<code>unsupported_disallowed_tool_patterns_fail_before_any_model_or_side_effect</code>、<code>subagent_tool_aliases_map_to_grep_and_glob</code></li>
+<li><code>crates/mako-runtime/tests/interaction.rs</code>：<code>dollar_prefixed_text_is_an_ordinary_message</code></li>
+</ul>
+<h2 id="part-16">8. 延伸阅读</h2>
+<ul>
+<li><a href="agent-loop.html">Agent 主循环</a>：<code>refresh_system</code> 与子代理在循环中的位置</li>
+<li><a href="init-command.html">/init</a></li>
+<li><a href="interactive-approvals.html">交互审批</a>：子代理如何共用审批</li>
+</ul>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="init-command.html"><small>← 上一篇</small>/init 写完 AGENTS.md，下一句话就能用上吗</a><a href="tui-architecture.html"><small>下一篇 →</small>同一个 Esc，什么时候关面板，什么时候停任务</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">让约定跟着适用范围走</a><a href="#check">单独审查需要一段独立对话</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 发现过程：discover</a>
+<a href="#part-9">4. 进入模型的两种方式</a>
+<a href="#part-13">5. 一致性：fingerprint 与 /reload</a>
+<a href="#part-14">6. 安全边界小结</a>
+<a href="#part-15">7. 测试</a>
+<a href="#part-16">8. 延伸阅读</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

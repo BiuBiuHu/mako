@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>同一个 Esc，什么时候关面板，什么时候停任务 · Mako 技术博客</title>
+<meta name="description" content="任务还在运行，你打开 /context 看了一眼占用，然后按 Esc。此时你最想关掉的是详情页。如果按键先传到正在运行的任务，一次普通的查看就会意外中断工作。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/tui-architecture.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 终端交互 / Mako v0.8.0</div>
+<h1>同一个 Esc，什么时候关面板，什么时候停任务</h1>
+<p class="lead">任务还在运行，你打开 <code>/context</code> 看了一眼占用，然后按 Esc。此时你最想关掉的是详情页。如果按键先传到正在运行的任务，一次普通的查看就会意外中断工作。</p>
+<h2 id="how">先问谁占着键盘</h2>
+<p>终端界面用当前交互状态来解释输入。详情页可以先处理关闭键，斜杠补全也能先收起。回到运行中的主视图，Esc 才会请求取消。审批面板里，同一个键表示拒绝眼前的操作。只有确定输入属于哪一层，界面才知道该向运行时发送什么。</p>
+<figure class="screen"><a href="tui-architecture.png" target="_blank" rel="noopener" title="打开原图"><img src="tui-architecture.png" alt="窄窗口验收中的任务输入区。底部快捷键与当前页面一起绘制，进入其他面板后操作提示会跟着切换。" width="878" height="154" ></a><figcaption>窄窗口验收中的任务输入区。底部快捷键与当前页面一起绘制，进入其他面板后操作提示会跟着切换。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="tui-architecture.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">复现按键问题，记下按键前的画面</h2>
+<p>“按 Esc 没反应”少了一半信息。先记录是否有弹窗、是否正在补全、当前任务有没有结束，再按一次键，看哪块区域消失。这样就能把输入路由问题和任务本身没响应取消分开查。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-tui/src/lib.rs">crates/mako-tui/src/lib.rs ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/tui-architecture/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 架构</a>
+<a href="#part-9">4. 渲染</a>
+<a href="#part-13">5. 命令体系</a>
+<a href="#part-14">6. 子页面与终端状态</a>
+<a href="#part-15">7. 关键设计决策</a>
+<a href="#part-16">8. 边界与已知限制</a>
+<a href="#part-17">9. 测试</a>
+<a href="#part-18">10. 延伸阅读</a></nav>
+<h2 id="part-0">TUI 架构与交互模型：技术方案</h2>
+<h2 id="part-1">0. 版本历史</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1.0</td>
+<td>2026-12-13</td>
+<td>初版：按 0.7.0 main 分支代码补写，覆盖事件循环、输入路由（交互状态）、View 状态、渲染与缓存、滚动锚点、命令体系</td>
+</tr>
+</tbody>
+</table></div><blockquote>
+<p>相关的局部方案：<a href="collapsible-tools.html">工具折叠与思考显示</a>、<a href="context-usage.html">上下文占用状态栏</a>、<a href="mid-run-steering.html">运行中插话</a>、<a href="interaction-redesign.html">交互 P0 快修</a>。早期界面迭代记录在 <code>docs/coding-workbench/</code>、<code>docs/tui-usability/</code>。</p>
+</blockquote>
+<h2 id="part-2">1. 一句话结论</h2>
+<p><code>mako-tui</code>（<code>crates/mako-tui/src/lib.rs</code>）是一个<strong>纯前端</strong>：它不执行任何工具、不读写凭证、不构造 provider，只做三件事——把 Runtime 的事件折算成屏幕上的 <code>View</code> 状态、把键盘鼠标输入路由成 <code>RuntimeHandle</code> 的调用、以每秒约 30 帧的节奏重绘。主循环是一个 <code>tokio::select!</code>，同时等待三个来源：100 ms 的定时器、Runtime 事件、终端输入。输入按“审批框 &gt; 弹窗 &gt; 主界面”的优先级路由，主界面再根据“Runtime 是否在运行”决定 Enter 是提交新任务还是插话。</p>
+<h2 id="part-3">2. 要解决的问题</h2>
+<ol>
+<li>Agent 可能运行很久，界面必须一直响应（滚动、取消、插话、回答审批）。</li>
+<li>模型流式输出非常频繁（每秒几十个片段），不能每个片段都完整重排版 Markdown。</li>
+<li>用户在阅读历史时，新内容到来不能把视线“拽走”。</li>
+<li>同一个按键在不同状态下含义不同（Esc 在弹窗中是关闭，在运行中是取消；Enter 在审批时是确认）。</li>
+<li>终端是脆弱的：raw mode、alternate screen、鼠标捕获在异常退出或切到子页面后必须恢复。</li>
+</ol>
+<h2 id="part-4">3. 架构</h2>
+<figure class="diagram"><a href="tui-architecture-1.svg" target="_blank" rel="noopener" title="打开原图"><img src="tui-architecture-1.svg" alt="TUI 架构与交互模型 · 图 1" width="1411" height="1069" loading="lazy"></a><figcaption>TUI 架构与交互模型 · 图 1 <a class="enlarge" href="tui-architecture-1.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><h3 id="part-5">3.1 主循环</h3>
+<p>位置：<code>run_configurable</code></p>
+<pre><code class="language-rust"><span class="hljs-keyword">loop</span> {
+    <span class="hljs-keyword">if</span> 距上次绘制 ≥ <span class="hljs-number">33</span>ms { terminal.<span class="hljs-title function_ invoke__">draw</span>(|f| view.<span class="hljs-title function_ invoke__">draw</span>(f, &amp;title, &amp;runtime.<span class="hljs-title function_ invoke__">snapshot</span>())) }
+    tokio::<span class="hljs-built_in">select!</span> {
+        _ = tick.<span class="hljs-title function_ invoke__">tick</span>() =&gt; {},
+        event = events.<span class="hljs-title function_ invoke__">recv</span>() =&gt; <span class="hljs-comment">/* view.event(event) 或 Lagged 恢复 */</span>,
+        event = <span class="hljs-title function_ invoke__">read_terminal_event</span>() =&gt; <span class="hljs-comment">/* 输入路由 */</span>,
+    }
+}
+runtime.<span class="hljs-title function_ invoke__">shutdown</span>().<span class="hljs-keyword">await</span>;
+</code></pre>
+<ul>
+<li><strong>绘制节流</strong>：事件可能一毫秒来好几个，每个都重绘会占满 CPU。33 ms（约 30 FPS）的最小间隔对人眼足够流畅。<code>tick</code> 保证没有事件时（等待模型首字）也会定期重绘，让“思考中”动画和计时器继续走。</li>
+<li><strong>一个输入源</strong>：<code>read_terminal_event</code> 用 <code>crossterm::event::poll(Duration::ZERO)</code> + 16 ms 睡眠轮询，而不是 <code>EventStream</code>。早期版本在多个页面各自创建 <code>EventStream</code>，切换设置页后出现“输入失效”；统一为一个非阻塞入口后问题消失（见 architecture.md）。</li>
+<li><strong>Restore 守卫</strong>：<code>struct Restore</code> 的 <code>Drop</code> 关闭括号粘贴和鼠标捕获并 <code>ratatui::restore()</code>，任何路径退出（包括 <code>?</code> 提前返回和 panic 展开）都能把终端恢复原样。</li>
+</ul>
+<h3 id="part-6">3.2 输入路由：三层交互状态</h3>
+<p>按键处理不是一个大 <code>match</code>，而是按<strong>交互层</strong>分流，上层截获时下层看不到这个按键：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>层</th>
+<th>判断条件</th>
+<th>可用按键</th>
+<th>设计理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. 审批</td>
+<td><code>runtime.snapshot().pending_approval.is_some()</code></td>
+<td>1/2/3、←→Tab、Enter 确认、Esc 拒绝、Ctrl+C 取消任务、PgUp/PgDn、Ctrl+Q</td>
+<td>审批是阻塞性的，必须最先处理；<strong>用快照判断</strong>而不是本地标志，错过事件也不会让审批框消失</td>
+</tr>
+<tr>
+<td>2. 弹窗</td>
+<td><code>view.popup.is_some()</code></td>
+<td>Esc/F1/F5 关闭、Y 确认撤销、滚动、Ctrl+C、Ctrl+Q</td>
+<td>帮助、详情、<code>/undo</code> 确认等</td>
+</tr>
+<tr>
+<td>3. 主界面</td>
+<td>其它</td>
+<td>编辑器、快捷键、Enter 提交</td>
+<td>见下</td>
+</tr>
+</tbody>
+</table></div><p>主界面中的 <strong>Enter</strong> 再按以下顺序决策（这就是“交互状态机”在代码中的落点）：</p>
+<pre><code class="language-text">输入为空 &amp;&amp; 上次暂停 &amp;&amp; 不在运行     → continue_run()（从暂停处继续）
+&quot;/model&quot; | &quot;/key&quot;                    → 打开设置页
+运行中 &amp;&amp; 斜杠命令 &amp;&amp; 不在只读白名单  → 拒绝，提示“要等当前任务结束”，草稿保留
+&quot;/new&quot; &quot;/undo&quot; &quot;/resume&quot; &quot;/tools&quot; &quot;/copy&quot; &quot;/theme&quot; &quot;/retry&quot; &quot;/image&quot; &quot;/search&quot;
+                                     → TUI 本地处理或调用对应 Runtime 方法
+运行中 &amp;&amp; 有图片附件                  → 拒绝（插话只支持文字）
+其它斜杠命令                          → commands::execute()
+运行中                               → steer(run_id, text)；若此刻任务刚结束则改为 submit
+空闲                                 → submit_with_images(text, images)
+</code></pre>
+<p>几个由 2026-12-12 交互复盘定下的规则：</p>
+<ul>
+<li><strong>Esc 的优先级</strong>：先关弹窗、再清空正在输入的斜杠命令，最后才是取消运行。取消时保留已经流出的半截回答并标注“已中断”。</li>
+<li><strong>运行中只允许只读命令</strong>（<code>commands::allowed_while_running</code>）：<code>/help /status /context /tools /theme /search /copy /image /model /key</code>，以及不带参数的 <code>/permissions</code>、<code>/mcp</code>。其它命令给出准确提示而不是排队。</li>
+<li><strong>Ctrl+Q 运行中需 2 秒内按两次</strong>（<code>quit_armed</code>），避免误触直接取消任务退出。</li>
+<li><strong>steer 与 submit 的竞态</strong>：用户按 Enter 时快照显示“运行中”，但任务可能恰好在这一刻结束，<code>steer</code> 会失败。代码在 <code>steer</code> 失败后再看一次快照，若已不在运行就改为 <code>submit</code>，用户的输入不会丢失。</li>
+</ul>
+<blockquote>
+<p>现状说明：斜杠命令仍以字符串形式在 TUI（<code>commands.rs</code>）、Runtime（<code>mode_command</code>、<code>strip_prefix(&quot;/skill &quot;)</code> 等）两层解析，这是交互复盘中定位的根因之一。P1 计划改为类型化 <code>RuntimeCommand</code>，goal mode PR 中的 <code>RuntimeCommand::Goal</code> 是第一个落地的例子。</p>
+</blockquote>
+<h3 id="part-7">3.3 <code>View</code>：界面状态全集</h3>
+<p><code>struct View</code> 把所有界面状态放在一起，主要字段分组：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>分组</th>
+<th>字段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>对话</td>
+<td><code>messages: VecDeque&lt;Entry&gt;</code>、<code>partial</code>、<code>thinking</code>、<code>last_answer</code></td>
+<td><code>Entry</code> 是 Text / Tool / Thinking（见 collapsible-tools 方案）；<code>partial</code> 是正在流式输出的正文；<code>thinking</code> 是本轮思考</td>
+</tr>
+<tr>
+<td>工具侧栏</td>
+<td><code>tools</code>、<code>details</code>、<code>show_tools</code>、<code>tools_focused</code></td>
+<td>右侧执行记录；F5 详情</td>
+</tr>
+<tr>
+<td>输入</td>
+<td><code>editor: Editor</code></td>
+<td>基于 <code>tui-textarea</code>，含历史、草稿、图片附件、错误提示</td>
+</tr>
+<tr>
+<td>滚动</td>
+<td><code>scroll</code>、<code>scroll_max</code>、<code>anchor</code>、<code>rendered</code></td>
+<td>见 4.2</td>
+</tr>
+<tr>
+<td>模式</td>
+<td><code>plan_mode</code>、<code>plan_pending</code>、<code>paused</code>、<code>expand_tools</code>、<code>select_mode</code>、<code>light</code></td>
+<td></td>
+</tr>
+<tr>
+<td>弹层</td>
+<td><code>popup</code>、<code>popup_scroll</code>、<code>confirming_undo</code>、<code>approval</code></td>
+<td></td>
+</tr>
+<tr>
+<td>同步</td>
+<td><code>last_sequence</code></td>
+<td>已处理的最大事件序号</td>
+</tr>
+</tbody>
+</table></div><p><code>VecDeque</code> 配合 <code>push()</code> 限制内存：每条最多 64 000 字符（超出标注“界面显示已截断”），每个队列最多 200 条，同时过滤掉控制字符（防止模型输出的终端转义序列破坏界面）。完整内容仍在会话文件里。</p>
+<h3 id="part-8">3.4 <code>View::event</code>：事件 → 状态</h3>
+<ul>
+<li>第一行：<code>if event.sequence &lt;= self.last_sequence { return; }</code> —— 去重和快照恢复的关键（见 Runtime 控制方案 3.3）。</li>
+<li><code>ModelTextDelta</code>：先 <code>flush_thinking()</code>（正文开始意味着思考结束，把思考折叠成一个条目），再追加到 <code>partial</code>；尚无正文时忽略纯空白片段（Qwen 问题的 TUI 侧防线）。<code>partial</code> 和 <code>thinking</code> 都有 64 000 字符上限。</li>
+<li><code>StepStarted</code>：把上一轮的 <code>partial</code> 定稿为一条“### Mako”消息。</li>
+<li><code>ToolStarted</code> / <code>ToolFinished</code>：按 <code>call_id</code> 配对，更新同一个工具条目。</li>
+<li><code>SteeringDropped</code>：任务结束前没送达的插话放回输入框（仅当输入框为空）。</li>
+<li><code>Completed</code>：<code>paused</code> 时设置 <code>view.paused</code>，让空 Enter 可以继续；计划模式下追加 <code>/approve</code> 提示。</li>
+<li><code>Failed</code>：<code>failure_hint()</code> 按错误内容给出建议（401/403 提示 F3 检查 Key，限流/超时提示稍后 <code>/retry</code>）。</li>
+</ul>
+<h2 id="part-9">4. 渲染</h2>
+<h3 id="part-10">4.1 布局</h3>
+<pre><code class="language-text">┌ 标题栏（4 行）：provider/model · 状态 · 权限 · 上下文占用 ┐
+│ 对话区（Min 1）                         │ 工具侧栏（F4）│
+│   ...                                  │               │
+├ 输入区（3..8 行，随内容增高）──────────────────────────┤
+└ 底部提示（1 行）──────────────────────────────────────┘
+</code></pre>
+<p>审批或弹窗存在时直接 <code>Clear</code> 全屏绘制它们，返回，不画主界面。</p>
+<h3 id="part-11">4.2 Markdown 缓存与滚动锚点</h3>
+<p>对话区要把所有消息渲染成 Markdown（<code>tui-markdown</code>）再按宽度换行，这是最贵的操作。</p>
+<ul>
+<li><strong>缓存</strong>：<code>rendered: Option&lt;(width, Vec&lt;Line&gt;)&gt;</code>，由 <code>render_conversation</code> 一次性生成（已定稿消息 + 本轮思考 + 生成中的 <code>partial</code>）。只有内容变化（<code>invalidate()</code> 清空缓存）或终端宽度变化时才重新渲染；没有变化的帧（定时器驱动的动画帧、滚动）直接复用缓存。</li>
+<li><strong>与绘制节流配合</strong>：流式期间每个文本片段都会 <code>invalidate()</code>，但真正的重渲染只发生在 <code>draw()</code> 里，而 <code>draw()</code> 最多每 33 ms 一次。所以一秒内即使收到上百个片段，也最多重排约 30 次。</li>
+<li><strong>滚动以“距底部行数”计</strong>：<code>scroll == 0</code> 表示跟随最新内容。新内容到来时，跟随模式自然显示新内容。</li>
+<li><strong>阅读锚点</strong>：如果用户正在往上翻看（<code>scroll &gt; 0</code>），消息变化时记录 <code>anchor = (宽度, 旧总行数)</code>；重新渲染后把新增的行数加到 <code>scroll</code> 上，于是用户正在看的那几行<strong>保持在屏幕原位</strong>。宽度变了则放弃锚点（换行方式变了，行数不可比）。测试：<code>scrolling_is_bounded_and_preserves_reading_position_on_new_answer</code>。</li>
+<li>CJK 字符宽度用 <code>unicode-width</code> 计算，按显示宽度换行，样式在换行时保留。</li>
+<li>代码围栏：渲染前调整，未闭合的围栏会被补齐，避免一个截断的工具输出吞掉后面所有消息（测试：<code>unclosed_tool_or_user_fence_does_not_corrupt_following_message</code>）。</li>
+</ul>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>整体缓存 + 失效标记 + 绘制节流（采用）</td>
+<td>实现简单；空闲和滚动时零成本；流式时重排频率被 30 FPS 封顶</td>
+</tr>
+<tr>
+<td>逐条消息缓存，只重排流式尾部</td>
+<td>流式期间更省，但需要维护每条消息的行偏移；在超长对话里才有明显收益，列为优化方向</td>
+</tr>
+<tr>
+<td>每帧全部重排</td>
+<td>长对话下明显卡顿</td>
+</tr>
+</tbody>
+</table></div><h3 id="part-12">4.3 状态栏信息来自快照</h3>
+<p>状态、阶段（“等待模型 / 执行 run_command / 等待审批”）、权限、模型、上下文占用都从 <code>runtime.snapshot()</code> 读，而不是 <code>View</code> 自己维护。快照永远是最新的，界面不会和 Runtime 的真实状态脱节。</p>
+<h2 id="part-13">5. 命令体系</h2>
+<p><code>crates/mako-tui/src/commands.rs</code>：</p>
+<ul>
+<li><code>NAMES</code>：所有斜杠命令，用于 Tab 补全（输入 <code>/</code> 开头时按 Tab 补全第一个匹配项）。</li>
+<li><code>help()</code>：帮助文本（F1 或 <code>/help</code>）。</li>
+<li><code>execute()</code>：只读查询类命令（<code>/status</code>、<code>/permissions</code>、<code>/history</code>、<code>/project</code>、<code>/skills</code>、<code>/mcp</code> 等），返回文本显示在弹窗；<code>/plan</code>、<code>/approve</code>、<code>/skill</code>、<code>/agent</code>、<code>/compact</code>、<code>/init</code> 通过 <code>runtime.submit</code> 提交，输出显示在对话流里。</li>
+</ul>
+<p>TUI 本地处理的命令（直接在 <code>run_configurable</code> 中）：<code>/new</code>、<code>/undo</code>（先预览再 Y 确认）、<code>/resume</code>（会话选择器）、<code>/copy</code>（OSC 52 写剪贴板）、<code>/theme</code>、<code>/retry</code>、<code>/image</code>、<code>/search</code>、<code>/tools</code>。</p>
+<h2 id="part-14">6. 子页面与终端状态</h2>
+<p>F2/F3（模型、Key）、<code>/resume</code> 是独立的全屏页面，各自读取按键。从子页面返回时 <code>configure()</code> 重新启用 raw mode、alternate screen、括号粘贴、鼠标捕获并清屏。F6 “选择模式”会<strong>释放鼠标捕获</strong>，让终端原生的拖选复制可用，再按 F6 恢复滚轮。</p>
+<h2 id="part-15">7. 关键设计决策</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>决策</th>
+<th>原因</th>
+<th>放弃的方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TUI 不执行任何副作用</td>
+<td>审批、权限、撤销逻辑在 Runtime，所有前端共享；TUI 可被 GUI 替换</td>
+<td>TUI 内直接写文件：前端之间行为不一致</td>
+</tr>
+<tr>
+<td>用快照判断审批/状态，用事件画增量</td>
+<td>错过事件不会卡死；增量又保证流畅</td>
+<td>只用事件：错过即错乱</td>
+</tr>
+<tr>
+<td>按层路由输入</td>
+<td>每层的按键语义独立，新增弹层不会意外影响主界面</td>
+<td>一个大 match 加各种 if：难以推理</td>
+</tr>
+<tr>
+<td>Ratatui + crossterm</td>
+<td>纯 Rust、跨平台（含 Windows 控制台）、无需 ncurses</td>
+<td>基于 web 的终端 UI：需要浏览器；ncurses：Windows 支持差</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-16">8. 边界与已知限制</h2>
+<ul>
+<li>对话区没有条目级焦点（不能选中某一个工具调用单独展开），只能 Ctrl+O 全局切换。</li>
+<li>没有完整 GFM 表格和语法高亮。</li>
+<li><code>/search</code> 只搜当前渲染出的文本，折叠的工具输出搜不到。</li>
+<li>运行中不能排队斜杠命令。</li>
+</ul>
+<h2 id="part-17">9. 测试</h2>
+<p><code>crates/mako-tui/src/lib.rs</code> 底部的单元测试用 Ratatui 的 <code>TestBackend</code> 在内存里绘制并断言屏幕文本：</p>
+<ul>
+<li><code>ignores_old_events_after_snapshot_recovery</code></li>
+<li><code>scrolling_is_bounded_and_preserves_reading_position_on_new_answer</code></li>
+<li><code>cancel_keeps_streamed_text_and_pause_enables_continue</code></li>
+<li><code>only_read_only_commands_run_during_a_task</code></li>
+<li><code>reasoning_streams_live_then_folds_before_the_answer</code></li>
+<li><code>tool_calls_fold_to_one_line_and_ctrl_o_expands_them</code></li>
+<li><code>renders_runtime_results_and_tool_activity_in_small_and_normal_terminals</code></li>
+</ul>
+<p>端到端 PTY 验收（<code>pyte</code> 虚拟终端 + 真实二进制 + 本地假模型）：<code>scripts/acceptance_workbench.py</code>、<code>acceptance_folding.py</code>、<code>acceptance_tui.py</code> 等。</p>
+<h2 id="part-18">10. 延伸阅读</h2>
+<ul>
+<li><a href="runtime-control.html">Runtime 控制与事件</a></li>
+<li><a href="interactive-approvals.html">交互审批</a>：审批框</li>
+<li><a href="credentials-model-switching.html">凭证与模型切换</a>：F2/F3 页面</li>
+</ul>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="project-customization.html"><small>← 上一篇</small>一条项目约定、一项技能和一个审查助手，分别放在哪儿</a><a href="collapsible-tools.html"><small>下一篇 →</small>一屏“思考 · 3 字”，是怎么变回两行的</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">先问谁占着键盘</a><a href="#check">复现按键问题，记下按键前的画面</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 架构</a>
+<a href="#part-9">4. 渲染</a>
+<a href="#part-13">5. 命令体系</a>
+<a href="#part-14">6. 子页面与终端状态</a>
+<a href="#part-15">7. 关键设计决策</a>
+<a href="#part-16">8. 边界与已知限制</a>
+<a href="#part-17">9. 测试</a>
+<a href="#part-18">10. 延伸阅读</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

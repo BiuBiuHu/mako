@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一屏“思考 · 3 字”，是怎么变回两行的 · Mako 技术博客</title>
+<meta name="description" content="一次模型回答里，终端冒出几十行只有几个字的“思考”。中间夹着真正的工具调用，往上翻也很难找到答案。看服务返回的数据才发现，触发折叠的信号藏在一个空字符串里。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/collapsible-tools.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 终端交互 / Mako v0.8.0</div>
+<h1>一屏“思考 · 3 字”，是怎么变回两行的</h1>
+<p class="lead">一次模型回答里，终端冒出几十行只有几个字的“思考”。中间夹着真正的工具调用，往上翻也很难找到答案。看服务返回的数据才发现，触发折叠的信号藏在一个空字符串里。</p>
+<h2 id="how">有正文字段，却还没有正文</h2>
+<p>一些流式片段带着推理文本，同时也带了 <code>&quot;content&quot;: &quot;&quot;</code>。如果只判断字段是否出现，每个片段都会结束一次思考。修复分两处，SDK 跳过空片段，终端等到真正出现非空白正文时再收起思考块。开始调用工具时也会结束这一段。</p>
+<figure class="screen"><a href="collapsible-tools.png" target="_blank" rel="noopener" title="打开原图"><img src="collapsible-tools.png" alt="仿 Qwen 的测试流被归并成 395 字和 1.8k 字两段，中间的 read_file 清晰可见。" width="588" height="294" ></a><figcaption>仿 Qwen 的测试流被归并成 395 字和 1.8k 字两段，中间的 read_file 清晰可见。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="collapsible-tools.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">折叠起来的内容还在吗</h2>
+<p>验收按 Ctrl+O 展开，逐段查找首尾两行，再检查会话里的回放内容。两轮都完整，最后的文件答案也保留下来。只需要最终答复时用 <code>/copy</code>，需要选择局部文字时可以按 F6。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-tui/src/conversation.rs">crates/mako-tui/src/conversation.rs ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/collapsible-tools/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">背景</a>
+<a href="#part-2">1. 工具调用折叠</a>
+<a href="#part-6">2. 思考过程实时显示</a>
+<a href="#part-10">3. 输出复制</a>
+<a href="#part-14">验证</a></nav>
+<h2 id="part-0">工具调用折叠、思考过程显示与输出复制：技术设计</h2>
+<h2 id="part-1">背景</h2>
+<p>用户反馈三件事：执行中工具输出刷满对话、真正的回答被淹没；模型思考时界面一直显示“生成回复中”，看不到在想什么；对话里的文字无法用鼠标选中复制。三者都落在 TUI 对话区，一起处理。</p>
+<h2 id="part-2">1. 工具调用折叠</h2>
+<h3 id="part-3">做法</h3>
+<ul>
+<li>对话队列从 <code>VecDeque&lt;String&gt;</code>（拼好的 markdown）改为 <code>VecDeque&lt;Entry&gt;</code>，<code>Entry</code> 为 <code>Text</code>、<code>Tool</code>、<code>Thinking</code> 三种（<code>crates/mako-tui/src/conversation.rs</code>）。</li>
+<li><code>ToolStarted</code> 新建一条 <code>Tool</code> 条目；<code>ToolFinished</code> 按 <code>call_id</code> 找到对应条目回填状态和输出，不再另起一条消息。</li>
+<li>默认折叠为一行：<code>▸ ✓ run_command · cargo test · 退出码 101</code>。图标区分执行中 <code>…</code>、成功 <code>✓</code>、失败 <code>✗</code>；失败、拒绝、取消、非零退出码会写在行尾，折叠时也能一眼看到。</li>
+<li><strong>Ctrl+O</strong> 全局切换展开/收起。展开时显示最多 40 行输出（截断处补齐代码围栏，避免吞掉后面的条目），完整内容仍用 F5 查看。</li>
+<li>连续的折叠条目之间不留空行，读起来像一份紧凑的操作清单。</li>
+<li>恢复会话时，历史里的工具结果也还原为折叠条目。</li>
+</ul>
+<h3 id="part-4">为什么这样做</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全局 Ctrl+O 切换（采用）</td>
+<td>不需要“选中某一条”的焦点系统，键位与 Claude Code 一致，实现集中在渲染层</td>
+</tr>
+<tr>
+<td>每条单独展开（光标选中再回车）</td>
+<td>对话区目前没有条目级焦点和导航，需要先做选择模型，改动大；可在后续结构化对话里再加</td>
+</tr>
+<tr>
+<td>只删掉对话里的工具输出、全部放 F5</td>
+<td>失败原因也被藏起来，用户无法判断进度</td>
+</tr>
+<tr>
+<td>失败自动展开</td>
+<td>一次失败的 <code>cargo test</code> 可能上百行，仍会刷屏；行尾的结果摘要已经足够提示，需要细节再 Ctrl+O</td>
+</tr>
+</tbody>
+</table></div><h3 id="part-5">影响</h3>
+<ul>
+<li><code>/search</code> 只搜索当前渲染出的文字：折叠状态下搜不到工具输出，展开后可以搜到。</li>
+<li>右侧“执行记录”面板与 F5 详情保持不变。</li>
+</ul>
+<h2 id="part-6">2. 思考过程实时显示</h2>
+<h3 id="part-7">原因</h3>
+<p>OpenAI 兼容流把思考内容放在 <code>delta.reasoning_content</code>（部分厂商为 <code>reasoning</code>）。SDK 原先只把 <code>delta.content</code> 交给进度回调，思考内容只累积进消息的 <code>extra</code> 字段用于回放，界面收不到任何事件，因此一直显示“正在生成回复或文件内容”。</p>
+<h3 id="part-8">做法</h3>
+<ul>
+<li>SDK 新增 <code>StreamDelta::{Text, Reasoning}</code> 与 <code>ModelProvider::complete_streaming</code>。它的默认实现调用原有的 <code>complete_with_progress</code>，所以已有的自定义 provider 不用改，只是不报告思考内容。<code>OpenAiCompatible</code> 覆盖它，在收到 <code>reasoning_content</code>/<code>reasoning</code> 时发出 <code>Reasoning</code>，同时照旧把思考内容保存进 <code>extra</code>。</li>
+<li>Runtime 新增进度事件 <code>ReasoningDelta</code>，JSONL 宿主也能收到。</li>
+<li>TUI 在思考期间显示“◌ 思考中 · N 字”，并用灰色显示最后 6 行；状态行改为“正在思考”。一旦开始输出正文、开始调用工具、进入下一轮或任务结束，这段思考就折叠成一行“▸ 思考 · N 字”，用 Ctrl+O 展开全文。</li>
+</ul>
+<h3 id="part-9">为什么这样做</h3>
+<ul>
+<li>Qwen（DashScope 兼容模式）在每个思考片段里都带一个 <code>&quot;content&quot;: &quot;&quot;</code>。如果把空字符串当作“正文开始”，思考会在每个片段处被切断、折叠成几十条“思考 · 3 字”。SDK 不转发空的正文/思考片段；TUI 只在出现非空白正文时才结束思考块，两层都防住。<code>scripts/acceptance_qwen_reasoning.py</code> 用仿 Qwen 的 SSE 流（细碎思考片段、空 content、<code>reasoning_content: null</code> 切换、分片的工具参数、<code>choices: []</code> 的 usage 块）在真实 PTY 里验证：思考始终只有一块，字数与发送的一致，会话里保存的思考全文可回放。</li>
+<li>不改 <code>complete_with_progress</code> 的签名：它是公开 trait 方法，直接改会破坏下游实现。新增带默认实现的方法可以向后兼容。</li>
+<li>实时只显示末尾几行：长思考可能有几千字，全部展开会把正文挤出屏幕；Ctrl+O 可以看全部。</li>
+<li>思考内容不写进会话的可见历史（<code>/history</code>、导出）：它本来就只在 <code>extra</code> 里供同一厂商回放，切换模型时会被清除，这一点不变。</li>
+</ul>
+<h2 id="part-10">3. 输出复制</h2>
+<h3 id="part-11">原因</h3>
+<p>TUI 开启了鼠标捕获（为了滚轮滚动），终端会把鼠标拖动交给程序，而不是自己做文字选择，所以无法选中复制。</p>
+<h3 id="part-12">做法</h3>
+<ul>
+<li><strong>F6 选择模式</strong>：关闭鼠标捕获，终端恢复原生拖选复制；底栏提示“选择模式”，再按 F6 恢复滚轮。进入设置页再返回时，鼠标捕获照常恢复。</li>
+<li><strong>/copy</strong>：通过 OSC 52 转义序列把最后一条回答放进系统剪贴板，在 SSH 远程上也能用。终端不支持 OSC 52（如 macOS 自带终端）时会提示改用 F6。</li>
+</ul>
+<h3 id="part-13">为什么这样做</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>F6 切换鼠标捕获 + /copy（采用）</td>
+<td>不增加依赖；F6 在所有终端都有效，/copy 覆盖“复制整条回答”这个最常见的需求</td>
+</tr>
+<tr>
+<td>永久关闭鼠标捕获</td>
+<td>失去滚轮滚动对话</td>
+</tr>
+<tr>
+<td>只提示按住 Shift/Option 拖选</td>
+<td>各终端的修饰键不同（Windows Terminal 是 Shift，iTerm2 是 Option），Terminal.app 等不一定支持</td>
+</tr>
+<tr>
+<td>引入系统剪贴板库（arboard 等）</td>
+<td>需要额外的原生依赖（Linux 上要 X11/Wayland），SSH 远程时写的是远端剪贴板，没有意义</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-14">验证</h2>
+<ul>
+<li>单元测试：工具条目折叠/展开与结果回填、长输出截断并补齐代码围栏、思考实时末尾与折叠、base64/OSC 52 编码、SDK 流里思考与正文分开发出且仍保留在 <code>extra</code>。</li>
+<li>PTY 验收 <code>scripts/acceptance_folding.py</code>（本地 SSE fixture）：实时思考、状态显示“正在思考”、工具与思考折叠、Ctrl+O 展开/收起、F6 切换、/copy 输出正确的 OSC 52 序列。其余 PTY 验收脚本照常通过。</li>
+<li>未在真实模型上验证；Qwen 等厂商的思考字段名以 <code>reasoning_content</code> 为主，如遇其他字段名需要补充。</li>
+</ul>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="tui-architecture.html"><small>← 上一篇</small>同一个 Esc，什么时候关面板，什么时候停任务</a><a href="credentials-model-switching.html"><small>下一篇 →</small>换模型之后，Mako 从哪里找 API Key</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">有正文字段，却还没有正文</a><a href="#check">折叠起来的内容还在吗</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">背景</a>
+<a href="#part-2">1. 工具调用折叠</a>
+<a href="#part-6">2. 思考过程实时显示</a>
+<a href="#part-10">3. 输出复制</a>
+<a href="#part-14">验证</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

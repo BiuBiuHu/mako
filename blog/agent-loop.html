@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>只读了一次文件，为什么模型要回答两轮 · Mako 技术博客</title>
+<meta name="description" content="在一项终端测试里，工作区只有一份要查的 notes.txt。测试模型先要求读文件，随后答出了里面的 NOTE_BODY。从用户的角度只问了一次，运行记录里却能看到两段思考，中间夹着一次读取。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/agent-loop.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 核心架构 / Mako v0.8.0</div>
+<h1>只读了一次文件，为什么模型要回答两轮</h1>
+<p class="lead">在一项终端测试里，工作区只有一份要查的 <code>notes.txt</code>。测试模型先要求读文件，随后答出了里面的 <code>NOTE_BODY</code>。从用户的角度只问了一次，运行记录里却能看到两段思考，中间夹着一次读取。</p>
+<h2 id="how">第一次请求还没有文件内容</h2>
+<p><code>Agent::model_loop</code> 发出第一轮请求时，模型知道有哪些工具可以调用。它给出文件名和调用编号，运行时执行 <code>read_file</code>，把结果和编号一起写进对话。发出第二轮请求时，文件里的文字才出现在模型能读到的消息里。</p>
+<figure class="screen"><a href="agent-loop.png" target="_blank" rel="noopener" title="打开原图"><img src="agent-loop.png" alt="两个思考块之间只有一次 read_file。下方的 NOTE_BODY 来自测试文件。" width="588" height="294" ></a><figcaption>两个思考块之间只有一次 read_file。下方的 NOTE_BODY 来自测试文件。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="agent-loop.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">如果一次要读两个文件</h2>
+<p>每个调用都有自己的编号。即使中途取消，运行时也要给未完成的调用补上结果，防止下次继续时只剩一半记录。排查“为什么多跑了一轮”时，沿着会话里的调用编号找结果，比数屏幕上有几段文字更可靠。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent.rs">crates/mako-runtime/src/agent.rs ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/agent-loop/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 总体架构：四层分工</a>
+<a href="#part-5">4. 核心数据结构</a>
+<a href="#part-6">5. 一次任务的完整数据流</a>
+<a href="#part-13">6. 关键设计决策汇总</a>
+<a href="#part-14">7. 边界与已知限制</a>
+<a href="#part-15">8. 测试</a>
+<a href="#part-16">9. 建议的代码阅读顺序</a></nav>
+<h2 id="part-0">Agent 主循环：技术方案</h2>
+<h2 id="part-1">0. 版本历史</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1.0</td>
+<td>2026-12-13</td>
+<td>初版：按 0.7.0 main 分支代码补写，面向学习</td>
+</tr>
+</tbody>
+</table></div><blockquote>
+<p>阅读前提：知道“大模型 + 工具调用（function calling）”的基本概念即可。本文是整个 Mako 的“心脏”，建议在读其他技术方案之前先读它。</p>
+</blockquote>
+<h2 id="part-2">1. 一句话结论</h2>
+<p>Mako 的核心是一个 <strong>“问模型 → 执行模型要的工具 → 把结果交回模型 → 再问”</strong> 的循环，实现在 <code>crates/mako-runtime/src/agent.rs</code> 的 <code>Agent::model_loop</code>。循环每一轮（step）只做一件事：发一次模型请求；模型如果要调用工具，就按顺序执行完所有工具、把结果追加到对话里，进入下一轮；模型如果直接给出正文，就结束。所有其它功能（审批、压缩、计划模式、插话、子代理、看图）都是挂在这个循环的固定位置上的“钩子”。</p>
+<h2 id="part-3">2. 要解决的问题</h2>
+<p>一个编码 Agent 需要同时满足：</p>
+<ol>
+<li><strong>能连续干活</strong>：模型一次回复往往不够，需要“读文件 → 改文件 → 跑测试 → 再改”多轮推进。</li>
+<li><strong>对话始终合法</strong>：OpenAI 兼容 API 要求每个 <code>assistant.tool_calls[i].id</code> 后面都必须紧跟一条对应 <code>tool_call_id</code> 的 <code>tool</code> 消息，否则下一次请求直接 400。任何中断（取消、拒绝、出错）都不能留下“半截”对话。</li>
+<li><strong>可中断、可恢复</strong>：用户随时可以按 Esc；进程可能崩溃；会话文件下次要能接着用。</li>
+<li><strong>有边界</strong>：不能无限循环烧钱，也不能把上下文撑爆。</li>
+<li><strong>与界面无关</strong>：同一个循环要服务 TUI、<code>run</code>/<code>chat</code> 命令行、<code>serve</code> JSONL 子进程（未来的 GUI）。</li>
+</ol>
+<h2 id="part-4">3. 总体架构：四层分工</h2>
+<figure class="diagram"><a href="agent-loop-1.svg" target="_blank" rel="noopener" title="打开原图"><img src="agent-loop-1.svg" alt="Agent 主循环 · 图 1" width="1939" height="578" loading="lazy"></a><figcaption>Agent 主循环 · 图 1 <a class="enlarge" href="agent-loop-1.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><p>依赖方向严格单向：<code>apps → tui → runtime → sdk</code>。SDK 不知道 Runtime 存在，Runtime 不知道 TUI 存在。这就是为什么 Agent 只通过一个回调 <code>emit: &amp;dyn Fn(ProgressEvent)</code> 向外“说话”，而不是直接打印或画屏幕。</p>
+<p>为什么分四层而不是一个 crate？</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>四个 crate（采用）</td>
+<td>编译期就能保证 SDK/Runtime 不引入 Ratatui、Clap；<code>cargo build -p mako --no-default-features</code> 可得到无界面版本，给 GUI sidecar 用</td>
+</tr>
+<tr>
+<td>单 crate + 模块</td>
+<td>初期更快，但“Runtime 偷偷 println”这类越界很难被发现，GUI 接入时要大改</td>
+</tr>
+<tr>
+<td>每个 provider/tool 一个插件 crate</td>
+<td>依赖最小，但当前只有一个 OpenAI 兼容实现，拆分收益不抵维护成本；公共 trait 已经留在 SDK，以后可以再拆</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-5">4. 核心数据结构</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>类型</th>
+<th>文件</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Message</code></td>
+<td><code>crates/mako-sdk/src/provider.rs</code></td>
+<td>一条对话消息：<code>role</code>、<code>content</code>、<code>tool_calls</code>、<code>tool_call_id</code>、<code>images</code>，以及 <code>extra</code>（<code>#[serde(flatten)]</code> 收集厂商私有字段，如 <code>reasoning_content</code>，原样回放）</td>
+</tr>
+<tr>
+<td><code>Completion</code></td>
+<td>同上</td>
+<td>一次模型调用的结果：<code>message</code> + <code>usage</code></td>
+</tr>
+<tr>
+<td><code>Session</code></td>
+<td><code>crates/mako-runtime/src/session.rs</code></td>
+<td>完整对话：<code>messages</code>（第 0 条永远是 system）+ <code>todos</code> + provider/model/workspace 身份</td>
+</tr>
+<tr>
+<td><code>Agent</code></td>
+<td><code>crates/mako-runtime/src/agent.rs</code></td>
+<td>持有 provider、tools、session、各种预算和模式开关</td>
+</tr>
+<tr>
+<td><code>RunResult</code></td>
+<td>同上</td>
+<td>一次任务的结果：最终文本、用了几轮、每轮 usage、是否因轮数上限暂停</td>
+</tr>
+<tr>
+<td><code>ProgressEvent</code></td>
+<td><code>crates/mako-runtime/src/events.rs</code></td>
+<td>循环中发生的事：文本增量、思考增量、工具开始/结束、审批、压缩、待办…</td>
+</tr>
+</tbody>
+</table></div><p><code>Message.extra</code> 是一个值得注意的设计：Qwen 等模型的思考内容在 <code>reasoning_content</code> 字段里，DeepSeek/Kimi 等也各有私有字段。如果把它们丢掉，下一轮请求时模型会“失忆”甚至报错（有的厂商要求原样带回签名字段）。用 <code>flatten</code> 的 <code>Map&lt;String, Value&gt;</code> 兜住所有未知字段，SDK 不需要为每家厂商写特判。代价是切换模型时必须清空 <code>extra</code>（见 <code>Agent::switch_model</code>），因为 A 厂商的私有字段发给 B 厂商可能被拒绝。</p>
+<h2 id="part-6">5. 一次任务的完整数据流</h2>
+<p>以 TUI 里输入“修复 cargo test 的失败”为例：</p>
+<figure class="diagram"><a href="agent-loop-2.svg" target="_blank" rel="noopener" title="打开原图"><img src="agent-loop-2.svg" alt="Agent 主循环 · 图 2" width="1760" height="1943" loading="lazy"></a><figcaption>Agent 主循环 · 图 2 <a class="enlarge" href="agent-loop-2.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><h3 id="part-7">5.1 入口：<code>run_with_control</code></h3>
+<p>位置：<code>crates/mako-runtime/src/agent.rs</code> → <code>Agent::run_with_control</code></p>
+<ol>
+<li>取走 <code>pending_images</code>（<code>std::mem::take</code>）：图片只属于这一条消息，无论成功失败都不会“粘”到下一条。</li>
+<li><code>tools.prepare()</code>：MCP 服务器在后台连接，第一次运行要等它们就绪，模型才能看到这些工具。用 <code>tokio::select!</code> 和取消信号赛跑，保证等待期间也能按 Esc。</li>
+<li><code>run_init</code>（<code>/init</code> 命令，见 init-command 方案）或 <code>run_inner</code>。</li>
+<li><strong>出错时也 <code>checkpoint()</code></strong>：即使失败，已经追加的消息也要落盘，下次 <code>/retry</code> 能接着干。</li>
+</ol>
+<h3 id="part-8">5.2 预处理：<code>run_inner</code></h3>
+<ul>
+<li><code>mode_command</code>（<code>agent/planning.rs</code>）识别 <code>/plan</code>、<code>/plan off</code>、<code>/approve</code>：有的直接本地回复，不调用模型；有的改写成真正的任务文本。</li>
+<li><code>refresh_system()</code>（<code>agent/extensions.rs</code>）：每次任务开始都重新拼 system prompt = 基础提示 + 审批说明 + 当前会话授权 + 项目指令/规则/skills 目录 + 待办和计划模式说明。为什么每次重建？因为项目文件、授权、待办都可能在两次任务之间变化，而 system 是唯一能“覆盖式更新”的消息。</li>
+<li><code>/skill NAME TASK</code> 把 skill 正文拼进 user 消息；<code>/agent NAME TASK</code> 直接走 <code>delegate</code>（子代理）不进主循环；<code>/compact</code> 走 <code>manual_compact</code>。</li>
+<li>把 user 消息（含图片）追加到 <code>session.messages</code>。</li>
+</ul>
+<h3 id="part-9">5.3 主循环：<code>model_loop</code></h3>
+<p>每一轮按固定顺序做以下事情，<strong>顺序本身就是设计</strong>：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>顺序</th>
+<th>动作</th>
+<th>为什么在这个位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>deliver_steering</code> 投递插话</td>
+<td>此刻对话一定以 user 或完整的 tool 结果结尾，插入一条 user 消息是合法的（见 mid-run-steering 方案）</td>
+</tr>
+<tr>
+<td>2</td>
+<td>估算 token，≥ 80% 预算就 <code>compact</code></td>
+<td>必须在发请求前压缩；每个任务最多自动压缩 <code>MAX_AUTO_COMPACTIONS</code> 次，防止“压缩 → 仍超 → 再压缩”死循环</td>
+</tr>
+<tr>
+<td>3</td>
+<td>本地字节预算 <code>max_context_bytes</code> 兜底检查</td>
+<td>token 是估算值，字节数是硬上限，防止估算失准时把几 MB 的请求发出去</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>emit(StepStarted)</code></td>
+<td>UI 用来显示“第 N 轮”并把上一轮流式文本定稿</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>provider.complete_streaming(...)</code> 与取消信号 <code>select!</code></td>
+<td><code>biased;</code> 让取消优先：按 Esc 后不再等待模型</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>record_usage</code> + <code>emit_context_usage</code></td>
+<td>用厂商返回的真实 prompt_tokens 校准下一轮估算（见 context-usage 方案）</td>
+</tr>
+<tr>
+<td>7</td>
+<td>分支：无工具调用 → 结束；有工具调用 → 执行</td>
+<td>见下</td>
+</tr>
+</tbody>
+</table></div><p><strong>无工具调用的分支</strong></p>
+<ul>
+<li>正文为空：推理模型偶尔只输出思考不输出正文。此时<strong>不把空消息写进对话</strong>，用原对话再问一次（<code>retried_empty</code>，只重试一次），仍为空就给出友好提示结束，而不是报错。</li>
+<li>正文非空：追加 assistant 消息并 <code>checkpoint()</code>。如果这期间用户插话了（<code>has_steering</code>），<code>continue</code> 进入下一轮让模型回应插话，而不是直接结束。</li>
+</ul>
+<p><strong>有工具调用的分支</strong></p>
+<ol>
+<li><strong>整批先校验，再产生任何副作用</strong>：数量 ≤ 32；每个 <code>id</code> 非空、类型为 <code>function</code>、在整段对话里唯一。为什么整批？如果第 3 个调用的 ID 重复，而第 1、2 个已经改了文件，我们就既无法保存合法对话、又已经产生副作用，状态最难恢复。</li>
+<li>追加 assistant 消息（含 tool_calls）。</li>
+<li><strong>顺序</strong>执行每个调用，每个调用都一定产生一条 <code>tool</code> 消息——成功、失败、拒绝、取消都有。这保证了第 2 节说的“对话始终合法”。</li>
+<li>特殊工具在通用路径之前拦截：<code>view_image</code>（把图片作为下一条 user 消息附上）、<code>update_todos</code>、<code>present_plan</code>、计划模式下被禁止的写工具。</li>
+<li>通用路径：白名单检查（子代理）→ <code>prepare_change</code>（为审批预览和撤销记录旧内容）→ 审批 → 执行（<code>execute_reviewed</code>）。</li>
+<li>整批执行完 <code>checkpoint()</code>，再检查取消；若本轮提交了计划（计划模式），把计划作为 assistant 消息结束本轮。</li>
+</ol>
+<p><strong>为什么工具顺序执行而不是并行？</strong></p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>顺序执行（采用）</td>
+<td>模型常常一次发出“写文件 A、再运行测试”，有隐含先后依赖；审批弹窗一次只能展示一个；取消时“哪些执行了、哪些没执行”是清晰的前缀</td>
+</tr>
+<tr>
+<td>只读工具并行、写工具串行</td>
+<td>能省一些时间，但要分析依赖、合并事件顺序，UI 的工具列表会乱序；目前瓶颈在模型而非工具，收益小</td>
+</tr>
+<tr>
+<td>全部并行</td>
+<td>两个 <code>edit_file</code> 改同一文件会互相覆盖，不可接受</td>
+</tr>
+</tbody>
+</table></div><h3 id="part-10">5.4 轮数上限：暂停而不是失败</h3>
+<p>循环跑满 <code>max_steps</code>（默认 100，见 <code>crates/mako-sdk/src/config.rs</code>）后：</p>
+<ul>
+<li>主代理返回 <code>RunResult { paused: true, .. }</code>，提示“输入框为空时按 Enter 或 /retry 继续”。此时对话以完整的 tool 结果结尾，<code>continue_with_control</code> 可以不重复 user 消息就接着跑。</li>
+<li>子代理（<code>depth &gt; 0</code>）则直接报错，因为子代理没有“继续”入口，父代理需要知道它没完成。</li>
+<li><code>run</code> 命令行模式会把 <code>paused</code> 当作失败退出码，防止脚本把“没做完”当作“成功”（<code>apps/mako/src/main.rs</code> 的 <code>print_result</code>）。</li>
+</ul>
+<p>这是 2026-12-12 交互复盘时用户的决定：轮数上限是保护性刹车，不代表任务失败。</p>
+<h3 id="part-11">5.5 取消</h3>
+<p>取消通过 <code>tokio_util::sync::CancellationToken</code> 传递：</p>
+<ul>
+<li>每个等待点（模型请求、审批、工具执行、MCP 准备）都和 <code>cancellation.cancelled()</code> 做 <code>select!</code>，并用 <code>biased;</code> 保证取消优先。</li>
+<li>已发出的 tool_calls 中，被中断的和还没轮到的都会补一条 <code>cancelled_tool_result()</code>，对话依然合法；随后 <code>checkpoint()</code> 落盘。</li>
+<li>最终返回 <code>Err(Cancelled)</code>，Runtime 据此发 <code>RuntimeEvent::Cancelled</code> 而不是 <code>Failed</code>。</li>
+<li><strong>已产生的副作用不回滚</strong>（文件已写、命令已跑），提示文案里明确告诉模型和用户“请检查实际状态”。回滚需要事务性文件系统，超出范围；单次文件写入可以用 <code>/undo</code>（见审批方案）。</li>
+</ul>
+<h3 id="part-12">5.6 子代理（<code>delegate</code>）</h3>
+<p>位置：<code>crates/mako-runtime/src/agent/extensions.rs</code> → <code>Agent::delegate</code></p>
+<p>子代理是“同一个 Agent 结构、全新的对话”：克隆 provider、tools、审批控制器，<code>depth = 1</code>，<code>max_steps ≤ 8</code>，<code>allowed_tools</code> 白名单只能比父级更窄，<code>session_path = None</code>（不落盘），不能再委派（<code>depth == 0</code> 检查）。子代理在父代理的循环里<strong>同步</strong>跑完（<code>Box::pin(child.run_with_control(...)).await</code>），结果作为 <code>run_subagent</code> 工具的返回值交给父代理。详细规则见 <a href="project-customization.html">项目定制技术方案</a>。</p>
+<h2 id="part-13">6. 关键设计决策汇总</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>决策</th>
+<th>原因</th>
+<th>放弃的方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>每轮结束都 <code>checkpoint()</code> 落盘</td>
+<td>崩溃或强退后最多丢一轮；<code>Session::save</code> 会先 <code>validate()</code>，永远不会写出非法对话</td>
+<td>只在任务结束时保存：一次长任务崩溃就全丢</td>
+</tr>
+<tr>
+<td>一个 Runtime 同时只跑一个任务</td>
+<td>对话是线性的，两个任务同时追加消息没有合理语义</td>
+<td>任务队列：用户很难理解排队任务和当前对话的关系；插话（steering）已覆盖“运行中补充要求”</td>
+</tr>
+<tr>
+<td>工具结果统一为 <code>{&quot;ok&quot;:bool, &quot;result&quot;/&quot;error&quot;}</code> JSON</td>
+<td>模型容易理解；UI 可以统一折叠显示；拒绝/取消额外带 <code>denied</code>/<code>cancelled</code> 字段，模型能区分“失败了可以重试”和“用户不让做”</td>
+<td>直接返回纯文本：模型分不清成功与失败</td>
+</tr>
+<tr>
+<td>工具失败不终止任务</td>
+<td>让模型自己读错误、换方法；这是 Agent 的核心价值</td>
+<td>失败即终止：大量本可自愈的任务会中断</td>
+</tr>
+<tr>
+<td><code>emit</code> 回调而不是返回事件流</td>
+<td>循环内部是普通 <code>async fn</code>，比实现 <code>Stream</code> 简单；Runtime 在回调里加锁、编号、广播</td>
+<td>让 Agent 返回 <code>impl Stream</code>：生命周期和借用复杂得多</td>
+</tr>
+<tr>
+<td>空正文重试一次</td>
+<td>推理模型偶发问题，重试成功率高；只重试一次避免烧钱</td>
+<td>直接报错：用户体验差；无限重试：可能死循环</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-14">7. 边界与已知限制</h2>
+<ul>
+<li>没有并行工具执行，也没有并行子代理（子代理串行，单任务最多 4 次）。</li>
+<li>取消不回滚副作用。</li>
+<li>轮数、压缩次数、字节预算都是硬编码或配置项，没有“按花费”控制（goal mode PR 引入了 token 预算）。</li>
+<li><code>/plan</code>、<code>/approve</code>、<code>/skill</code>、<code>/agent</code>、<code>/compact</code> 目前仍以字符串前缀的形式进入 Agent（<code>mode_command</code>、<code>strip_prefix</code>），这是交互复盘中指出的“三层解析”问题的残留；goal mode PR 开始改用类型化的 <code>RuntimeCommand</code>。</li>
+</ul>
+<h2 id="part-15">8. 测试</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>测试</th>
+<th>覆盖</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>crates/mako-runtime/tests/runtime.rs</code></td>
+<td>用脚本化假 provider（<code>scripted()</code>）驱动完整循环。例如 <code>cancellation_completes_pending_tool_pairing_and_saves_a_resumable_session</code>（取消后补齐 tool 结果、会话可恢复）、<code>provider_panic_does_not_leave_runtime_busy_forever</code></td>
+</tr>
+<tr>
+<td><code>crates/mako-runtime/tests/interaction.rs</code></td>
+<td><code>step_limit_pauses_and_continue_resumes_without_a_new_user_message</code>、<code>empty_answer_is_retried_once_then_ends_without_failing</code>、<code>continue_refuses_when_the_last_task_already_finished</code></td>
+</tr>
+<tr>
+<td><code>crates/mako-runtime/tests/extensions.rs</code></td>
+<td><code>delegated_agent_is_isolated_readonly_and_cannot_invent_tools</code> 等子代理隔离测试</td>
+</tr>
+<tr>
+<td><code>scripts/acceptance_*.py</code></td>
+<td>真实二进制 + PTY + 假模型服务器的端到端验收</td>
+</tr>
+</tbody>
+</table></div><p>假 provider 的写法值得学习：实现 <code>ModelProvider::complete</code> 返回预先排好的 <code>Completion</code> 队列，就能在没有网络、没有 Key 的情况下精确测试循环的每个分支。</p>
+<h2 id="part-16">9. 建议的代码阅读顺序</h2>
+<ol>
+<li><code>crates/mako-sdk/src/provider.rs</code>：<code>Message</code>、<code>ModelProvider</code> trait（10 分钟）</li>
+<li><code>crates/mako-sdk/src/tools.rs</code>：<code>ToolExecutor</code> trait 的方法列表（10 分钟）</li>
+<li><code>crates/mako-runtime/src/agent.rs</code>：从 <code>run_with_control</code> 读到 <code>model_loop</code> 末尾（30 分钟）</li>
+<li><code>crates/mako-runtime/src/control.rs</code>：<code>RuntimeHandle::start</code>，看循环是怎么被调度的（15 分钟）</li>
+<li><code>crates/mako-runtime/tests/runtime.rs</code>：挑两个测试，看假 provider 怎样驱动循环</li>
+</ol>
+<p>相关方案：<a href="model-provider.html">模型接入与流式</a> · <a href="workspace-tools.html">工作区工具</a> · <a href="interactive-approvals.html">交互审批</a> · <a href="runtime-control.html">Runtime 控制与事件</a> · <a href="context-compaction.html">上下文压缩</a></p>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="architecture.html"><small>← 上一篇</small>一句“帮我读文件”，在四个 Rust 包里走了多远</a><a href="model-provider.html"><small>下一篇 →</small>流式输出里，思考片段和正文各去了哪里</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">第一次请求还没有文件内容</a><a href="#check">如果一次要读两个文件</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 一句话结论</a>
+<a href="#part-3">2. 要解决的问题</a>
+<a href="#part-4">3. 总体架构：四层分工</a>
+<a href="#part-5">4. 核心数据结构</a>
+<a href="#part-6">5. 一次任务的完整数据流</a>
+<a href="#part-13">6. 关键设计决策汇总</a>
+<a href="#part-14">7. 边界与已知限制</a>
+<a href="#part-15">8. 测试</a>
+<a href="#part-16">9. 建议的代码阅读顺序</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>

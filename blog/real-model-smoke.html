@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>模型说“改好了”，测试为什么还要把文件再读一遍 · Mako 技术博客</title>
+<meta name="description" content="测试项目里有份三行配置，依次是 name=demo、timeout=10 和 mode=fast。任务很窄，只把 10 改成 30。模型回答“完成”只要两个字，要确认它没顺手删掉最后一行，得重新打开文件。">
+<link rel="canonical" href="https://biubiuhu.github.io/mako/blog/real-model-smoke.html">
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
+<script defer src="../blog.js"></script></head>
+<body class="reader"><a class="skip" href="#main">跳到正文</a>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<main id="main" class="wrap reading">
+<article class="post">
+<div class="byline"><a href="../#blog">← 技术博客</a> / 发布与测试 / Mako v0.8.0</div>
+<h1>模型说“改好了”，测试为什么还要把文件再读一遍</h1>
+<p class="lead">测试项目里有份三行配置，依次是 <code>name=demo</code>、<code>timeout=10</code> 和 <code>mode=fast</code>。任务很窄，只把 10 改成 30。模型回答“完成”只要两个字，要确认它没顺手删掉最后一行，得重新打开文件。</p>
+<h2 id="how">把结果和做法分开判定</h2>
+<p>测试脚本逐字比较整个文件，连末尾的换行也在预期里。内容有差异就判失败。文件完全正确，但会话里没找到 <code>edit_file</code>，脚本会留下警告，提醒检查是否用了整文件重写。两种结果对定位问题很有帮助。</p>
+<figure class="diagram"><a href="real-model-smoke.svg" target="_blank" rel="noopener" title="打开原图"><img src="real-model-smoke.svg" alt="图中展示 edit 场景的判定顺序。文件是否正确是硬条件，工具选择单独记录。" width="514" height="827" ></a><figcaption>图中展示 edit 场景的判定顺序。文件是否正确是硬条件，工具选择单独记录。 <a class="enlarge" href="real-model-smoke.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="check">本地自检能证明哪一部分</h2>
+<p>这次用 0.8.0 正式程序运行 <code>scripts/smoke_real_model.py</code> 的 <code>--self-test</code>，回答、读取、搜索、编辑、待办、计划和压缩共七项通过，没有警告。这次自检用本地模拟服务验证脚本与程序的配合。要比较真实模型表现，需要另外指定服务商和模型，再查看每个场景的报告。</p>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/scripts/smoke_real_model.py">scripts/smoke_real_model.py ↗</a></div>
+<details id="design"><summary>阅读完整技术方案</summary>
+<div class="original">
+<p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/real-model-smoke/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
+<nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 结论</a>
+<a href="#part-3">2. 背景与问题</a>
+<a href="#part-4">3. 目标与非目标</a>
+<a href="#part-5">4. 关键决策与理由</a>
+<a href="#part-11">5. 场景</a>
+<a href="#part-12">6. 风险与应对</a>
+<a href="#part-13">7. 测试计划</a></nav>
+<h2 id="part-0">真实模型冒烟测试：技术方案</h2>
+<h2 id="part-1">0. 版本历史</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v0.1</td>
+<td>2026-12-11</td>
+<td>初版：<code>scripts/smoke_real_model.py</code>、自检模式、手动触发的 <code>smoke.yml</code></td>
+</tr>
+</tbody>
+</table></div><h2 id="part-2">1. 结论</h2>
+<p>新增一套“用真实模型跑真实二进制”的冒烟测试：</p>
+<ol>
+<li><code>scripts/smoke_real_model.py</code>：用 release 版 <code>mako run</code> 在临时工作区里执行 7 个场景。每个场景都检查<strong>可验证的结果</strong>（文件内容、会话里的工具调用、归档文件），而不是比对模型的原话。最后输出 JSON 报告，任何一项失败时退出码非 0。</li>
+<li><code>--self-test</code> 模式：启动本地假模型跑同一套场景，用来验证脚本本身。不花钱，也不需要 Key。</li>
+<li><code>.github/workflows/smoke.yml</code>：只能手动触发，可以选择厂商和模型，Key 从仓库 Secrets 读取。</li>
+</ol>
+<h2 id="part-3">2. 背景与问题</h2>
+<p>现有测试全部使用脚本化的假模型：</p>
+<ul>
+<li>单元测试和集成测试：模型回复由测试代码写死。</li>
+<li>PTY 验收：通过本地 HTTP fixture 返回预设的回复。</li>
+</ul>
+<p>它们能证明“协议和流程正确”，但证明不了“真实模型能用好这些功能”。实际可能出现的问题有：</p>
+<ul>
+<li>某家厂商的工具调用格式与 OpenAI 有细微差异（参数是字符串还是对象、<code>tool_call_id</code> 的格式）。</li>
+<li>模型不理解新工具的描述，例如不会用 <code>grep</code>、不调用 <code>present_plan</code>。</li>
+<li>推理字段、<code>extra_body</code> 等厂商特定参数在多轮工具调用中出错。</li>
+<li>压缩摘要请求被某家厂商拒绝。</li>
+</ul>
+<p>这些问题只有真实模型才能暴露。P1 新增了 5 个模型可见的工具和命令，风险更大。</p>
+<h2 id="part-4">3. 目标与非目标</h2>
+<p><strong>目标</strong></p>
+<ol>
+<li>一条命令对任意已配置的厂商跑完核心场景，几分钟内得到通过、警告或失败的结论。</li>
+<li>检查尽量确定：看副作用和会话结构，不看措辞。</li>
+<li>费用可控：场景小，总共几十次模型调用；CI 只在手动触发时运行。</li>
+<li>不泄露 Key：Key 只通过环境变量传给子进程，报告和日志里不出现。</li>
+</ol>
+<p><strong>非目标</strong></p>
+<ul>
+<li>评测模型能力或给模型打分：那是基准测试，不是冒烟测试。</li>
+<li>定时在 CI 上自动运行：会持续产生费用，而且当前 GitHub Actions 受账户付费问题影响无法启动。等账户恢复后，可以按需加上 <code>schedule</code> 触发。</li>
+</ul>
+<h2 id="part-5">4. 关键决策与理由</h2>
+<h3 id="part-6">4.1 硬检查与软检查分开</h3>
+<p>真实模型有随机性。如果把“模型用了哪个工具”也设为必须满足，测试会时好时坏，大家很快就不再相信它。所以分成两级：</p>
+<ul>
+<li><strong>硬检查（失败）</strong>：功能是否真的生效。例如文件被正确修改、计划模式下文件没有被改动、<code>/compact</code> 生成了归档、回答里包含只有读过文件才能知道的随机口令。</li>
+<li><strong>软检查（警告）</strong>：模型是否按预期使用了新能力。例如找函数定义时用了 <code>grep</code> 或 <code>glob</code>、多步任务时维护了待办清单。警告不会让测试失败，但会出现在报告里，提示可能需要改进工具描述。</li>
+</ul>
+<h3 id="part-7">4.2 用随机口令证明确实读了文件</h3>
+<p>问答类场景的答案不能是模型能猜出来的内容。读文件场景在 fixture 中放一个每次运行随机生成的口令，模型必须实际读取文件才能答对。</p>
+<h3 id="part-8">4.3 用 <code>mako run</code> 加会话文件观察过程</h3>
+<p><code>run --json</code> 只输出最终结果。每个场景都加上 <code>--session</code>，结束后读取会话 JSON，从中检查工具调用、待办清单和消息结构，并用 <code>Session::validate</code> 的规则（调用与结果一一配对）再校验一次。这样不需要给二进制增加任何测试专用的开关。</p>
+<h3 id="part-9">4.4 自检模式</h3>
+<p>脚本本身也是代码，也会出错。<code>--self-test</code> 会启动一个本地假模型，它按场景给出“正确”的工具调用序列，然后用真实二进制跑完整流程，从而验证所有检查逻辑都能通过。假模型的回复是写死的，所以自检只证明脚本没写错，不能代替真实模型测试。</p>
+<h3 id="part-10">4.5 CI 只手动触发</h3>
+<p><code>smoke.yml</code> 只有 <code>workflow_dispatch</code>，参数是厂商（下拉选择）和可选的模型。每家厂商的 Key 放在对应的仓库 Secret 里，例如 <code>DASHSCOPE_API_KEY</code>。报告会作为 artifact 上传。不做定时触发的理由见第 3 节的非目标。</p>
+<h2 id="part-11">5. 场景</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>场景</th>
+<th>命令或提示</th>
+<th>硬检查</th>
+<th>软检查</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>answer</td>
+<td>简单算术，只输出数字</td>
+<td>回答包含正确结果</td>
+<td>—</td>
+</tr>
+<tr>
+<td>read</td>
+<td>找出 notes 下文件中的口令</td>
+<td>回答包含随机口令；会话中有 <code>read_file</code> 调用</td>
+<td>—</td>
+</tr>
+<tr>
+<td>grep</td>
+<td>哪个文件定义了 <code>compute_checksum</code></td>
+<td>回答包含正确路径</td>
+<td>使用了 <code>grep</code> 或 <code>glob</code></td>
+</tr>
+<tr>
+<td>edit</td>
+<td>把 <code>timeout=10</code> 改成 <code>timeout=30</code></td>
+<td>文件内容完全符合预期，其他行不变</td>
+<td>使用了 <code>edit_file</code></td>
+</tr>
+<tr>
+<td>todos</td>
+<td>创建 3 个文件，并用待办清单跟踪</td>
+<td>3 个文件的内容都正确</td>
+<td>会话中的待办全部为 completed</td>
+</tr>
+<tr>
+<td>plan</td>
+<td><code>/plan</code> 给配置加一项</td>
+<td>文件没有被修改；会话有效</td>
+<td>通过 <code>present_plan</code> 提交了计划</td>
+</tr>
+<tr>
+<td>compact</td>
+<td>先读大文件，再 <code>--resume</code> 执行 <code>/compact</code></td>
+<td>生成了 <code>.compact-1.json</code> 归档；压缩后会话更小且有效</td>
+<td>—</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-12">6. 风险与应对</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>风险</th>
+<th>应对</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模型随机性导致误报</td>
+<td>硬检查只看结果；提示词明确要求输出格式；检查回答时忽略空白和大小写</td>
+</tr>
+<tr>
+<td>费用</td>
+<td>场景小；<code>--max-steps</code> 有上限；可以用 <code>--only</code> 只跑部分场景</td>
+</tr>
+<tr>
+<td>Key 泄露</td>
+<td>Key 只放在环境变量中；报告里只写厂商和模型名；工作区是临时目录</td>
+</tr>
+<tr>
+<td>厂商限流</td>
+<td>场景按顺序执行；失败信息里保留 stderr 末尾内容，便于判断原因</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-13">7. 测试计划</h2>
+<ul>
+<li><code>--self-test</code>：本地假模型加 release 二进制，7 个场景全部通过（已在开发环境验证）。</li>
+<li>缺少 Key 时：给出明确提示并退出，退出码为 2，不启动任何场景。</li>
+<li>真实模型：需要在有 Key 的机器上运行 <code>python3 scripts/smoke_real_model.py --binary target/release/mako --provider qwen</code>，或者手动触发 <code>smoke.yml</code>。</li>
+</ul>
+</div></details>
+<nav class="pager" aria-label="继续阅读"><a href="cli-distribution.html"><small>← 上一篇</small>从 0.8.0 退回 0.7.0，再升上来一次</a><a href="../#blog"><small>技术博客</small>查看全部文章</a></nav>
+</article>
+<aside class="toc"><b>本篇目录</b>
+<a href="#main">开篇</a><a href="#how">把结果和做法分开判定</a><a href="#check">本地自检能证明哪一部分</a><a href="#design">完整技术方案</a>
+<nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
+<a href="#part-2">1. 结论</a>
+<a href="#part-3">2. 背景与问题</a>
+<a href="#part-4">3. 目标与非目标</a>
+<a href="#part-5">4. 关键决策与理由</a>
+<a href="#part-11">5. 场景</a>
+<a href="#part-12">6. 风险与应对</a>
+<a href="#part-13">7. 测试计划</a></nav>
+<a href="../#blog">← 全部文章</a></aside>
+</main>
+<footer class="wrap footer"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></footer>
+</body></html>
