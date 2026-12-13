@@ -394,7 +394,7 @@ async fn a_goal_saved_as_active_is_paused_when_the_session_is_resumed() {
     let path = temp.path().join("s.session.json");
     let session = json!({
         "version": 1, "provider": "test", "model": "test",
-        "workspace": temp.path(),
+        "workspace": temp.path().canonicalize().unwrap(),
         "messages": [{"role":"system","content":"x"}],
         "goal": {"objective":"做完它","status":"active","turns":3,"total_turns":3,
                  "max_turns":20,"tokens_used":10,"elapsed_secs":5}

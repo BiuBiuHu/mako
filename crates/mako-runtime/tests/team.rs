@@ -11,12 +11,13 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+type CallLog = Arc<Mutex<Vec<(String, Instant, Instant)>>>;
 type Script = dyn Fn(&str, &[Message]) -> (u64, Value) + Send + Sync;
 
 /// Routes each request by the agent it comes from (lead or `teammate "x"`).
 struct Router {
     script: Box<Script>,
-    calls: Arc<Mutex<Vec<(String, Instant, Instant)>>>,
+    calls: CallLog,
 }
 
 fn who(messages: &[Message]) -> String {
@@ -94,10 +95,7 @@ async fn finished(runtime: &RuntimeHandle, secs: u64) -> RuntimeSnapshot {
     .expect("run did not finish in time")
 }
 
-fn runtime(
-    dir: &std::path::Path,
-    script: Box<Script>,
-) -> (RuntimeHandle, Arc<Mutex<Vec<(String, Instant, Instant)>>>) {
+fn runtime(dir: &std::path::Path, script: Box<Script>) -> (RuntimeHandle, CallLog) {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let provider = Router {
         script,
@@ -562,4 +560,64 @@ async fn concurrent_teammate_approvals_are_queued_one_at_a_time() {
     let snapshot = finished(&runtime, 10).await;
     assert_eq!(snapshot.last_result.unwrap().text, "DONE");
     assert!(temp.path().join("alpha.txt").exists() && temp.path().join("beta.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn goal_waits_for_a_teammate_then_uses_code_mode_to_verify_the_result() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = |name: &str, messages: &[Message]| {
+        let results = tool_results(messages);
+        let reply = match (name, results.len()) {
+            ("worker", 0) => tools(vec![call(
+                "write",
+                "write_file",
+                json!({"path":"out.txt","content":"verified"}),
+            )]),
+            ("worker", _) => text("WORKER_FINISHED"),
+            ("lead", 0) => tools(vec![call(
+                "spawn",
+                "team_spawn",
+                json!({"name":"worker","prompt":"write out.txt"}),
+            )]),
+            ("lead", 1) if !transcript(messages).contains("WORKER_FINISHED") => {
+                text("Waiting for report")
+            }
+            ("lead", 1) => tools(vec![call(
+                "read",
+                "execute_code",
+                json!({"code":"return tools.read_file({path:'out.txt'}).text;"}),
+            )]),
+            ("lead", 2) => {
+                assert!(results[1].to_string().contains("verified"), "{results:?}");
+                tools(vec![call(
+                    "done",
+                    "update_goal",
+                    json!({"status":"complete","summary":"verified out.txt"}),
+                )])
+            }
+            ("lead", _) => text("Done"),
+            _ => panic!("unexpected agent {name}"),
+        };
+        (0, reply)
+    };
+    let (runtime, _) = runtime(temp.path(), Box::new(script));
+    runtime.submit("/code").unwrap();
+    assert!(finished(&runtime, 5).await.code_mode);
+    runtime
+        .set_goal("write and verify out.txt", &Default::default())
+        .unwrap();
+    let snapshot = finished(&runtime, 10).await;
+    assert_eq!(
+        snapshot.status,
+        RuntimeStatus::Completed,
+        "{:?}",
+        snapshot.last_error
+    );
+    assert_eq!(
+        snapshot.goal.unwrap().status,
+        mako_runtime::GoalStatus::Complete
+    );
+    let team = snapshot.team.unwrap();
+    assert_eq!(team.members.len(), 1);
+    assert_eq!(team.members[0].status, MemberStatus::Idle);
 }

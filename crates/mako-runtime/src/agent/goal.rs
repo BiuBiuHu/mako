@@ -311,7 +311,10 @@ impl Agent {
     ) -> Result<RunResult> {
         let started = std::time::Instant::now();
         self.goal_pause.store(false, Ordering::SeqCst);
+        // One run spans all goal turns, including pauses, errors and cancellation.
+        self.team_begin_run(cancellation);
         let outcome = self.goal_loop(fresh, cancellation, emit).await;
+        self.team_end_run().await;
         self.tools_disabled = false;
         if let Some(goal) = self.session.goal.as_mut() {
             goal.elapsed_secs += started.elapsed().as_secs();

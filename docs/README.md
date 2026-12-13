@@ -46,6 +46,7 @@
 | 工作区工具（文件读写、Shell、路径校验、进程清理） | [workspace-tools](workspace-tools/04-engineering/technical-design.md) | `crates/mako-sdk/src/tools.rs` |
 | 正则搜索 grep 与按模式找文件 glob | [grep-glob](grep-glob/04-engineering/technical-design.md) | `crates/mako-sdk/src/tools/finder.rs` |
 | 交互审批、会话授权、`/undo` | [interactive-approvals](interactive-approvals/04-engineering/technical-design.md) | `crates/mako-runtime/src/approvals.rs`、`crates/mako-sdk/src/tools/changes.rs` |
+| Code Mode `/code` | [code-mode](code-mode/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/code_mode.rs` |
 | MCP（外部工具服务器） | [mcp](mcp/04-engineering/technical-design.md) | `crates/mako-sdk/src/mcp/` |
 
 ### 上下文管理
@@ -60,6 +61,8 @@
 
 | 功能 | 技术方案 | 主要代码 |
 |---|---|---|
+| 目标模式 `/goal` | [goal-mode](goal-mode/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/goal.rs` |
+| 团队模式 `/team` | [agent-team](agent-team/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/team.rs` |
 | 待办清单与计划模式（`/plan`、`/approve`） | [todos-plan-mode](todos-plan-mode/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/planning.rs` |
 | 运行中插话 | [mid-run-steering](mid-run-steering/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/steering.rs` |
 | 项目定制（AGENTS.md、rules、skills、subagents） | [project-customization](project-customization/04-engineering/technical-design.md) | `crates/mako-sdk/src/project.rs`、`crates/mako-runtime/src/agent/extensions.rs` |
@@ -79,16 +82,6 @@
 | 功能 | 技术方案 | 主要代码 |
 |---|---|---|
 | 真实模型冒烟测试 | [real-model-smoke](real-model-smoke/04-engineering/technical-design.md) | `scripts/smoke_real_model.py` |
-
-## 开发中（尚未合入 main）
-
-这些功能在各自的 PR 中开发，技术方案随 PR 一起提交，合入后补入上面的表格：
-
-| 功能 | PR | 技术方案位置（PR 分支内） |
-|---|---|---|
-| 目标模式 `/goal` | [#28](https://github.com/BiuBiuHu/mako/pull/28) | `docs/goal-mode/04-engineering/technical-design.md` |
-| Code Mode（模型写 JavaScript 批量调用工具） | [#29](https://github.com/BiuBiuHu/mako/pull/29) | `docs/code-mode/04-engineering/technical-design.md` |
-| Agent Team（lead + 并行队友） | [#30](https://github.com/BiuBiuHu/mako/pull/30) | `docs/agent-team/04-engineering/technical-design.md` |
 
 ## 其它文档
 
