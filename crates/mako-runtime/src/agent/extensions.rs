@@ -173,6 +173,10 @@ impl Agent {
         self.plan_mode = false;
         self.last_prompt = None;
         self.delegations = 0;
+        self.pending_images.clear();
+        if let Some(hub) = self.mcp() {
+            hub.reset_session_trust();
+        }
         self.steering.lock().unwrap().clear();
         if let Some(approvals) = &self.approvals {
             approvals.reset_session();

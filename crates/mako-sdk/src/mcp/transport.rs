@@ -535,13 +535,14 @@ fn event_data(event: &str) -> String {
 
 /// RFC 9110 header-safe values pass through; anything else uses the MCP Base64 sentinel.
 pub(crate) fn header_value(value: &str) -> String {
+    let already_encoded = value.starts_with("=?base64?") && value.ends_with("?=");
     let safe = !value.is_empty()
         && value
             .bytes()
             .all(|b| b == b' ' || b == b'\t' || (0x21..=0x7e).contains(&b))
         && !value.starts_with([' ', '\t'])
         && !value.ends_with([' ', '\t'])
-        && !(value.starts_with("=?base64?") && value.ends_with("?="));
+        && !already_encoded;
     if safe {
         value.into()
     } else {

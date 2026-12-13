@@ -93,6 +93,7 @@ struct State {
 }
 
 pub struct McpHub {
+    trust_project_at_start: bool,
     root: PathBuf,
     state: Mutex<State>,
     connecting: tokio::sync::watch::Sender<usize>,
@@ -176,6 +177,7 @@ impl McpHub {
             .map(|(n, _)| n.clone())
             .collect();
         let hub = Arc::new(Self {
+            trust_project_at_start: trust_project,
             root: root.to_owned(),
             state: Mutex::new(state),
             connecting: tokio::sync::watch::Sender::new(0),
@@ -274,6 +276,30 @@ impl McpHub {
             self.start(name);
         }
         names
+    }
+
+    /// Drop interactive project trust on a conversation change. User servers
+    /// and explicit host grants (--trust-project-mcp) outlive a conversation.
+    pub fn reset_session_trust(&self) {
+        if self.trust_project_at_start {
+            return;
+        }
+        let mut state = self.state.lock().unwrap();
+        for server in state.servers.values_mut() {
+            if server.source.is_none()
+                || matches!(server.status, Status::Disabled | Status::Untrusted)
+            {
+                continue;
+            }
+            // Ignore even a handshake that completes after the session changes.
+            server.generation += 1;
+            server.status = Status::Untrusted;
+            server.tools.clear();
+            server.warnings.clear();
+            if let Some(client) = server.client.take() {
+                spawn_close(client);
+            }
+        }
     }
 
     /// Reconnect one server, or all trusted and enabled ones.

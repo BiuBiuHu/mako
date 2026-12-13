@@ -236,6 +236,19 @@ async fn tools_need_the_mcp_capability_and_project_servers_need_trust() {
         .execute_approved("mcp__proj__echo", r#"{"text":"x"}"#)
         .await;
     assert_eq!(approved["result"], "echo:x");
+    hub.reset_session_trust();
+    assert_eq!(hub.status().0[0].status, Status::Untrusted);
+    assert!(hub.restart(Some("proj")).is_err());
+    assert!(
+        tools
+            .approval_definitions()
+            .iter()
+            .all(|d| d["function"]["name"] != "mcp__proj__echo")
+    );
+    assert_eq!(hub.trust_project(), ["proj"]);
+    hub.reset_session_trust();
+    hub.ready().await;
+    assert_eq!(hub.status().0[0].status, Status::Untrusted);
     hub.shutdown().await;
 }
 

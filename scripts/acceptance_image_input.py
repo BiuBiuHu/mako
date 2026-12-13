@@ -9,7 +9,7 @@ A loopback OpenAI-compatible fixture records every request body. The real
      image as the next user message, the session stores references only.
   B. text-only model: attaching is refused with a hint; no `view_image` tool.
   C. `mako run --image`, both models.
-The clipboard is a fake `xclip` on PATH (the real one needs an X server).
+Mock the clipboard reader on PATH so the test never reads a personal clipboard.
 Run: work/qa-venv/bin/python scripts/acceptance_image_input.py --binary target/release/mako
 """
 import argparse
@@ -18,6 +18,7 @@ import json
 import os
 import stat
 import struct
+import sys
 import subprocess
 import threading
 import zlib
@@ -121,6 +122,16 @@ api_key_env = "MAKO_IMAGE_FIXTURE_KEY"
     xclip = fakebin / "xclip"
     xclip.write_text(f'#!/bin/sh\ncase "$*" in *image/png*) cat "{fakebin}/clip.png";; *) exit 1;; esac\n')
     xclip.chmod(xclip.stat().st_mode | stat.S_IEXEC)
+    if sys.platform == "darwin":
+        osascript = fakebin / "osascript"
+        osascript.write_text(f'''#!{sys.executable}
+import sys
+from pathlib import Path
+target = Path(sys.argv[2].split('"')[1])
+assert target.suffix == ".png" and target.is_file() and target.stat().st_size == 0
+target.write_bytes(Path(__file__).with_name("clip.png").read_bytes())
+''')
+        osascript.chmod(0o700)
     os.environ["MAKO_IMAGE_FIXTURE_KEY"] = KEY
     os.environ.pop("WAYLAND_DISPLAY", None)
     session = workspace / ".mako/sessions/img.session.json"

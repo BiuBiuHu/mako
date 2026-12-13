@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import acceptance_tui as harness
+from acceptance_image_input import SHOT, data_url, images_of
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "work/mcp-acceptance"
@@ -33,6 +34,8 @@ class Handler(BaseHTTPRequestHandler):
         tools = [t["function"]["name"] for t in body.get("tools", [])]
         REQUESTS.append({"tools": tools, "last": body["messages"][-1]})
         last = body["messages"][-1]
+        user = next(m for m in reversed(body["messages"]) if m["role"] == "user")
+        assert images_of(user) == [data_url(SHOT)] and "view_image" in tools
         call = harness.call
         if last["role"] == "user":
             # Both the user server and the now-trusted project server are offered.
@@ -68,6 +71,7 @@ def main():
 [providers.mcp-fixture]
 base_url = "http://127.0.0.1:{server.server_port}/v1"
 model = "mcp-fixture"
+vision_models = ["mcp-fixture"]
 api_key_env = "MAKO_MCP_FIXTURE_KEY"
 
 [mcp_servers.fake]
@@ -99,6 +103,9 @@ args = [{json.dumps(str(FIXTURE))}, "stdio", "modern", {json.dumps(str(user_log)
         terminal.wait(lambda: "已信任并开始连接：proj" in terminal.text)
         terminal.snapshot("03-trusted")
         terminal.send(b"\x1b")
+        (workspace / "shot.png").write_bytes(SHOT)
+        submit("/image shot.png")
+        terminal.wait(lambda: "[1] shot.png" in terminal.text)
         submit("call both servers")
         terminal.wait(lambda: "权限审批" in terminal.text and "mcp__proj__echo" in terminal.text)
         assert "MCP 外部工具" in terminal.text
@@ -109,10 +116,15 @@ args = [{json.dumps(str(FIXTURE))}, "stdio", "modern", {json.dumps(str(user_log)
         assert len(REQUESTS) == 3, REQUESTS
         legacy = [json.loads(line) for line in project_log.read_text().splitlines()]
         assert any(m.get("method") == "initialize" for m in legacy), "project server used the legacy handshake"
+        submit("/new")
+        terminal.wait(lambda: "已创建新会话" in terminal.text)
+        submit("/mcp")
+        terminal.wait(lambda: "## fake" in terminal.text and "已连接" in terminal.text and "未信任" in terminal.text)
+        terminal.snapshot("06-new-session")
         terminal.quit()
         (OUT / "result.json").write_text(json.dumps({"result": "PASS", "fixture": "loopback model + fake MCP servers",
             "requests": len(REQUESTS), "checks": ["user server auto-starts", "project server waits for /mcp trust",
-            "/mcp status", "first run offers both servers' tools", "approval popup names MCP capability",
+            "/mcp status", "image preserved across approved MCP calls", "first run offers both servers' tools", "approval popup names MCP capability",
             "session grant covers the second MCP call", "legacy server via initialize fallback"]},
             ensure_ascii=False, indent=2))
         print(f"PASS: MCP PTY acceptance, {len(REQUESTS)} fixture requests; evidence: {OUT}")
