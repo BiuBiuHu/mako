@@ -657,3 +657,103 @@ async fn explicit_denial_is_not_bypassed_by_a_later_session_grant_in_the_same_ta
     assert!(temp.path().join("other.txt").exists());
     runtime.shutdown().await;
 }
+
+#[tokio::test]
+async fn new_and_resume_isolate_grants_and_preserve_startup_flags() {
+    use mako_runtime::ApprovalDecision::*;
+    let temp = tempfile::tempdir().unwrap();
+    let mut agent = approval_agent(
+        temp.path(),
+        vec![
+            batch(vec![mutation("one", "a.txt")]),
+            done(),
+            batch(vec![mutation("two", "b.txt")]),
+            done(),
+        ],
+        Permissions {
+            write: false,
+            shell: true,
+        },
+    );
+    let first = temp.path().join(".mako/sessions/first.session.json");
+    agent.set_session(&first, false).unwrap();
+    let runtime = RuntimeHandle::new_interactive(agent);
+    runtime.submit("first task").unwrap();
+    let a = approval(&runtime, 0).await;
+    assert!(runtime.approve(a.run_id, a.approval_id, AllowSession));
+    finished(&runtime).await;
+    assert!(runtime.snapshot().permissions.write);
+    let saved = std::fs::read(&first).unwrap();
+    runtime.new_session().unwrap();
+    assert!(!runtime.snapshot().permissions.write && runtime.snapshot().permissions.shell);
+    assert!(runtime.undo_file(false).is_err());
+    let rows = runtime.recent_sessions().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].title, "first task");
+    runtime.submit("second task").unwrap();
+    let b = approval(&runtime, a.approval_id).await;
+    assert!(!temp.path().join("b.txt").exists());
+    assert!(runtime.approve(b.run_id, b.approval_id, AllowSession));
+    finished(&runtime).await;
+    assert!(
+        runtime
+            .resume_session(Path::new("../first.session.json"))
+            .is_err()
+    );
+    assert!(runtime.snapshot().permissions.write);
+    runtime.resume_session(&rows[0].path).unwrap();
+    assert_eq!(runtime.transcript().unwrap()[0].content, "first task");
+    assert!(!runtime.snapshot().permissions.write && runtime.snapshot().permissions.shell);
+    assert_eq!(saved, std::fs::read(&first).unwrap());
+    runtime.revoke_permissions().unwrap();
+    runtime.new_session().unwrap();
+    assert!(!runtime.snapshot().permissions.shell);
+}
+
+#[tokio::test]
+async fn overwrite_review_rechecks_and_undo_protects_external_edits() {
+    use mako_runtime::ApprovalDecision::*;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("old.txt");
+    std::fs::write(&path, "original").unwrap();
+    let runtime = RuntimeHandle::new_interactive(approval_agent(
+        temp.path(),
+        vec![
+            batch(vec![mutation("one", "old.txt")]),
+            done(),
+            batch(vec![mutation("two", "old.txt"), mutation("new", "new.txt")]),
+            done(),
+        ],
+        Permissions::default(),
+    ));
+    runtime.submit("first").unwrap();
+    let a = approval(&runtime, 0).await;
+    assert_eq!(a.previous_content.as_deref(), Some("original"));
+    assert!(!serde_json::to_string(&a).unwrap().contains("original"));
+    std::fs::write(&path, "edited before approval").unwrap();
+    assert!(runtime.approve(a.run_id, a.approval_id, AllowOnce));
+    finished(&runtime).await;
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "edited before approval"
+    );
+    assert!(runtime.undo_file(false).is_err());
+    runtime.submit("second").unwrap();
+    let b = approval(&runtime, a.approval_id).await;
+    assert!(runtime.approve(b.run_id, b.approval_id, AllowSession));
+    finished(&runtime).await;
+    assert!(runtime.undo_file(false).unwrap().contains("new.txt"));
+    assert!(temp.path().join("new.txt").exists());
+    runtime.undo_file(true).unwrap();
+    assert!(!temp.path().join("new.txt").exists());
+    std::fs::write(&path, "my new edits").unwrap();
+    assert!(runtime.undo_file(true).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "my new edits");
+    std::fs::write(&path, "approved").unwrap();
+    runtime.undo_file(true).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "edited before approval"
+    );
+    assert!(runtime.undo_file(false).is_err());
+}

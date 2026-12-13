@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
 
-const REPOSITORY: &str = "BiuBiuHu/codingAgent";
+const REPOSITORY: &str = "BiuBiuHu/mako";
 const API: &str = "https://api.github.com";
 const TARGET: &str = env!("MAKO_TARGET");
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -206,13 +206,47 @@ fn token() -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
-fn write_candidate(path: &Path, data: &[u8], version: &Version) -> Result<()> {
+#[cfg(target_os = "macos")]
+fn verify_signer(path: &Path) -> Result<()> {
+    let result = std::process::Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict"])
+        .arg(format!(
+            "-R={}",
+            include_str!("../../../scripts/mako.requirement").trim()
+        ))
+        .arg(path)
+        .output()
+        .context("无法检查开发者签名")?;
+    ensure!(
+        result.status.success(),
+        "Mako 开发者签名验证失败，未运行下载的程序"
+    );
+    Ok(())
+}
+
+fn write_candidate(path: &Path, data: &[u8], version: &Version, explicit_pin: bool) -> Result<()> {
     std::fs::write(path, data)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
     }
+    #[cfg(target_os = "macos")]
+    {
+        let legacy = explicit_pin && {
+            let pin = format!("{:x}  {version}", Sha256::digest(data));
+            include_str!("../../../scripts/legacy-macos.sha256")
+                .lines()
+                .any(|line| line == pin)
+        };
+        if legacy {
+            eprintln!("已核对历史版本的固定摘要，旧版无 Developer ID 签名。");
+        } else {
+            verify_signer(path)?;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = explicit_pin;
     let result = std::process::Command::new(path)
         .arg("--version")
         .output()
@@ -244,7 +278,12 @@ pub async fn run(options: Options) -> Result<()> {
     let candidate = temporary
         .path()
         .join(if cfg!(windows) { "mako.exe" } else { "mako" });
-    write_candidate(&candidate, &data, &next)?;
+    write_candidate(
+        &candidate,
+        &data,
+        &next,
+        options.force && options.version.is_some(),
+    )?;
     self_replace::self_replace(candidate)
         .context("无法替换程序。请确认安装目录可写，或用安装脚本指定用户目录")?;
     println!("已安装 {next}。会话、模型配置和系统凭证保持不变。");
@@ -352,4 +391,33 @@ mod tests {
         assert!(!error.contains("fixture-token"));
         task.await.unwrap();
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn untrusted_candidate_is_never_executed() {
+    let temp = tempfile::tempdir().unwrap();
+    let marker = temp.path().join("unexpected");
+    let script = format!(
+        "#!/bin/sh\ntouch '{}'\necho 'mako 0.6.0'\n",
+        marker.display()
+    );
+    let error = write_candidate(
+        &temp.path().join("mako"),
+        script.as_bytes(),
+        &Version::new(0, 6, 0),
+        false,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("开发者签名"));
+    assert!(
+        write_candidate(
+            &temp.path().join("legacy"),
+            script.as_bytes(),
+            &Version::new(0, 5, 1),
+            true
+        )
+        .is_err()
+    );
+    assert!(!marker.exists());
 }

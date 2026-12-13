@@ -15,6 +15,29 @@ use std::{
 
 type Keys = Arc<Mutex<BTreeMap<String, (String, String)>>>;
 
+enum Credential {
+    Saved(String),
+    Prompt,
+    Cancelled,
+}
+
+async fn load_credential<F: std::future::Future<Output = Result<mako_tui::CredentialRecovery>>>(
+    mut load: impl FnMut() -> Result<Option<String>>,
+    mut recover: impl FnMut() -> F,
+) -> Result<Credential> {
+    loop {
+        match load() {
+            Ok(Some(key)) => return Ok(Credential::Saved(key)),
+            Ok(None) => return Ok(Credential::Prompt),
+            Err(_) => match recover().await? {
+                mako_tui::CredentialRecovery::Retry => continue,
+                mako_tui::CredentialRecovery::EnterKey => return Ok(Credential::Prompt),
+                mako_tui::CredentialRecovery::Cancel => return Ok(Credential::Cancelled),
+            },
+        }
+    }
+}
+
 async fn key_for(
     name: &str,
     provider: &ProviderConfig,
@@ -26,35 +49,27 @@ async fn key_for(
         if let Some(key) = keys.lock().unwrap().get(&id).cloned() {
             return Ok(Some(key));
         }
-        #[cfg(target_os = "macos")]
-        if std::env::var(&provider.api_key_env)
+        let env = std::env::var(&provider.api_key_env)
             .ok()
-            .is_none_or(|v| v.trim().is_empty())
-        {
-            eprintln!(
-                "正在检查系统凭证库。若出现‘登录钥匙串’授权弹窗，请输入 Mac 登录密码；API Key 在程序表单中填写。"
-            );
-        }
-        // A locked/unavailable store leads to an actionable input form. Its save
-        // callback reports failure in-place; the user may explicitly choose Ctrl+R.
-        if let Ok(Some(key)) = resolve_key(
-            &NativeStore,
-            name,
-            &provider.base_url,
-            std::env::var(&provider.api_key_env).ok(),
-        ) {
-            let source = if std::env::var(&provider.api_key_env)
-                .ok()
-                .is_some_and(|v| !v.trim().is_empty())
-            {
-                "环境变量"
-            } else {
-                "系统凭证库"
+            .filter(|key| !key.trim().is_empty());
+        let source = if env.is_some() {
+            "环境变量"
+        } else {
+            "系统凭证库"
+        };
+        let outcome = load_credential(
+            || resolve_key(&NativeStore, name, &provider.base_url, env.clone()),
+            || mako_tui::credential_recovery(name, &provider.api_key_env),
+        )
+        .await?;
+        match outcome {
+            Credential::Saved(key) => {
+                let value = (key, source.to_owned());
+                keys.lock().unwrap().insert(id, value.clone());
+                return Ok(Some(value));
             }
-            .to_owned();
-            let value = (key, source);
-            keys.lock().unwrap().insert(id, value.clone());
-            return Ok(Some(value));
+            Credential::Prompt => {}
+            Credential::Cancelled => return Ok(None),
         }
     }
     let title = format!("{name}/{}", provider.model);
@@ -263,4 +278,49 @@ pub async fn launch(
         eprintln!("工作区偏好保存失败；已有会话文件保留，可通过 --session / --resume 恢复。");
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mako_tui::CredentialRecovery;
+    use std::future::ready;
+
+    #[tokio::test]
+    async fn locked_store_can_retry_or_cancel_without_replacing_a_key() {
+        let mut reads = 0;
+        let value = load_credential(
+            || {
+                reads += 1;
+                if reads == 1 {
+                    anyhow::bail!("locked")
+                }
+                Ok(Some("fixture".into()))
+            },
+            || ready(Ok(CredentialRecovery::Retry)),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(value,Credential::Saved(key) if key=="fixture"));
+        assert_eq!(reads, 2);
+        let denied = || anyhow::bail!("denied");
+        assert!(matches!(
+            load_credential(denied, || ready(Ok(CredentialRecovery::Cancel)))
+                .await
+                .unwrap(),
+            Credential::Cancelled
+        ));
+        assert!(matches!(
+            load_credential(denied, || ready(Ok(CredentialRecovery::EnterKey)))
+                .await
+                .unwrap(),
+            Credential::Prompt
+        ));
+        assert!(matches!(
+            load_credential(|| Ok(None), || ready(Ok(CredentialRecovery::Cancel)))
+                .await
+                .unwrap(),
+            Credential::Prompt
+        ));
+    }
 }

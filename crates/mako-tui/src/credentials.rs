@@ -135,6 +135,39 @@ pub async fn prompt_api_key_persisted(
     }
 }
 
+pub enum CredentialRecovery {
+    Retry,
+    EnterKey,
+    Cancel,
+}
+
+/// No editable secret field until the user explicitly chooses to replace the key.
+pub async fn credential_recovery(provider: &str, environment: &str) -> Result<CredentialRecovery> {
+    let mut terminal = ratatui::try_init()?;
+    let _restore = super::Restore;
+    terminal.clear()?;
+    loop {
+        terminal.draw(|frame| {
+            let body=format!("{provider} 的凭证暂时无法读取，原有密钥未修改。\n请解锁系统凭证库并允许访问，或设置 {environment} 后重新启动。\n\nEnter 重试读取 · F3 手动输入新 Key · Esc 取消");
+            frame.render_widget(Paragraph::new(body).wrap(Wrap{trim:false}).block(Block::bordered().title(" 无法读取系统凭证库 ")),frame.area());
+        })?;
+        if let Event::Key(key) = super::read_terminal_event().await? {
+            if key.kind == KeyEventKind::Release {
+                continue;
+            }
+            match key.code {
+                KeyCode::Enter => return Ok(CredentialRecovery::Retry),
+                KeyCode::F(3) => return Ok(CredentialRecovery::EnterKey),
+                KeyCode::Esc => return Ok(CredentialRecovery::Cancel),
+                KeyCode::Char('q' | 'c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    return Ok(CredentialRecovery::Cancel);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

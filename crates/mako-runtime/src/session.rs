@@ -39,16 +39,23 @@ pub enum TodoStatus {
 
 impl Session {
     pub fn load(path: &Path, provider: &str, model: &str, workspace: &Path) -> Result<Self> {
+        let session = Self::read(path, workspace)?;
+        ensure!(
+            session.provider == provider && session.model == model,
+            "会话使用 {}/{}，请先按 F2 切换到该模型",
+            session.provider,
+            session.model
+        );
+        Ok(session)
+    }
+
+    pub(crate) fn read(path: &Path, workspace: &Path) -> Result<Self> {
         let file = std::fs::File::open(path).context("无法读取会话")?;
         let mut bytes = Vec::new();
         file.take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
         ensure!(bytes.len() <= 16 * 1024 * 1024, "会话超过 16 MiB");
         let session: Self = serde_json::from_slice(&bytes).context("会话格式错误")?;
         ensure!(session.version == 1, "不支持的会话版本");
-        ensure!(
-            session.provider == provider && session.model == model,
-            "会话 provider/model 不匹配"
-        );
         ensure!(session.workspace == workspace, "会话工作目录不匹配");
         session.validate()?;
         Ok(session)

@@ -30,6 +30,9 @@ pub struct ApprovalRequest {
     pub permission: PermissionKind,
     /// Exact arguments passed to the tool, never a model-authored summary.
     pub arguments: String,
+    /// Local preview only. Do not serialize file contents into host events.
+    #[serde(skip)]
+    pub previous_content: Option<Arc<str>>,
 }
 
 struct Pending {
@@ -40,6 +43,8 @@ struct State {
     run_id: u64,
     next_id: u64,
     permissions: Permissions,
+    startup: Permissions,
+    undo: std::collections::VecDeque<mako_sdk::tools::FileChange>,
     pending: Option<Pending>,
     denied: HashSet<(String, String)>,
 }
@@ -52,6 +57,8 @@ impl Approvals {
             run_id: 0,
             next_id: 0,
             permissions,
+            startup: permissions,
+            undo: Default::default(),
             pending: None,
             denied: HashSet::new(),
         })))
@@ -63,7 +70,39 @@ impl Approvals {
         state.pending = None;
     }
     pub fn revoke(&self) {
-        self.0.lock().unwrap().permissions = Permissions::default();
+        let mut state = self.0.lock().unwrap();
+        state.permissions = Permissions::default();
+        // A manual revocation must survive session changes.
+        state.startup = Permissions::default();
+    }
+    pub fn reset_session(&self) {
+        let mut state = self.0.lock().unwrap();
+        state.undo.clear();
+        state.permissions = state.startup;
+        state.denied.clear();
+    }
+    pub fn record(&self, change: mako_sdk::tools::FileChange) {
+        if !change.changed() {
+            return;
+        }
+        let mut state = self.0.lock().unwrap();
+        if state.undo.len() >= 10 {
+            state.undo.pop_front();
+        }
+        state.undo.push_back(change);
+    }
+    pub fn undo(&self, confirm: bool) -> anyhow::Result<String> {
+        let mut state = self.0.lock().unwrap();
+        let change = state
+            .undo
+            .back()
+            .ok_or_else(|| anyhow::anyhow!("本会话没有可撤销的文件操作。"))?;
+        let description = change.description();
+        if confirm {
+            change.undo()?;
+            state.undo.pop_back();
+        }
+        Ok(description)
     }
     pub fn permissions(&self) -> Permissions {
         self.0.lock().unwrap().permissions
@@ -98,7 +137,7 @@ impl Approvals {
     pub async fn request(
         &self,
         call: &ToolCall,
-        workspace: &Path,
+        review: (&Path, Option<Arc<str>>),
         permission: PermissionKind,
         cancellation: &CancellationToken,
         emit: &(dyn Fn(ProgressEvent) + Send + Sync),
@@ -120,7 +159,8 @@ impl Approvals {
                 run_id: state.run_id,
                 call_id: call.id.clone(),
                 actor: actor.map(str::to_owned),
-                workspace: workspace.to_owned(),
+                workspace: review.0.to_owned(),
+                previous_content: review.1,
                 tool_name: name.into(),
                 permission,
                 arguments: arguments.into(),

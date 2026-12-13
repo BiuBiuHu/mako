@@ -3,7 +3,7 @@
 set -eu
 MAKO_VERSION=${MAKO_VERSION:-${HAN_AGENT_VERSION:-latest}}
 MAKO_INSTALL_DIR=${MAKO_INSTALL_DIR:-${HAN_AGENT_INSTALL_DIR:-"$HOME/.local/bin"}}
-repo=BiuBiuHu/codingAgent
+repo=BiuBiuHu/mako
 fail() { echo "安装失败：$*" >&2; exit 1; }
 case "$MAKO_VERSION" in
   latest) release_path=latest/download; release_tag= ;;
@@ -46,6 +46,15 @@ case "$expected" in *[!0-9a-fA-F]*) fail '摘要无效';; esac
 if [ "$hash_tool" = sha256sum ]; then actual=$(sha256sum "$stage/$asset" | awk '{print $1}')
 else actual=$(shasum -a 256 "$stage/$asset" | awk '{print $1}'); fi
 [ "$actual" = "$expected" ] || fail 'SHA-256 不匹配，旧程序保持不变'
+# Standalone bootstrap: keep in sync with scripts/mako.requirement.
+requirement='identifier "io.github.biubiuhu.mako" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "34FC22LBT5"'
+case "$release_tag:$actual" in
+  v0.4.0:59b810baec618e07e8bb447de10404125b1c79288d56aae0fc8d0e6dd6f39b8e) echo "已核对历史版本 0.4.0 的固定摘要。" >&2 ;;
+  v0.4.1:16e7c054001232757c8f6f2fb176ed7fd1f961523c72b4bd46d9185bab34e3a2) echo "已核对历史版本 0.4.1 的固定摘要。" >&2 ;;
+  v0.5.0:529c76eee1522cf5bc8b4f38198580d77ae371eb6f27802fd36a4385b75ddb36) echo "已核对历史版本 0.5.0 的固定摘要。" >&2 ;;
+  v0.5.1:6fbad4edbd6ef7d5df307fd999d06eaf83cb6056b3457c712b57d43a60fb401f) echo "已核对历史版本 0.5.1 的固定摘要。" >&2 ;;
+  *) /usr/bin/codesign --verify --strict -R="$requirement" "$stage/$asset" || fail 'Mako 开发者签名验证失败，未运行下载的程序' ;;
+esac
 chmod 755 "$stage/$asset"
 installed_version=$("$stage/$asset" --version) || fail '程序无法运行，请检查 macOS 版本；旧程序保持不变'
 case "$installed_version" in 'mako '[0-9]*.[0-9]*.[0-9]*) ;; *) fail '包中的程序无效';; esac

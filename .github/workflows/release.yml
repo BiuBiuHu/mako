@@ -37,7 +37,7 @@ jobs:
     runs-on: macos-26
     env:
       TARGET: aarch64-apple-darwin
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -108,6 +108,19 @@ jobs:
           work/qa-venv/bin/python scripts/acceptance_launch.py --binary target/release/mako
           work/qa-venv/bin/python scripts/acceptance_approvals.py --binary target/release/mako
           work/qa-venv/bin/python scripts/acceptance_workbench.py --binary target/release/mako
+          work/qa-venv/bin/python scripts/acceptance_sessions.py --binary target/release/mako
+      - name: Notarize signed release with Apple
+        env:
+          APPLE_ID: ${{ secrets.MAKO_NOTARY_APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.MAKO_NOTARY_APP_PASSWORD }}
+        run: |
+          python3 scripts/test_notarization.py
+          python3 scripts/notarize_macos.py --binary dist/release/mako-aarch64-apple-darwin.bin --receipt work/notarization.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notarization-receipt
+          path: work/notarization.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: binary-aarch64-apple-darwin

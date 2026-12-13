@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
+mod changes;
 mod finder;
+pub use changes::FileChange;
 
 const MAX_FILE: u64 = 2 * 1024 * 1024;
 const MAX_OUTPUT: usize = 32_000;
@@ -60,6 +62,10 @@ pub trait ToolExecutor: Send + Sync {
     fn approval_definitions(&self) -> Vec<Value> {
         self.definitions()
     }
+    /// Optional local review state. Custom executors need not support file undo.
+    fn prepare_change(&self, _name: &str, _arguments: &str) -> Result<Option<FileChange>> {
+        Ok(None)
+    }
     /// Called only after the runtime has approved this exact invocation.
     async fn execute_approved(&self, name: &str, arguments: &str) -> Value {
         self.execute(name, arguments).await
@@ -79,6 +85,9 @@ impl ToolExecutor for WorkspaceTools {
     }
     async fn execute(&self, name: &str, arguments: &str) -> Value {
         self.execute(name, arguments).await
+    }
+    fn prepare_change(&self, name: &str, arguments: &str) -> Result<Option<FileChange>> {
+        FileChange::prepare(self, name, arguments)
     }
     fn required_permission(&self, name: &str) -> Option<PermissionKind> {
         match name {

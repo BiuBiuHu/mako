@@ -3,6 +3,8 @@ pub mod agent;
 mod approvals;
 pub mod control;
 pub mod events;
+mod history;
+pub use history::SessionSummary;
 pub mod session;
 
 pub use agent::{Agent, Cancelled, CompactionReport, ContextUsage, RunResult, ToolResultSize};

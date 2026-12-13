@@ -243,6 +243,16 @@ impl RuntimeHandle {
         Ok(())
     }
     pub fn new_session(&self) -> Result<()> {
+        self.change_session(None)
+    }
+
+    pub fn resume_session(&self, path: &std::path::Path) -> Result<()> {
+        let snapshot = self.snapshot();
+        let path = crate::history::checked_path(&snapshot.workspace, path)?;
+        self.change_session(Some(&path))
+    }
+
+    fn change_session(&self, resume: Option<&std::path::Path>) -> Result<()> {
         let mut agent = self
             .inner
             .agent
@@ -253,7 +263,14 @@ impl RuntimeHandle {
             !state.closed && state.active.is_none(),
             "请先完成或取消当前任务"
         );
-        agent.new_conversation()?;
+        if let Some(path) = resume {
+            agent.set_session(path, true)?;
+        } else {
+            agent.new_conversation()?;
+        }
+        agent.reset_conversation_state();
+        state.snapshot.notice = None;
+        state.snapshot.pending_approval = None;
         state.snapshot.session_path = agent.session_path();
         state.snapshot.context = agent.context_usage().ok().map(Arc::new);
         state.snapshot.status = RuntimeStatus::Idle;
@@ -262,6 +279,20 @@ impl RuntimeHandle {
         state.snapshot.phase.clear();
         self.inner.emit(&mut state, RuntimeEvent::SessionReset);
         Ok(())
+    }
+    /// Only the interactive host can request an undo. No model tool exposes it.
+    pub fn undo_file(&self, confirm: bool) -> Result<String> {
+        let state = self.inner.state.lock().unwrap();
+        ensure!(
+            !state.closed && state.active.is_none(),
+            "请先完成或取消当前任务"
+        );
+        let approvals = self
+            .inner
+            .approvals
+            .as_ref()
+            .context("当前宿主不支持撤销")?;
+        approvals.undo(confirm)
     }
     pub fn revoke_permissions(&self) -> Result<()> {
         let mut state = self.inner.state.lock().unwrap();

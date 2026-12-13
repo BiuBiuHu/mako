@@ -34,6 +34,7 @@ jobs:
           work/qa-venv/bin/pip install pyte==0.8.2 wcwidth==0.9.6
           work/qa-venv/bin/python scripts/acceptance_approvals.py --binary target/release/mako
           work/qa-venv/bin/python scripts/acceptance_workbench.py --binary target/release/mako
+          work/qa-venv/bin/python scripts/acceptance_sessions.py --binary target/release/mako
           work/qa-venv/bin/python scripts/acceptance_planning.py --binary target/release/mako
           work/qa-venv/bin/python scripts/acceptance_init.py --binary target/release/mako
           work/qa-venv/bin/python scripts/acceptance_steering.py --binary target/release/mako

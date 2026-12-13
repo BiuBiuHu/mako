@@ -28,7 +28,7 @@ case "$1" in
     *) fail "未知操作：$1" ;;
 esac
 # Require Apple's Developer ID CA and Application leaf, not just a matching name.
-requirement="identifier \"$identifier\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$team\""
+requirement=$(cat "$(dirname "$0")/mako.requirement")
 /usr/bin/codesign --verify --strict -R="$requirement" "$binary" || fail '无效签名、证书团队或程序标识不符'
 details=$(/usr/bin/codesign -d --verbose=4 -r- "$binary" 2>&1)
 printf '%s\n' "$details" | grep -Eq '^CodeDirectory .*flags=.*[(,]runtime[,)]' || fail '未开启 Hardened Runtime'

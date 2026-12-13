@@ -5,6 +5,11 @@ from pathlib import Path
 p=argparse.ArgumentParser(); p.add_argument('--binary', required=True, type=Path); a=p.parse_args()
 binary=a.binary.resolve(); root=Path(__file__).resolve().parents[1]
 assert (platform.system(),platform.machine()) == ('Darwin','arm64'), 'installer acceptance requires macOS Apple Silicon'
+bootstrap=(root/'install.sh').read_text()
+assert (root/'scripts/mako.requirement').read_text().strip() in bootstrap
+for row in (root/'scripts/legacy-macos.sha256').read_text().splitlines():
+    sha,legacy=row.split()
+    assert f'v{legacy}:{sha})' in bootstrap
 target='aarch64-apple-darwin'
 asset=f'mako-{target}.bin'
 with tempfile.TemporaryDirectory(prefix='han-install-') as directory:
@@ -40,6 +45,14 @@ exec /bin/cp "$FIXTURE/${url##*/}" "$out"
     (fixture/asset).write_bytes(b'corrupt download')
     install(False)
     assert installed.read_bytes()==original
+    # A matching checksum alone must not authorize even a pinned version.
+    marker=temp/'unverified-executed'
+    payload=f'#!/bin/sh\ntouch "{marker}"\necho "mako 0.5.1"\n'.encode()
+    (fixture/asset).write_bytes(payload)
+    (fixture/'SHA256SUMS').write_text(f'{hashlib.sha256(payload).hexdigest()}  {asset}\n')
+    for pin in ['latest','0.5.1','0.6.0']:
+        assert '签名验证失败' in install(False,MAKO_VERSION=pin).stderr
+        assert not marker.exists() and installed.read_bytes()==original
     shutil.copyfile(binary,fixture/asset)
     (fixture/'SHA256SUMS').write_text(f'{digest}  {asset}\n{digest}  {asset}\n')
     install(False)
