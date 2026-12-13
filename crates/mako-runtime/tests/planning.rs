@@ -69,6 +69,7 @@ fn agent(dir: &std::path::Path, recorder: &Recorder) -> Agent {
         Permissions {
             write: true,
             shell: true,
+            mcp: false,
         },
     )
     .unwrap();

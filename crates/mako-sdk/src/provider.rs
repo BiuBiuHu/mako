@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::config::ProviderConfig;
+use crate::image::{ImageRef, MAX_IMAGES_PER_REQUEST};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct FunctionCall {
@@ -34,6 +35,10 @@ pub struct Message {
     pub tool_calls: Vec<ToolCall>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
+    /// Images sent with this (user) message. Never sent to the API as-is:
+    /// `request_body` expands them into OpenAI-compatible content parts.
+    #[serde(rename = "mako_images", default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageRef>,
     // Preserve provider-specific thinking/signature fields without printing them.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -52,7 +57,14 @@ impl Message {
             content: Some(content.into()),
             tool_calls: vec![],
             tool_call_id: None,
+            images: Vec::new(),
             extra: Map::new(),
+        }
+    }
+    pub fn user_with_images(content: impl Into<String>, images: Vec<ImageRef>) -> Self {
+        Self {
+            images,
+            ..Self::text("user", content)
         }
     }
     pub fn tool(id: &str, content: String) -> Self {
@@ -101,6 +113,62 @@ pub trait ModelProvider: Send + Sync {
     }
 
     async fn complete(&self, messages: &[Message], tools: &[Value]) -> Result<Completion>;
+
+    /// Whether image attachments are sent to the model. Providers that answer
+    /// false receive text placeholders instead of images.
+    fn supports_images(&self) -> bool {
+        false
+    }
+}
+
+/// Serialize messages for an OpenAI-compatible request. Messages with images
+/// become `[text, image_url...]` content parts when `vision` is true; otherwise
+/// (and for images beyond the most recent `MAX_IMAGES_PER_REQUEST`, or whose
+/// bytes are no longer available) the image is replaced by a text note, so one
+/// image can never make every later request fail.
+pub fn wire_messages(messages: &[Message], vision: bool) -> Vec<Value> {
+    let total: usize = messages.iter().map(|m| m.images.len()).sum();
+    let mut skip_oldest = total.saturating_sub(MAX_IMAGES_PER_REQUEST);
+    messages
+        .iter()
+        .map(|message| {
+            let mut value = serde_json::to_value(message).unwrap_or(Value::Null);
+            if message.images.is_empty() {
+                return value;
+            }
+            let object = value.as_object_mut().unwrap();
+            object.remove("mako_images");
+            let mut text = message.content.clone().unwrap_or_default();
+            let mut parts = Vec::new();
+            for image in &message.images {
+                let note = if !vision {
+                    Some("未发送：当前模型不支持图片输入")
+                } else if skip_oldest > 0 {
+                    skip_oldest -= 1;
+                    Some("较早的图片已省略")
+                } else {
+                    None
+                };
+                let url = match note {
+                    Some(note) => Err(note),
+                    None => image.data_url().map_err(|_| "图片文件已不可用"),
+                };
+                match url {
+                    Ok(url) => parts.push(json!({"type":"image_url","image_url":{"url":url}})),
+                    Err(note) => text.push_str(&format!("\n[图片 {}：{note}]", image.name)),
+                }
+            }
+            if parts.is_empty() {
+                object.insert("content".into(), Value::String(text));
+            } else {
+                if !text.is_empty() {
+                    parts.insert(0, json!({"type":"text","text":text}));
+                }
+                object.insert("content".into(), Value::Array(parts));
+            }
+            value
+        })
+        .collect()
 }
 
 pub struct OpenAiCompatible {
@@ -133,6 +201,7 @@ impl OpenAiCompatible {
     }
 
     pub fn request_body(&self, messages: &[Message], tools: &[Value]) -> Value {
+        let messages = wire_messages(messages, self.config.supports_images());
         let mut body = json!({"model": self.config.model, "messages": messages, "tools": tools, "tool_choice": "auto", "stream": false});
         body.as_object_mut()
             .unwrap()
@@ -171,6 +240,10 @@ impl ModelProvider for OpenAiCompatible {
         emit: &(dyn for<'text> Fn(StreamDelta<'text>) + Send + Sync),
     ) -> Result<Completion> {
         self.complete_stream(messages, tools, emit).await
+    }
+
+    fn supports_images(&self) -> bool {
+        self.config.supports_images()
     }
 
     async fn complete(&self, messages: &[Message], tools: &[Value]) -> Result<Completion> {
@@ -257,4 +330,122 @@ fn parse_completion(value: Value) -> Result<Completion> {
         message,
         usage: value["usage"].clone(),
     })
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    use crate::image::{ImageRef, MAX_IMAGES_PER_REQUEST};
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
+    fn image(name: &str) -> ImageRef {
+        ImageRef::from_bytes(name, PNG.to_vec()).unwrap()
+    }
+
+    fn provider(model: &str) -> OpenAiCompatible {
+        let mut config = crate::Config::default().select("qwen").unwrap();
+        config.model = model.into();
+        OpenAiCompatible::new(config, "k".into(), 10).unwrap()
+    }
+
+    #[test]
+    fn images_become_openai_content_parts_for_vision_models() {
+        let messages = [
+            Message::text("system", "sys"),
+            Message::user_with_images("看图", vec![image("a.png")]),
+        ];
+        let body = provider("qwen4-max").request_body(&messages, &[]);
+        let user = &body["messages"][1];
+        assert!(user.get("mako_images").is_none());
+        assert_eq!(user["content"][0], json!({"type":"text","text":"看图"}));
+        assert_eq!(user["content"][1]["type"], "image_url");
+        let url = user["content"][1]["image_url"]["url"].as_str().unwrap();
+        assert_eq!(
+            url,
+            format!("data:image/png;base64,{}", crate::image::base64(PNG))
+        );
+        // Plain messages keep their string content.
+        assert_eq!(body["messages"][0]["content"], "sys");
+    }
+
+    #[test]
+    fn non_vision_models_get_text_placeholders() {
+        let messages = [Message::user_with_images("看图", vec![image("a.png")])];
+        let body = provider("qwen3.8-max").request_body(&messages, &[]);
+        let content = body["messages"][0]["content"].as_str().unwrap();
+        assert!(
+            content.starts_with("看图\n[图片 a.png：未发送"),
+            "{content}"
+        );
+        assert!(!body.to_string().contains("base64"));
+    }
+
+    #[test]
+    fn only_the_most_recent_images_are_sent() {
+        let messages: Vec<Message> = (0..MAX_IMAGES_PER_REQUEST + 2)
+            .map(|i| Message::user_with_images(format!("m{i}"), vec![image(&format!("{i}.png"))]))
+            .collect();
+        let wire = wire_messages(&messages, true);
+        assert!(
+            wire[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("较早的图片已省略")
+        );
+        assert!(
+            wire[1]["content"]
+                .as_str()
+                .unwrap()
+                .contains("较早的图片已省略")
+        );
+        assert_eq!(wire[2]["content"][1]["type"], "image_url");
+        assert_eq!(wire.last().unwrap()["content"][1]["type"], "image_url");
+    }
+
+    #[test]
+    fn missing_image_files_degrade_to_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stored = image("gone.png");
+        stored.persist(dir.path()).unwrap();
+        let reloaded: ImageRef =
+            serde_json::from_value(serde_json::to_value(&stored).unwrap()).unwrap();
+        std::fs::remove_file(stored.path.as_ref().unwrap()).unwrap();
+        let wire = wire_messages(&[Message::user_with_images("", vec![reloaded])], true);
+        assert_eq!(wire[0]["content"], "\n[图片 gone.png：图片文件已不可用]");
+    }
+
+    #[test]
+    fn messages_with_images_round_trip_through_json() {
+        let message = Message::user_with_images("x", vec![image("a.png")]);
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(json["mako_images"][0]["name"], "a.png");
+        let back: Message = serde_json::from_value(json).unwrap();
+        assert_eq!(back.images.len(), 1);
+        assert!(back.extra.is_empty());
+    }
+
+    #[test]
+    fn vision_support_uses_builtin_list_or_configuration() {
+        let mut config = crate::Config::default().select("qwen").unwrap();
+        assert!(config.supports_images());
+        config.model = "qwen3.8-max".into();
+        assert!(!config.supports_images());
+        config.model = "qwen3-vl-plus".into();
+        assert!(config.supports_images());
+        config.vision_models = Some(vec!["custom".into()]);
+        assert!(!config.supports_images());
+        config.model = "custom".into();
+        assert!(config.supports_images());
+        config.vision_models = Some(vec!["*".into()]);
+        config.model = "anything".into();
+        assert!(config.supports_images());
+        config.vision_models = Some(vec![]);
+        config.model = "qwen4-max".into();
+        assert!(!config.supports_images());
+        let toml_text =
+            "base_url='https://x.example/v1'\nmodel='m'\napi_key_env='K'\nvision_models=['m']";
+        let parsed: ProviderConfig = toml::from_str(toml_text).unwrap();
+        assert!(parsed.supports_images());
+    }
 }

@@ -69,6 +69,7 @@ fn agent(dir: &Path, recorder: &Recorder, write: bool) -> Agent {
         Permissions {
             write,
             shell: false,
+            mcp: false,
         },
     )
     .unwrap();

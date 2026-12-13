@@ -7,7 +7,7 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
   --session /absolute/path/to/gui.session.json
 ```
 
-默认由启动参数预授权；需要交互审批时使用 `serve --ask-permissions`，客户端必须响应下述 `approve` 命令，否则任务保持等待。`--allow-shell` 仍是完整用户级命令执行。此接口不提供网络监听、多用户隔离或认证；由父进程持有私有 stdin/stdout。
+默认由启动参数预授权；需要交互审批时使用 `serve --ask-permissions`，客户端必须响应下述 `approve` 命令，否则任务保持等待。`--allow-shell` 仍是完整用户级命令执行。`--allow-mcp` 预授权 MCP 外部工具（见 [MCP 服务器](mcp.md)）。此接口不提供网络监听、多用户隔离或认证；由父进程持有私有 stdin/stdout。
 
 ## 启动握手
 
@@ -63,7 +63,7 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 
 ## 交互审批（可选能力）
 
-启用 `--ask-permissions` 后，写文件和命令调用在实际执行前产生 `progress` / `approval_requested` 事件，其 `request` 包含 `run_id`、递增的 `approval_id`、`call_id`、`tool_name`、`workspace`、`permission`（`write` / `shell`）以及原始完整 `arguments` JSON 字符串。宿主显示实际参数与授权范围，再提交用户决定；聊天文字不能授权。
+启用 `--ask-permissions` 后，写文件和命令调用在实际执行前产生 `progress` / `approval_requested` 事件，其 `request` 包含 `run_id`、递增的 `approval_id`、`call_id`、`tool_name`、`workspace`、`permission`（`write` / `shell` / `mcp`）以及原始完整 `arguments` JSON 字符串。宿主显示实际参数与授权范围，再提交用户决定；聊天文字不能授权。
 
 ```json
 {"id":"approve-1","command":{"type":"approve","run_id":1,"approval_id":1,"decision":"allow_once"}}
@@ -71,7 +71,7 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 
 决定可为 `allow_once`（仅此调用）、`allow_session`（本 Runtime 生命周期内所有同类操作）或 `deny`。响应 `result` 为 `{"type":"approval_submitted","accepted":true}`；旧 run/id、重复答复、已取消或关闭的请求返回 `accepted:false`。之后产生 `approval_resolved`，携带 `approval_id` 和 `decision`，取消时 decision 为 null。授权确认和工具完成是不同事件，宿主仍需等待任务终态。
 
-`snapshot` 新增 `approvals_enabled`、`permissions`（write/shell 当前会话权限）与 `pending_approval`（同完整 request 或 null），供滞后/断线状态恢复；客户端不可仅依赖广播事件渲染审批。权限不写入会话文件，重启后失效。拒绝不会执行工具，同一任务内相同工具及相同参数不重复询问；新任务可以再次申请。取消、stdin EOF、shutdown 都会解除审批等待并补齐工具结果配对。
+`snapshot` 新增 `approvals_enabled`、`permissions`（write/shell/mcp 当前会话权限）与 `pending_approval`（同完整 request 或 null），供滞后/断线状态恢复；客户端不可仅依赖广播事件渲染审批。权限不写入会话文件，重启后失效。拒绝不会执行工具，同一任务内相同工具及相同参数不重复询问；新任务可以再次申请。取消、stdin EOF、shutdown 都会解除审批等待并补齐工具结果配对。
 
 该扩展保持协议 v1 的默认非交互行为；旧客户端继续默认启动，新客户端显式启用能力。此边界是可信本机父进程的能力控制，持有 stdio 即可回答审批；不提供网络认证或 OS 沙箱。自定义 ToolExecutor 要参与审批需实现 required_permission、approval_definitions 和 execute_approved；默认实现沿用原有工具行为。
 
@@ -96,6 +96,8 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 用 `submit` 提交 `/plan`、`/plan 任务`、`/plan off`、`/approve [补充说明]` 控制计划模式。`/plan`、`/plan off` 以及不在计划模式时的 `/approve` 不调用模型，直接以 `steps: 0` 的 `completed` 返回说明文字。
 
 运行中插话：任务执行期间可发送 `{"id":"req-3","command":{"type":"steer","run_id":1,"prompt":"也检查 README"}}`，响应 `{"type":"steering_queued"}`。消息在下一个步骤边界（下一次调用模型前）作为用户消息加入对话；如果模型此时已给出最终回答，任务会多跑一轮来回应。`run_id` 必须是正在执行的任务，每个任务最多排队 8 条、每条 16 KiB。相关事件：`progress` / `steering_queued {text}`、`steering_delivered {text}`；任务结束时仍未送达的消息以 `steering_dropped {texts}` 交还宿主（在终止事件之前发出）。新增命令与事件，`protocol_version` 仍为 1。
+
+图片输入：`submit` 可带可选字段 `images`（图片文件路径数组，绝对路径或相对工作区），例如 `{"type":"submit","prompt":"这个报错是什么意思","images":["shot.png"]}`。当前模型不支持图片、文件不存在或不是 PNG / JPEG / GIF / WebP、单张超过 5 MiB、超过 8 张时直接返回错误，不启动任务。`started` 事件的 `prompt` 末尾会附上 `[图片] 名称 大小` 行；快照新增 `supports_images`。会话 JSON 的用户消息里用 `mako_images` 字段保存图片引用，图片字节在 `.mako/images/`。新增字段，`protocol_version` 仍为 1。详见 [图片输入技术方案](image-input/04-engineering/technical-design.md)。
 
 上下文占用：`{"id":"req-4","command":{"type":"context"}}` 返回 `{"type":"context","usage":{...}}`，字段包括 `estimated_tokens`（与自动压缩判断相同的数字）、`max_tokens`、`compact_at`、`provider_prompt_tokens`（厂商上次报告，可能为 null）、分项估算 `system_tokens` / `tool_definition_tokens` / `user_tokens` / `assistant_tokens` / `tool_result_tokens`、`messages`，以及最多 5 条 `largest_tool_results {name, summary, tokens}`。运行中每次模型返回和自动压缩后产生 `progress` / `context_usage {usage}` 事件；快照新增可选字段 `context`。任务运行中 `context` 命令返回最近一次的值。
 

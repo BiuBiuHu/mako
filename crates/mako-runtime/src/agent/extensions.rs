@@ -150,6 +150,7 @@ impl Agent {
             last_prompt: None,
             plan_mode: false,
             steering: Default::default(),
+            pending_images: Vec::new(),
             base_system: base,
             project: self.project.clone(),
             allowed_tools: Some(allowed),
@@ -172,6 +173,10 @@ impl Agent {
         self.plan_mode = false;
         self.last_prompt = None;
         self.delegations = 0;
+        self.pending_images.clear();
+        if let Some(hub) = self.mcp() {
+            hub.reset_session_trust();
+        }
         self.steering.lock().unwrap().clear();
         if let Some(approvals) = &self.approvals {
             approvals.reset_session();

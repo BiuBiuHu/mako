@@ -194,6 +194,30 @@ impl View {
     fn insert(&mut self, text: &str) {
         self.editor.insert(text);
     }
+    /// Attach an image to the next message, or explain why it cannot be.
+    fn attach(&mut self, snapshot: &RuntimeSnapshot, image: anyhow::Result<mako_sdk::ImageRef>) {
+        let result = image.and_then(|image| {
+            anyhow::ensure!(
+                snapshot.supports_images,
+                "当前模型 {}/{} 不支持图片输入；可按 F2 换成支持视觉的模型（如 qwen4-max），或在配置的 vision_models 中声明",
+                snapshot.provider,
+                snapshot.model
+            );
+            anyhow::ensure!(
+                self.editor.images.len() < mako_sdk::image::MAX_IMAGES_PER_MESSAGE,
+                "每条消息最多 {} 张图片",
+                mako_sdk::image::MAX_IMAGES_PER_MESSAGE
+            );
+            Ok(image)
+        });
+        match result {
+            Ok(image) => {
+                self.editor.images.push(image);
+                self.editor.error = None;
+            }
+            Err(error) => self.editor.error = Some(format!(" {error:#} ")),
+        }
+    }
     fn invalidate(&mut self) {
         if let Some((width, lines)) = self.rendered.take() {
             if self.scroll > 0 {
@@ -1111,7 +1135,14 @@ where
                         continue;
                     }
                     match event {
-                        Event::Paste(text) => view.insert(&text),
+                        // A dragged-in image file arrives as a pasted path: attach it.
+                        Event::Paste(text) => {
+                            let snapshot = runtime.snapshot();
+                            match mako_sdk::image::pasted_image_paths(&text, &snapshot.workspace) {
+                                Some(paths) => for path in paths { view.attach(&snapshot, mako_sdk::ImageRef::from_file(&path)); },
+                                None => view.insert(&text),
+                            }
+                        },
                         Event::Mouse(mouse) => match mouse.kind {
                             MouseEventKind::ScrollUp => view.scroll_by(true,3,mouse.column >= view.tool_column),
                             MouseEventKind::ScrollDown => view.scroll_by(false,3,mouse.column >= view.tool_column),
@@ -1133,6 +1164,15 @@ where
                                     view.expand_tools = !view.expand_tools;
                                     view.invalidate();
                                 },
+                                // Ctrl+V, or Alt+V where the terminal keeps Ctrl+V for text paste.
+                                KeyCode::Char('v'|'V') if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
+                                    let image = match tokio::time::timeout(Duration::from_secs(5), tokio::task::spawn_blocking(mako_sdk::image::read_clipboard_image)).await {
+                                        Ok(Ok(image)) => image,
+                                        Ok(Err(error)) => Err(error.into()),
+                                        Err(_) => Err(anyhow::anyhow!("读取剪贴板超时")),
+                                    };
+                                    view.attach(&snapshot, image);
+                                },
                                 KeyCode::F(6) => {
                                     view.select_mode = !view.select_mode;
                                     if view.select_mode { execute!(io::stdout(), DisableMouseCapture)?; } else { execute!(io::stdout(), EnableMouseCapture)?; }
@@ -1149,10 +1189,10 @@ where
                                 KeyCode::Esc => { if view.editor.text().starts_with('/'){view.editor.clear();}else{runtime.cancel(snapshot.run_id);} },
                                 KeyCode::Enter if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) => view.insert("\n"),
                                 KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => view.insert("\n"),
-                                KeyCode::Enter if view.editor.is_empty() && view.paused && snapshot.status != RuntimeStatus::Running => {
+                                KeyCode::Enter if view.editor.is_empty() && view.editor.images.is_empty() && view.paused && snapshot.status != RuntimeStatus::Running => {
                                     if let Err(error) = runtime.continue_run() { view.editor.error = Some(error.to_string()); }
                                 },
-                                KeyCode::Enter if !view.editor.is_empty() => {
+                                KeyCode::Enter if !view.editor.is_empty() || !view.editor.images.is_empty() => {
                                     let prompt = view.editor.text();
                                     match prompt.trim() {
                                         "/model" | "/key" => {
@@ -1217,6 +1257,27 @@ where
                                             Ok(_)=>{view.editor.clear();view.scroll=0;},
                                             Err(error)=>view.editor.error=Some(format!("{error:#}")),
                                         },
+                                        text if text == "/image" || text.starts_with("/image ") => {
+                                            let path = text["/image".len()..].trim();
+                                            if path.is_empty() {
+                                                view.editor.error = Some(" 用法：/image 图片路径（也可以直接把图片文件拖进终端） ".into());
+                                            } else {
+                                                let file = mako_sdk::image::pasted_image_paths(path, &snapshot.workspace)
+                                                    .and_then(|paths| paths.into_iter().next())
+                                                    .unwrap_or_else(|| snapshot.workspace.join(path));
+                                                let before = view.editor.images.len();
+                                                view.attach(&snapshot, mako_sdk::ImageRef::from_file(&file));
+                                                if view.editor.images.len() > before {
+                                                    // Keep the attachment; clear only the command text.
+                                                    let images = std::mem::take(&mut view.editor.images);
+                                                    view.editor.clear();
+                                                    view.editor.images = images;
+                                                }
+                                            }
+                                        },
+                                        _ if snapshot.status == RuntimeStatus::Running && !view.editor.images.is_empty() => {
+                                            view.editor.error = Some(" 图片要在任务结束后随新消息发送（插话只支持文字）；草稿和图片已保留 ".into());
+                                        },
                                         text if text.starts_with("/search ")=>{view.search=Some(text[8..].trim().into());view.editor.clear();},
                                         text if text.starts_with('/')=>{
                                             match commands::execute(&runtime,text).await {
@@ -1229,7 +1290,7 @@ where
                                             Ok(()) => view.editor.remember(&prompt),
                                             Err(error) => view.editor.error=Some(format!("{error}；草稿已保留")),
                                         },
-                                        _ => match runtime.submit(prompt.clone()) {
+                                        _ => match runtime.submit_with_images(if prompt.trim().is_empty() { "请查看附带的图片。".to_owned() } else { prompt.clone() }, view.editor.images.clone()) {
                                             Ok(_) => { view.editor.remember(&prompt);view.scroll=0; },
                                             Err(error) => view.editor.error=Some(format!("{error}；草稿已保留")),
                                         },

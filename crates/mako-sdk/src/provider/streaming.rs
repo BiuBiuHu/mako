@@ -108,6 +108,7 @@ impl Accumulator {
                 },
                 tool_calls: self.calls.into_values().collect(),
                 tool_call_id: None,
+                images: Vec::new(),
                 extra: self.extra,
             },
             usage: self.usage,

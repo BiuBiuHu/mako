@@ -17,6 +17,9 @@ pub struct ProviderConfig {
     pub api_key_env: String,
     #[serde(default)]
     pub extra_body: Map<String, Value>,
+    /// Models that accept image input. Unset: the built-in list. `["*"]`: all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision_models: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -29,6 +32,9 @@ pub struct Config {
     /// Estimated token budget; the runtime compacts the conversation at 80% of it.
     pub max_context_tokens: usize,
     pub providers: BTreeMap<String, ProviderConfig>,
+    /// MCP servers from the user's own configuration file; started automatically.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp_servers: BTreeMap<String, crate::mcp::ServerConfig>,
 }
 
 /// Supported by current mainstream models; raise it for larger context windows.
@@ -60,6 +66,11 @@ const GLM_MODELS: &[&str] = &[
     "glm-4.7",
 ];
 
+// Models documented as accepting image input. Others can be enabled with
+// `vision_models` in the provider configuration.
+// https://help.aliyun.com/zh/model-studio/vision
+const VISION_MODELS: &[&str] = &["qwen4-max", "qwen3.7-plus", "qwen3.7-flash"];
+
 fn default_streaming() -> bool {
     true
 }
@@ -76,7 +87,7 @@ impl Default for Config {
             let extra_body = if name == "qwen" {
                 json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone()
             } else { Map::new() };
-            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body })
+            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body, vision_models: None })
         }).collect();
         Self {
             default_provider: "qwen".into(),
@@ -85,6 +96,7 @@ impl Default for Config {
             max_context_bytes: 2_000_000,
             max_context_tokens: DEFAULT_MAX_CONTEXT_TOKENS,
             providers,
+            mcp_servers: BTreeMap::new(),
         }
     }
 }
@@ -124,6 +136,17 @@ impl Config {
         );
         for p in self.providers.values() {
             p.validate()?;
+        }
+        ensure!(
+            self.mcp_servers.len() <= crate::mcp::config::MAX_SERVERS,
+            "mcp_servers 最多 {} 个",
+            crate::mcp::config::MAX_SERVERS
+        );
+        for (name, server) in &self.mcp_servers {
+            crate::mcp::config::validate_name(name)?;
+            server
+                .validate()
+                .with_context(|| format!("mcp_servers.{name} 配置无效"))?;
         }
         Ok(())
     }
@@ -167,6 +190,18 @@ impl ProviderConfig {
         let mut seen = std::collections::HashSet::new();
         choices.retain(|model| seen.insert(model.clone()));
         choices
+    }
+
+    /// Whether the selected model accepts images; see docs/image-input.
+    pub fn supports_images(&self) -> bool {
+        if let Some(models) = &self.vision_models {
+            return models.iter().any(|m| m == "*" || m == &self.model);
+        }
+        let model = self.model.to_ascii_lowercase();
+        VISION_MODELS.contains(&model.as_str())
+            || model.contains("-vl")
+            || model.contains("vision")
+            || model.contains("omni")
     }
 
     pub(crate) fn omit_thinking_display(&self) -> bool {
@@ -287,6 +322,34 @@ mod context_budget_tests {
                 .model_choices()
                 .contains(&"glm-5.4".into())
         );
+    }
+
+    #[test]
+    fn mcp_servers_load_from_toml_and_are_validated() {
+        let config: Config = toml::from_str(
+            r#"
+            [mcp_servers.fs]
+            command = "mcp-fs"
+            args = ["--root", "."]
+            env = { LOG = "1" }
+            tool_timeout_secs = 30
+
+            [mcp_servers.web]
+            url = "https://example.com/mcp"
+            headers = { Authorization = "Bearer ${WEB_TOKEN}" }
+            enabled = false
+            "#,
+        )
+        .unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.mcp_servers["fs"].args, ["--root", "."]);
+        assert!(!config.mcp_servers["web"].enabled);
+        let saved: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(saved.mcp_servers, config.mcp_servers);
+        let bad: Config =
+            toml::from_str("[mcp_servers.x]\ncommand = \"a\"\nurl = \"https://e.com\"").unwrap();
+        assert!(bad.validate().is_err());
+        assert!(toml::from_str::<Config>("[mcp_servers.x]\ncommand = \"a\"\ntypo = 1").is_err());
     }
 
     #[test]

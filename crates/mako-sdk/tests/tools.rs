@@ -3,7 +3,15 @@ use serde_json::{Value, json};
 
 fn workspace(write: bool, shell: bool) -> (tempfile::TempDir, WorkspaceTools) {
     let directory = tempfile::tempdir().unwrap();
-    let tools = WorkspaceTools::new(directory.path(), Permissions { write, shell }).unwrap();
+    let tools = WorkspaceTools::new(
+        directory.path(),
+        Permissions {
+            write,
+            shell,
+            mcp: false,
+        },
+    )
+    .unwrap();
     (directory, tools)
 }
 

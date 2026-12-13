@@ -41,7 +41,11 @@ impl ContextUsage {
 impl Agent {
     pub fn context_usage(&self) -> Result<ContextUsage> {
         let definitions = self.tool_definitions();
-        let size = |m: &Message| serde_json::to_vec(m).map(|b| estimate_tokens(b.len()));
+        let size = |m: &Message| {
+            serde_json::to_vec(m).map(|b| {
+                estimate_tokens(b.len()) + compaction::image_tokens(std::slice::from_ref(m))
+            })
+        };
         let mut calls: HashMap<&str, (&str, &str)> = HashMap::new();
         let mut usage = ContextUsage {
             estimated_tokens: self.estimated_tokens(&definitions)?,

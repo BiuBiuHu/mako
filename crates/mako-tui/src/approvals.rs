@@ -85,6 +85,9 @@ impl ApprovalView {
         let capability = match request.permission {
             mako_sdk::PermissionKind::Write => "工作区文件写入（创建、替换、编辑）",
             mako_sdk::PermissionKind::Shell => "Shell 命令（当前用户完整权限，非工作区沙箱）",
+            mako_sdk::PermissionKind::Mcp => {
+                "MCP 外部工具（由你配置的 MCP 服务器执行，可能作用于工作区以外）"
+            }
         };
         let actor = request
             .actor

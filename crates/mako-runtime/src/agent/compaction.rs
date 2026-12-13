@@ -47,14 +47,15 @@ impl Agent {
     pub(crate) fn estimated_tokens(&self, definitions: &[Value]) -> Result<usize> {
         if let Some((tokens, count)) = self.last_prompt {
             if count <= self.session.messages.len() {
-                let added = serde_json::to_vec(&self.session.messages[count..])?.len();
-                return Ok(tokens + estimate_tokens(added));
+                let added = &self.session.messages[count..];
+                let bytes = serde_json::to_vec(added)?.len();
+                return Ok(tokens + estimate_tokens(bytes) + image_tokens(added));
             }
         }
         Ok(estimate_tokens(
             serde_json::to_vec(&self.session.messages)?.len()
                 + serde_json::to_vec(definitions)?.len(),
-        ))
+        ) + image_tokens(&self.session.messages))
     }
 
     pub(crate) fn compact_threshold(&self) -> usize {
@@ -184,6 +185,11 @@ impl Agent {
 }
 
 /// Replace older, large tool results with a stub; keep the most recent ones verbatim.
+/// Byte-based estimates miss images (sessions store only a reference).
+pub(crate) fn image_tokens(messages: &[Message]) -> usize {
+    messages.iter().map(|m| m.images.len()).sum::<usize>() * mako_sdk::image::IMAGE_TOKEN_ESTIMATE
+}
+
 fn prune_tool_results(messages: &mut [Message]) -> usize {
     let tool_indices: Vec<usize> = messages
         .iter()

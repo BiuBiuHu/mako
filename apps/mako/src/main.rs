@@ -45,6 +45,9 @@ enum Commands {
     Run {
         #[command(flatten)]
         options: RunOptions,
+        /// 随任务发送图片（可重复，最多 8 张）；需要支持视觉的模型
+        #[arg(long = "image", value_name = "PATH")]
+        images: Vec<PathBuf>,
         prompt: String,
     },
     /// 全屏终端界面（聊天、工具记录、任务取消）
@@ -91,6 +94,12 @@ struct RunOptions {
     /// 允许执行 shell（完整用户权限，可修改工作区以外文件）
     #[arg(long)]
     allow_shell: bool,
+    /// 允许调用 MCP 外部工具（非交互模式；交互模式下按次审批）
+    #[arg(long)]
+    allow_mcp: bool,
+    /// 启动工作区 .mcp.json / .mako/mcp.json 中的 MCP 服务器（会在本机执行其中的命令）
+    #[arg(long)]
+    trust_project_mcp: bool,
     #[arg(long)]
     max_steps: Option<usize>,
     /// 保存会话；文件含提示词、文件内容和模型扩展字段
@@ -114,6 +123,8 @@ impl RunOptions {
             workspace: PathBuf::from("."),
             allow_write: false,
             allow_shell: false,
+            allow_mcp: false,
+            trust_project_mcp: false,
             max_steps: None,
             session: None,
             resume: false,
@@ -161,13 +172,21 @@ fn build_agent(
     };
     let model = provider_config.model.clone();
     let provider = OpenAiCompatible::new(provider_config, key, config.timeout_secs)?;
-    let tools = WorkspaceTools::new(
+    let workspace = WorkspaceTools::new(
         &options.workspace,
         Permissions {
             write: options.allow_write,
             shell: options.allow_shell,
+            mcp: options.allow_mcp,
         },
     )?;
+    // Servers connect in the background; each run waits until they are ready.
+    let hub = mako_sdk::McpHub::new(
+        workspace.root(),
+        &config.mcp_servers,
+        options.trust_project_mcp,
+    );
+    let tools = mako_sdk::McpTools::new(workspace, hub);
     let steps = options.max_steps.unwrap_or(config.max_steps);
     ensure!((1..=1000).contains(&steps), "max_steps 应为 1..=1000");
     let mut agent = Agent::new(
@@ -183,6 +202,28 @@ fn build_agent(
         agent.set_session(path, options.resume)?;
     }
     Ok(agent)
+}
+
+/// Non-interactive hosts print what the TUI shows as notices.
+fn mcp_hints(runtime: &RuntimeHandle, allow_mcp: bool) {
+    let Some(hub) = runtime.mcp() else { return };
+    for (name, file, summary) in hub.untrusted() {
+        eprintln!(
+            "[MCP] 未启动项目服务器 {name}（{}：{summary}）；确认可信后加 --trust-project-mcp",
+            file.display()
+        );
+    }
+    let (servers, _) = hub.status();
+    if !allow_mcp
+        && servers.iter().any(|s| {
+            !matches!(
+                s.status,
+                mako_sdk::mcp::Status::Untrusted | mako_sdk::mcp::Status::Disabled
+            )
+        })
+    {
+        eprintln!("[MCP] 已配置 MCP 服务器，但未加 --allow-mcp，模型看不到这些工具");
+    }
 }
 
 fn print_result(result: RunResult, json: bool) -> Result<()> {
@@ -250,6 +291,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
         }
         Commands::Run {
             options,
+            images,
             mut prompt,
         } => {
             let config = Config::load(cli.config.as_deref())?;
@@ -263,8 +305,13 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                 }
                 ensure!(prompt.len() <= 1_000_000, "stdin 任务超过 1 MB");
             }
+            let images = images
+                .iter()
+                .map(|path| mako_sdk::ImageRef::from_file(path))
+                .collect::<Result<Vec<_>>>()?;
             let runtime = RuntimeHandle::new(agent);
-            let result = run_once(&runtime, &prompt, shutdown).await;
+            mcp_hints(&runtime, options.allow_mcp);
+            let result = run_once_with_images(&runtime, &prompt, images, shutdown).await;
             runtime.shutdown().await;
             print_result(result?, options.json)?;
         }
@@ -272,6 +319,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             let config = Config::load(cli.config.as_deref())?;
             let agent = build_agent(&config, &options, None)?;
             let runtime = RuntimeHandle::new(agent);
+            mcp_hints(&runtime, options.allow_mcp);
             eprintln!("输入任务；/exit 退出，/help 查看帮助。");
             let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
             let result: Result<()> = async { loop {
@@ -341,6 +389,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             } else {
                 RuntimeHandle::new(agent)
             };
+            mcp_hints(&runtime, options.allow_mcp || ask_permissions);
             let result = bridge::serve(&runtime, shutdown).await;
             runtime.shutdown().await;
             result?;
@@ -354,12 +403,21 @@ async fn run_once(
     prompt: &str,
     shutdown: &CancellationToken,
 ) -> Result<RunResult> {
+    run_once_with_images(runtime, prompt, Vec::new(), shutdown).await
+}
+
+async fn run_once_with_images(
+    runtime: &RuntimeHandle,
+    prompt: &str,
+    images: Vec<mako_sdk::ImageRef>,
+    shutdown: &CancellationToken,
+) -> Result<RunResult> {
     let mut events = runtime.subscribe();
     // `/retry` in chat continues from the current state without a new message.
-    let run_id = if prompt.trim() == "/retry" {
+    let run_id = if prompt.trim() == "/retry" && images.is_empty() {
         runtime.continue_run()?
     } else {
-        runtime.submit(prompt)?
+        runtime.submit_with_images(prompt, images)?
     };
     loop {
         let event = tokio::select! {

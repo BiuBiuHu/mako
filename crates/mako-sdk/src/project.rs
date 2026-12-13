@@ -369,7 +369,7 @@ fn safe_path(root: &Path, path: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn read_local(root: &Path, path: &Path) -> Result<String> {
+pub(crate) fn read_local(root: &Path, path: &Path) -> Result<String> {
     safe_path(root, path)?;
     let file = std::fs::File::open(path)?;
     ensure!(
