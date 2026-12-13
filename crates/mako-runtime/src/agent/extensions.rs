@@ -168,12 +168,23 @@ impl Agent {
 }
 
 impl Agent {
+    pub(crate) fn reset_conversation_state(&mut self) {
+        self.plan_mode = false;
+        self.last_prompt = None;
+        self.delegations = 0;
+        self.steering.lock().unwrap().clear();
+        if let Some(approvals) = &self.approvals {
+            approvals.reset_session();
+        }
+        self.session.messages[0] = Message::text("system", &self.base_system);
+    }
+
     pub(crate) fn new_conversation(&mut self) -> Result<()> {
         if self.session_path.as_ref().is_some_and(|p| !p.exists()) {
             self.checkpoint()?;
         }
         let mut candidate = self.session.clone();
-        candidate.messages.truncate(1);
+        candidate.messages = vec![Message::text("system", &self.base_system)];
         candidate.todos.clear();
         let path = self.session_path.as_ref().map(|path| {
             let stamp = std::time::SystemTime::now()

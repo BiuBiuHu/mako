@@ -105,7 +105,8 @@ api_key_env = "HAN_WORKBENCH_KEY"
         local('/export transcript.md','已导出');terminal.send(b'\x1b');assert 'RESTORED_HISTORY_MARKER' in (workspace/'transcript.md').read_text();assert 'VISIBLE_STDERR' in (workspace/'transcript.md').read_text()
         local('/status','凭证来源：环境变量');terminal.snapshot('08-status');terminal.send(b'\x1b')
         before=len(REQUESTS);send_task('/not-a-command');terminal.wait(lambda:'未知本地命令' in terminal.text);assert len(REQUESTS)==before;terminal.send(b'\x15')
-        before_new=session.read_bytes();local('/new','旧会话');terminal.send(b'\x1b');assert session.read_bytes()==before_new
+        before_new=session.read_bytes();local('/new','旧会话');assert session.read_bytes()==before_new
+        assert 'Enter 发送' in terminal.text and '详情 · Esc 关闭' not in terminal.text
         send_task('/theme');terminal.snapshot('theme-light');send_task('/theme')
         terminal.send(b'\x1bOQ');terminal.wait(lambda:'模型 ID' in terminal.text);terminal.send(b'\x15');terminal.paste('fixture-b');terminal.send(b'\r');terminal.wait(lambda:'workbench/fixture-b' in terminal.text)
         assert json.loads((workspace/'.mako/ui.json').read_text())['model']=='fixture-b'

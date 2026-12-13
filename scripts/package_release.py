@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Package the macOS Apple Silicon release from a frozen source candidate."""
-import argparse, hashlib, json, shutil, tarfile
+import argparse, hashlib, json, shutil, subprocess, tarfile
 from pathlib import Path
 
 TARGETS = {'aarch64-apple-darwin'}
@@ -21,6 +21,7 @@ if not a.finalize:
     raw = a.output / f'mako-{a.target}.bin'
     shutil.copyfile(a.binary, raw)
     raw.chmod(0o755)
+    subprocess.run([str(Path(__file__).with_name('macos_sign.sh')), 'verify', str(raw)], check=True)
     archive = a.output / f'mako-{a.version}-{a.target}.tar.gz'
     entries = [(raw, 'mako'), (Path('LICENSE'), 'LICENSE'), (Path('README.md'), 'README.md')]
     with tarfile.open(archive, 'w:gz') as t:

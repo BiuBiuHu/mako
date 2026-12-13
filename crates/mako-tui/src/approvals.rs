@@ -98,9 +98,9 @@ impl ApprovalView {
             .is_none_or(|(width, _)| *width != areas[1].width)
         {
             let text = format!(
-                "工作区：{}\n权限：{capability}\n会话允许：本进程后续所有同类操作免询问；重启后失效。\n\n{}",
+                "工作区：{}\n权限：{capability}\n会话允许：本次对话后续同类操作免询问，切换会话或重启后失效。\n\n{}",
                 request.workspace.display(),
-                review_arguments(&request.arguments)
+                review_arguments(&request.arguments, request.previous_content.as_deref())
             );
             self.cached = Some((
                 areas[1].width,
@@ -147,7 +147,7 @@ impl ApprovalView {
     }
 }
 
-fn review_arguments(arguments: &str) -> String {
+fn review_arguments(arguments: &str, previous: Option<&str>) -> String {
     // JSON strings are expanded for review, while control bytes remain visible.
     // Never interpret Markdown/ANSI supplied by the model as trusted UI markup.
     fn visible(text: &str) -> String {
@@ -172,21 +172,23 @@ fn review_arguments(arguments: &str) -> String {
             "content" => 5,
             _ => 6,
         });
-        let diff = match (
+        let field = |name: &str| {
             fields
                 .iter()
-                .find(|(k, _)| k.as_str() == "old_text")
-                .and_then(|(_, v)| v.as_str()),
-            fields
-                .iter()
-                .find(|(k, _)| k.as_str() == "new_text")
-                .and_then(|(_, v)| v.as_str()),
-        ) {
+                .find(|(key, _)| key.as_str() == name)
+                .and_then(|(_, v)| v.as_str())
+        };
+        let pair = if let Some(content) = field("content") {
+            (previous, Some(content))
+        } else {
+            (field("old_text"), field("new_text"))
+        };
+        let diff = match pair {
             (Some(old), Some(new)) => format!(
                 "编辑差异（- 删除 / + 新增）：\n{}\n实际完整参数：\n",
                 similar::TextDiff::configure()
                     .deadline(std::time::Instant::now() + std::time::Duration::from_millis(100))
-                    .diff_lines(old, new)
+                    .diff_lines(&visible(old), &visible(new))
                     .unified_diff()
                     .context_radius(3)
                     .header("before", "after")
@@ -220,8 +222,10 @@ mod tests {
     use super::*;
     #[test]
     fn review_keeps_all_content_and_controls_visible() {
-        let text =
-            review_arguments(r#"{"path":"index.html","content":"<h1>hi</h1>\n\u001b[31mLAST"}"#);
+        let text = review_arguments(
+            r#"{"path":"index.html","content":"<h1>hi</h1>\n\u001b[31mLAST"}"#,
+            None,
+        );
         assert!(text.contains("<h1>hi</h1>\n\\u{1b}[31mLAST"));
         assert!(!text.contains('\u{1b}'));
     }
@@ -233,6 +237,7 @@ mod tests {
             run_id: 1,
             call_id: "a".into(),
             actor: None,
+            previous_content: None,
             workspace: "/fixture".into(),
             tool_name: "write_file".into(),
             permission: mako_sdk::PermissionKind::Write,
@@ -257,7 +262,7 @@ mod rendering_tests {
     use ratatui::{Terminal, backend::TestBackend};
     #[test]
     fn full_details_scroll_and_small_screens_cannot_grant_unreviewable_operations() {
-        let request=ApprovalRequest {approval_id:1,run_id:1,call_id:"a".into(),actor:None, workspace:"/fixture".into(),tool_name:"write_file".into(),permission:mako_sdk::PermissionKind::Write,arguments:serde_json::json!({"path":"index.html","content":format!("{}\nEND_OF_FULL_CONTENT", "line\n".repeat(100))}).to_string()};
+        let request=ApprovalRequest {approval_id:1,run_id:1,call_id:"a".into(),actor:None,previous_content:None, workspace:"/fixture".into(),tool_name:"write_file".into(),permission:mako_sdk::PermissionKind::Write,arguments:serde_json::json!({"path":"index.html","content":format!("{}\nEND_OF_FULL_CONTENT", "line\n".repeat(100))}).to_string()};
         let mut view = ApprovalView::default();
         let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
         terminal.draw(|f| view.draw(f, &request)).unwrap();

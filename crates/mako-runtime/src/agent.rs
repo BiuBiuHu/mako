@@ -242,6 +242,29 @@ impl Agent {
         result
     }
 
+    async fn execute_reviewed(
+        &self,
+        name: &str,
+        arguments: &str,
+        change: Option<mako_sdk::tools::FileChange>,
+    ) -> Value {
+        let Some(approvals) = &self.approvals else {
+            return self.tools.execute(name, arguments).await;
+        };
+        if let Some(file) = &change {
+            if let Err(error) = file.validate_before_write() {
+                return json!({"ok":false,"error":format!("{error:#}")});
+            }
+        }
+        let result = self.tools.execute_approved(name, arguments).await;
+        if result["ok"] == true {
+            if let Some(file) = change {
+                approvals.record(file);
+            }
+        }
+        result
+    }
+
     async fn run_inner(
         &mut self,
         prompt: &str,
@@ -464,6 +487,12 @@ impl Agent {
                     .as_ref()
                     .is_none_or(|a| a.contains(&name));
                 let extension = matches!(name.as_str(), "activate_skill" | "run_subagent");
+                let change = if allowed && self.approvals.is_some() && !cancellation.is_cancelled()
+                {
+                    self.tools.prepare_change(&name, &call.function.arguments)
+                } else {
+                    Ok(None)
+                };
                 let approved = if !allowed {
                     false
                 } else if let (Some(approvals), Some(permission)) =
@@ -475,7 +504,14 @@ impl Agent {
                         approvals
                             .request(
                                 &call,
-                                self.tools.root(),
+                                (
+                                    self.tools.root(),
+                                    change
+                                        .as_ref()
+                                        .ok()
+                                        .and_then(|c| c.as_ref())
+                                        .and_then(|c| c.previous()),
+                                ),
                                 permission,
                                 cancellation,
                                 emit,
@@ -492,6 +528,8 @@ impl Agent {
                     json!({"ok":false,"error":"工具不在此子代理的 tools 白名单中"})
                 } else if !approved {
                     json!({"ok":false,"denied":true,"error":"用户拒绝了此操作；不要重试或通过其他工具绕过拒绝。"})
+                } else if let Err(error) = &change {
+                    json!({"ok":false,"error":format!("{error:#}")})
                 } else if extension && self.depth == 0 {
                     let result: Result<Value> = async {
                         let args: Value = serde_json::from_str(&call.function.arguments)?;
@@ -527,11 +565,7 @@ impl Agent {
                         biased;
                         _ = cancellation.cancelled() => cancelled_tool_result(),
                         result = async {
-                            if self.approvals.is_some() {
-                                self.tools.execute_approved(&name, &call.function.arguments).await
-                            } else {
-                                self.tools.execute(&name, &call.function.arguments).await
-                            }
+                            self.execute_reviewed(&name, &call.function.arguments,change.ok().flatten()).await
                         } => result,
                     }
                 };

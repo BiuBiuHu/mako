@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Verify downloaded installer and installed release against frozen metadata."""
-import argparse, hashlib, json, re
+import argparse, hashlib, json, re, subprocess, sys
 from pathlib import Path
 p=argparse.ArgumentParser()
 p.add_argument('--directory',required=True,type=Path)
@@ -33,4 +33,7 @@ for f in a.directory.iterdir():
 if a.installed:
     name=f'mako-{a.target}.bin'
     assert hashlib.sha256(a.installed.read_bytes()).hexdigest()==sums[name], 'installed bytes differ from release'
+    # Already-published historical builds through 0.5.1 had ad hoc signatures.
+    if sys.platform == 'darwin' and tuple(map(int, a.version.split('.'))) > (0, 5, 1):
+        subprocess.run([str(Path(__file__).with_name('macos_sign.sh')), 'verify', str(a.installed)], check=True)
 print(f'PASS published release {a.version} / {a.target}: source, manifest, checksum' + (', installed binary' if a.installed else ''))

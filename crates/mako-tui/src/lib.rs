@@ -5,10 +5,11 @@ mod conversation;
 mod credentials;
 mod editor;
 mod models;
+mod sessions;
 mod tool_output;
 use anyhow::{Result, ensure};
 use conversation::{Entry, ToolEntry};
-pub use credentials::prompt_api_key_persisted;
+pub use credentials::{CredentialRecovery, credential_recovery, prompt_api_key_persisted};
 use crossterm::{
     event::{
         DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -45,6 +46,7 @@ struct View {
     show_tools: bool,
     popup: Option<String>,
     popup_scroll: usize,
+    confirming_undo: bool,
     details: VecDeque<String>,
     search: Option<String>,
     light: bool,
@@ -209,6 +211,24 @@ impl View {
         self.thinking.clear();
     }
 
+    fn reset_conversation(&mut self, sequence: u64) {
+        *self = Self {
+            last_sequence: sequence,
+            light: self.light,
+            select_mode: self.select_mode,
+            show_tools: self.show_tools,
+            ..Self::default()
+        };
+    }
+
+    fn show_new_session(&mut self, sequence: u64) {
+        self.reset_conversation(sequence);
+        push(
+            &mut self.messages,
+            "已创建新会话，交互授权已重置，旧会话已保留。".into(),
+        );
+    }
+
     fn event(&mut self, event: EventEnvelope) {
         if event.sequence <= self.last_sequence {
             return;
@@ -224,16 +244,7 @@ impl View {
         }
         match event.event {
             RuntimeEvent::Notice { message } => push(&mut self.messages, message),
-            RuntimeEvent::SessionReset => {
-                self.messages.clear();
-                self.tools.clear();
-                self.last_answer = None;
-                self.scroll = 0;
-                push(
-                    &mut self.messages,
-                    "已开始新会话；旧会话文件保持不变。".into(),
-                );
-            }
+            RuntimeEvent::SessionReset => self.show_new_session(self.last_sequence),
             RuntimeEvent::ModelChanged { provider, model } => push(
                 &mut self.messages,
                 format!("已切换模型：{provider}/{model}；保留对话上下文。"),
@@ -928,6 +939,33 @@ where
     Ok(())
 }
 
+fn restore_transcript(view: &mut View, runtime: &RuntimeHandle) -> Result<()> {
+    for entry in runtime.transcript()? {
+        if let Some(name) = entry.role.strip_prefix("tool:") {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&entry.content) {
+                let (ok, text) = tool_output::result_text(name, &value);
+                let mut tool = ToolEntry::started(String::new(), name.into(), "{}");
+                tool.finish(ok, &value, text.clone());
+                view.messages.push_back(Entry::Tool(tool));
+                push(&mut view.details, text);
+            }
+        } else {
+            if entry.role == "assistant" {
+                view.last_answer = Some(entry.content.clone());
+            }
+            push(
+                &mut view.messages,
+                format!(
+                    "### {}\n\n{}",
+                    if entry.role == "user" { "你" } else { "Mako" },
+                    entry.content
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Run the terminal frontend and wait for runtime cleanup before restoring the terminal.
 pub async fn run(runtime: RuntimeHandle, title: &str) -> Result<()> {
     run_configurable(runtime, title, |_, _| async {
@@ -988,29 +1026,7 @@ where
             );
         }
     }
-    for entry in runtime.transcript().unwrap_or_default() {
-        if let Some(name) = entry.role.strip_prefix("tool:") {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&entry.content) {
-                let (ok, text) = tool_output::result_text(name, &value);
-                let mut tool = ToolEntry::started(String::new(), name.into(), "{}");
-                tool.finish(ok, &value, text.clone());
-                view.messages.push_back(Entry::Tool(tool));
-                push(&mut view.details, text);
-            }
-        } else {
-            if entry.role == "assistant" {
-                view.last_answer = Some(entry.content.clone());
-            }
-            push(
-                &mut view.messages,
-                format!(
-                    "### {}\n\n{}",
-                    if entry.role == "user" { "你" } else { "Mako" },
-                    entry.content
-                ),
-            );
-        }
-    }
+    restore_transcript(&mut view, &runtime)?;
     push(
         &mut view.messages,
         if runtime.snapshot().approvals_enabled {
@@ -1072,7 +1088,17 @@ where
                     if view.popup.is_some() {
                         match event {
                             Event::Key(key)=>match key.code {
-                                KeyCode::Esc|KeyCode::F(1)|KeyCode::F(5)=>view.popup=None,
+                                KeyCode::Esc|KeyCode::F(1)|KeyCode::F(5)=>{view.popup=None;view.confirming_undo=false;},
+                                KeyCode::Char('y'|'Y') if view.confirming_undo && key.kind==KeyEventKind::Press=>{
+                                    view.confirming_undo=false;
+                                    view.popup=None;
+                                    view.invalidate();
+                                    let note=match runtime.undo_file(true) {
+                                        Ok(description)=>format!("已撤销：{description}。后续任务请重新读取文件。"),
+                                        Err(error)=>format!("撤销失败：{error:#}"),
+                                    };
+                                    push(&mut view.messages,note);
+                                },
                                 KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL)=>break,
                                 KeyCode::PageDown|KeyCode::Down=>view.popup_scroll=view.popup_scroll.saturating_add(10),
                                 KeyCode::PageUp|KeyCode::Up=>view.popup_scroll=view.popup_scroll.saturating_sub(10),
@@ -1137,6 +1163,38 @@ where
                                         text if snapshot.status == RuntimeStatus::Running && text.starts_with('/') && !commands::allowed_while_running(text) => {
                                             let name = text.split_whitespace().next().unwrap_or(text);
                                             view.editor.error = Some(format!("{name} 要等当前任务结束后才能用；Esc / Ctrl+C 可取消当前任务。草稿已保留"));
+                                        },
+                                        "/new"=>{
+                                            // Apply the reset before reading another key. The queued
+                                            // SessionReset has this same sequence and will be ignored.
+                                            match runtime.new_session() {
+                                                Ok(())=>view.show_new_session(runtime.snapshot().sequence),
+                                                Err(error)=>view.editor.error=Some(format!("创建会话失败：{error:#}")),
+                                            }
+                                        },
+                                        "/undo"=>{
+                                            view.editor.clear();
+                                            match runtime.undo_file(false) {
+                                                Ok(description)=>{
+                                                    view.confirming_undo=true;
+                                                    view.popup_scroll=0;
+                                                    view.popup=Some(format!("撤销文件操作\n\n{description}\n\n按 Y 确认，Esc 取消。只撤销这一次文件操作，不撤销命令或其他文件。"));
+                                                }
+                                                Err(error)=>view.editor.error=Some(format!("{error:#}")),
+                                            }
+                                        },
+                                        "/resume"=>{
+                                            view.editor.clear();
+                                            match sessions::pick(&mut terminal,&runtime).await {
+                                                Ok(true)=>{
+                                                    // Skip stale queued events from the old session, including the reset event.
+                                                    view.reset_conversation(runtime.snapshot().sequence);
+                                                    restore_transcript(&mut view,&runtime)?;
+                                                    push(&mut view.messages,"已恢复会话，交互授权已重置。".into());
+                                                }
+                                                Ok(false)=>{},
+                                                Err(error)=>view.editor.error=Some(format!("{error:#}")),
+                                            }
                                         },
                                         "/tools"=>{view.show_tools= !view.show_tools;view.tools_focused=false;view.editor.clear();},
                                         "/copy"=>{
@@ -1233,6 +1291,9 @@ mod tests {
     fn copy_keeps_the_last_answer_on_pause_and_clears_it_for_a_new_session() {
         let mut view = View {
             last_answer: Some("上一条回答".into()),
+            details: VecDeque::from(["上次输出".into()]),
+            plan_mode: true,
+            tool_scroll: 8,
             ..View::default()
         };
         view.event(EventEnvelope {
@@ -1254,6 +1315,17 @@ mod tests {
             event: RuntimeEvent::SessionReset,
         });
         assert!(view.last_answer.is_none());
+        assert!(view.popup.is_none() && view.editor.is_empty());
+        view.insert("下一条任务");
+        view.event(EventEnvelope {
+            sequence: 2,
+            run_id: 1,
+            event: RuntimeEvent::SessionReset,
+        });
+        assert_eq!(view.editor.text(), "下一条任务");
+        assert_eq!(view.messages.len(), 1);
+        assert!(view.details.is_empty() && !view.paused && !view.plan_mode);
+        assert_eq!(view.tool_scroll, 0);
     }
 
     #[test]

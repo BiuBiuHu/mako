@@ -19,12 +19,12 @@ curl --proto '=https' --tlsv1.2 -fsSL \
 
 ```sh
 mkdir -p "$HOME/.local/bin"
-tar -xzf "$HOME/Downloads/mako-0.5.1-aarch64-apple-darwin.tar.gz" \
+tar -xzf "$HOME/Downloads/mako-0.6.0-aarch64-apple-darwin.tar.gz" \
   -C "$HOME/.local/bin" mako
 "$HOME/.local/bin/mako"
 ```
 
-浏览器下载的未签名程序可能被 macOS 隔离并要求确认。先核对来源与 SHA-256，再按系统提示在“系统设置 → 隐私与安全性”中确认是否允许打开。安装器不修改系统安全设置；未自动移除浏览器下载的 quarantine 标记。
+0.6.0 使用 Developer ID 签名，浏览器下载的程序首次启动时可能需要联网验证。先核对来源与 SHA-256，再按系统提示在“系统设置 → 隐私与安全性”中确认是否允许打开。安装器不修改系统安全设置；未自动移除浏览器下载的 quarantine 标记。
 
 如下载目录不同，替换上面的压缩包路径。可将 ~/.local/bin 加入 PATH，以后直接运行 mako。首次启动在界面配置模型 API Key。
 
@@ -44,7 +44,7 @@ mako tui --workspace /path/to/project
 mako --version
 mako update --check   # 仅显示本地和发布版本
 mako update           # 校验并升级当前二进制，无需编译
-mako update --version 0.5.1 --force  # 固定版本/重装/显式回滚
+mako update --version 0.5.1 --force  # 示例：显式回滚至上一个版本
 ```
 
 更新不会删除会话、模型偏好或系统凭证。下载失败、摘要不符、目标不支持、版本无法启动时保留当前程序。当前版本相同不会重复下载，低版本需要 `--force`。不要从源码构建目录使用 update，建议更新安装目录中的副本；包管理器安装的程序应由对应管理器更新。安装器可重复运行以更新。
@@ -53,14 +53,16 @@ macOS 默认安装到 `~/.local/bin`；缺少 PATH 时为 zsh/bash/其它 shell 
 
 ```sh
 MAKO_INSTALL_DIR="$HOME/tools/bin" sh install.sh
-MAKO_VERSION=0.5.1 MAKO_NO_MODIFY_PATH=1 sh install.sh
+MAKO_VERSION=0.6.0 MAKO_NO_MODIFY_PATH=1 sh install.sh
 ```
 
 ## 平台与依赖
 
 唯一发行 target 为 `aarch64-apple-darwin`，需要 Apple Silicon Mac 和 macOS 11+。Intel Mac、Linux、Windows 暂不提供发行包；历史平台代码与安装脚本不代表当前支持承诺。使用原生 arm64 终端安装，Rosetta x86_64 终端会被拒绝。
 
-macOS 暂无 Developer ID 签名或公证，遵循系统的可信来源确认提示。更新二进制后可能再次请求钥匙串授权，输入的是 Mac 登录密码，不是模型 Key。更新程序不会放宽钥匙串 ACL。
+公开的 0.5.1 及更早版本使用临时签名。首次切换到 Developer ID 签名版时，macOS 可能要求重新授权读取旧条目 `han-agent.api-key`。确认是自己启动的可信 Mako 后，可以输入登录钥匙串密码并选「始终允许」。选择「允许」只对本次读取生效。不同厂商或 API 地址的条目需要分别授权。
+
+自 0.6.0 起使用固定标识 `io.github.biubiuhu.mako` 和同一开发团队。钥匙串锁定或访问策略变更时，仍可能需要确认。Mako 不修改钥匙串访问控制。代码签名与 Apple 公证是独立步骤，公证状态以各版本发布说明为准。
 
 Release 的 `.tar.gz` 包含二进制、LICENSE 和 README；`.bin` 独立资产供安装器与 updater 使用。`release-manifest.json` 记录源码提交、平台、摘要与大小，`SHA256SUMS` 覆盖所有发布文件。摘要提供下载完整性校验，信任根是维护者的 GitHub 仓库和 HTTPS，不把同源摘要等同于独立数字签名。
 
