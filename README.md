@@ -28,6 +28,7 @@ mako
 
 ## 文档
 
+- [技术文档索引与学习路线](docs/README.md)：每个功能的详细技术方案
 - [项目指令、Skills、Rules 和 Subagents](docs/project-customization.md)
 - [MCP 服务器](docs/mcp.md)
 - [架构与 Runtime 协议](docs/runtime-protocol.md)
