@@ -142,7 +142,10 @@ api_key_env = "MAKO_QWEN_FIXTURE_KEY"
 
         # Midway: one live block, its size counts everything streamed so far.
         assert MIDWAY.wait(15), "stream never reached the midpoint"
-        terminal.wait(lambda: "R1-L05" in terminal.text)
+        # The fixture has stopped sending but the visible frame can lag behind.
+        # Wait for the midpoint to render before sampling the counter.
+        terminal.wait(lambda: "R1-L05" in terminal.text and
+                      f"思考中 · {SPLIT_AT} 字" in terminal.text)
         live = re.findall(r"思考中 · (\d+) 字", terminal.text)
         assert len(live) == 1, terminal.text
         assert int(live[0]) >= SPLIT_AT - 3, (live, SPLIT_AT)
