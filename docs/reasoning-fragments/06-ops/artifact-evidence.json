@@ -1,0 +1,111 @@
+{
+  "release": {
+    "assets": [
+      {
+        "apiUrl": "https://api.github.com/repos/BiuBiuHu/mako/releases/assets/872433808",
+        "contentType": "application/x-sh",
+        "createdAt": "2026-12-13T00:54:21Z",
+        "digest": "sha256:6ca11246feb83bf7dd677b5a41ae0319baa8b947990fd7ae800312b9f2110ba6",
+        "downloadCount": 0,
+        "id": "RA_kwDOWLC6iM40AEiQ",
+        "label": "",
+        "name": "install.sh",
+        "size": 3721,
+        "state": "uploaded",
+        "updatedAt": "2026-12-13T00:54:22Z",
+        "url": "https://github.com/BiuBiuHu/mako/releases/download/v0.5.1/install.sh"
+      },
+      {
+        "apiUrl": "https://api.github.com/repos/BiuBiuHu/mako/releases/assets/872433815",
+        "contentType": "application/x-gtar",
+        "createdAt": "2026-12-13T00:54:22Z",
+        "digest": "sha256:952db295c05beff467e343bc5e4a7fcc0e93d4fd03661ad876e5073933a30948",
+        "downloadCount": 0,
+        "id": "RA_kwDOWLC6iM40AEiX",
+        "label": "",
+        "name": "mako-0.5.1-aarch64-apple-darwin.tar.gz",
+        "size": 3960415,
+        "state": "uploaded",
+        "updatedAt": "2026-12-13T00:54:24Z",
+        "url": "https://github.com/BiuBiuHu/mako/releases/download/v0.5.1/mako-0.5.1-aarch64-apple-darwin.tar.gz"
+      },
+      {
+        "apiUrl": "https://api.github.com/repos/BiuBiuHu/mako/releases/assets/872433805",
+        "contentType": "application/octet-stream",
+        "createdAt": "2026-12-13T00:54:21Z",
+        "digest": "sha256:6fbad4edbd6ef7d5df307fd999d06eaf83cb6056b3457c712b57d43a60fb401f",
+        "downloadCount": 0,
+        "id": "RA_kwDOWLC6iM40AEiN",
+        "label": "",
+        "name": "mako-aarch64-apple-darwin.bin",
+        "size": 9053184,
+        "state": "uploaded",
+        "updatedAt": "2026-12-13T00:54:25Z",
+        "url": "https://github.com/BiuBiuHu/mako/releases/download/v0.5.1/mako-aarch64-apple-darwin.bin"
+      },
+      {
+        "apiUrl": "https://api.github.com/repos/BiuBiuHu/mako/releases/assets/872433820",
+        "contentType": "application/json",
+        "createdAt": "2026-12-13T00:54:22Z",
+        "digest": "sha256:475cd2f52db3143df71836b084ee2f0da3b3c6ab7c3199fce408986d7f59c69f",
+        "downloadCount": 0,
+        "id": "RA_kwDOWLC6iM40AEic",
+        "label": "",
+        "name": "release-manifest.json",
+        "size": 881,
+        "state": "uploaded",
+        "updatedAt": "2026-12-13T00:54:22Z",
+        "url": "https://github.com/BiuBiuHu/mako/releases/download/v0.5.1/release-manifest.json"
+      },
+      {
+        "apiUrl": "https://api.github.com/repos/BiuBiuHu/mako/releases/assets/872433802",
+        "contentType": "application/octet-stream",
+        "createdAt": "2026-12-13T00:54:21Z",
+        "digest": "sha256:dce6b516a899ff149c89cb0f0d6db07407808df544ccc042a062e4f39d53a597",
+        "downloadCount": 0,
+        "id": "RA_kwDOWLC6iM40AEiK",
+        "label": "",
+        "name": "SHA256SUMS",
+        "size": 366,
+        "state": "uploaded",
+        "updatedAt": "2026-12-13T00:54:22Z",
+        "url": "https://github.com/BiuBiuHu/mako/releases/download/v0.5.1/SHA256SUMS"
+      }
+    ],
+    "isDraft": false,
+    "publishedAt": "2026-12-13T00:55:51Z",
+    "tagName": "v0.5.1",
+    "targetCommitish": "60ee30d7db353bce1fb92f50019ce320b387e83e",
+    "url": "https://github.com/BiuBiuHu/mako/releases/tag/v0.5.1"
+  },
+  "pages": {
+    "status": "built",
+    "commit": "4e590b0e205651745ed7e782371c10d6a201ac18",
+    "created_at": "2026-12-13T00:55:55Z",
+    "updated_at": "2026-12-13T00:56:14Z",
+    "error": {
+      "message": null
+    }
+  },
+  "tag": {
+    "ref": "refs/tags/v0.5.1",
+    "node_id": "REF_kwDOWLC6iLByZWZzL3RhZ3MvdjAuNS4x",
+    "url": "https://api.github.com/repos/BiuBiuHu/mako/git/refs/tags/v0.5.1",
+    "object": {
+      "sha": "60ee30d7db353bce1fb92f50019ce320b387e83e",
+      "type": "commit",
+      "url": "https://api.github.com/repos/BiuBiuHu/mako/git/commits/60ee30d7db353bce1fb92f50019ce320b387e83e"
+    }
+  },
+  "mainMerge": "9b93f3c8860ae40d43498e7d807b774893c93feb",
+  "sourceTreeMatchesMerge": true,
+  "draftAndPublicBytesIdentical": true,
+  "preflight": {
+    "passed": true,
+    "stage": "preflight",
+    "requestedStage": "preflight",
+    "completionAllowed": false,
+    "matrixSha256": "9ab3ab95046e6b353e90d6576aa7b5cc45b613543cd2ae2427d7813fa6eee3dc",
+    "errors": []
+  }
+}
