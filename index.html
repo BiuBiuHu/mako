@@ -7,17 +7,22 @@
   <meta name="description" content="Mako 是用 Rust 编写的 AI coding agent。在终端中理解项目、制定计划、修改代码与运行测试。支持 macOS Apple Silicon，下载即可使用，无需 Rust。">
   <meta property="og:title" content="Mako — 让想法，成为代码。"><meta property="og:description" content="理解项目，规划任务，执行修改。一个留在终端里的 AI 编码搭档。"><meta property="og:type" content="website"><meta property="og:url" content="https://biubiuhu.github.io/mako"><link rel="canonical" href="https://biubiuhu.github.io/mako/">
   <link rel="icon" href="mark.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=0.8.0"><script src="app.js" defer></script>
-<link rel="stylesheet" href="blog.css?v=2"><script defer src="blog.js?v=2"></script></head>
+<link rel="stylesheet" href="blog.css?v=2"><script defer src="blog.js?v=2"></script><style>
+.nav nav>a.github-nav:not(.nav-cta){display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.github-nav svg{width:16px;height:16px;flex:none}
+@media(max-width:760px){.nav nav>a.github-nav:not(.nav-cta){justify-content:center;min-width:32px;min-height:40px}.github-nav span{display:none}}
+</style>
+</head>
 <body>
 <a class="skip" href="#main">跳到正文</a>
-<header class="topbar"><div class="nav wrap"><a class="brand" href="#" aria-label="Mako 首页"><img src="mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="#features">功能</a><a href="#workflow">工作方式</a><a href="#start">安装</a><a class="blog-link" href="#blog">博客</a><a class="log-link" href="changelog.html">更新日志</a><a class="nav-cta" href="#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
+<header class="topbar"><div class="nav wrap"><a class="brand" href="#" aria-label="Mako 首页"><img src="mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="#features">功能</a><a href="#workflow">工作方式</a><a href="#start">安装</a><a class="blog-link" href="#blog">博客</a><a class="log-link" href="changelog.html">更新日志</a><a class="github-nav" href="https://github.com/BiuBiuHu/mako" aria-label="在 GitHub 给 Mako 点 Star" title="在 GitHub 给 Mako 点 Star"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>GitHub</span></a><a class="nav-cta" href="#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main">
 <section class="hero wrap">
   <div class="eyebrow"><a class="version" href="changelog.html#v0.8.0">Mako 0.8.0 ↗</a><span>为 macOS Apple Silicon 而来</span></div>
   <h1>让想法，<br>成为<span class="highlight">代码。</span></h1>
   <p class="hero-description">从理解项目到完成修改，<br class="mobile-break">让 AI 在你的终端里真正动手。<br>先看清任务，再规划、执行、验证。</p>
-  <div class="hero-actions"><a class="button primary" href="#download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>下载 macOS 版</a><a class="button secondary" href="https://github.com/BiuBiuHu/mako"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>在 GitHub 点 Star</a></div>
-  <p class="hero-note">Apple Silicon · macOS 11+ · 无需安装 Rust · <a href="#workflow" style="text-decoration:underline;text-underline-offset:3px">看看它如何工作</a></p>
+  <div class="hero-actions"><a class="button primary" href="#download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>下载 macOS 版</a><a class="button secondary" href="#workflow">看看它如何工作 <span aria-hidden="true">⌥</span></a></div>
+  <p class="hero-note">Apple Silicon · macOS 11+ · 无需安装 Rust</p>
   <div class="demo" id="workflow">
     <div class="demo-bar"><span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span><span>mako — my-project</span><span class="demo-label">交互示例</span></div>
     <div class="demo-layout"><div class="demo-sidebar"><p class="overline">从一个任务开始</p><div class="demo-tabs" role="tablist" aria-label="示例任务"><button role="tab" aria-selected="true" aria-controls="demo-content" id="tab-fix" data-demo="fix">修复一个 Bug<span>定位问题，修改并验证</span></button><button role="tab" aria-selected="false" aria-controls="demo-content" id="tab-plan" data-demo="plan" tabindex="-1">先计划，再动手<span>读懂项目，再决定下一步</span></button><button role="tab" aria-selected="false" aria-controls="demo-content" id="tab-context" data-demo="context" tabindex="-1">接着把事情做完<span>插话、压缩与上下文管理</span></button></div><div class="demo-caption">示例演示，不调用模型。<br>实际结果取决于所选模型与项目。</div></div><div class="demo-content" role="tabpanel" id="demo-content" aria-labelledby="tab-fix" tabindex="0" aria-live="polite"></div></div>
