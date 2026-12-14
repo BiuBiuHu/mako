@@ -86,6 +86,7 @@ fn provider_config(url: String) -> ProviderConfig {
         api_key_env: "UNUSED".into(),
         extra_body: json!({"enable_thinking":true}).as_object().unwrap().clone(),
         vision_models: None,
+        context_window: None,
     }
 }
 async fn requests(task: JoinHandle<Vec<Value>>) -> Vec<Value> {

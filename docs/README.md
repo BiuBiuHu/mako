@@ -55,6 +55,7 @@
 |---|---|---|
 | 上下文自动压缩与 `/compact` | [context-compaction](context-compaction/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/compaction.rs` |
 | 上下文占用显示（状态栏与 `/context`） | [context-usage](context-usage/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/usage.rs` |
+| 按模型的上下文窗口、提示词中的模型名 | [model-context-window](model-context-window/04-engineering/technical-design.md) | `crates/mako-sdk/src/config.rs`、`crates/mako-runtime/src/agent.rs` |
 | 图片多模态输入 | [image-input](image-input/04-engineering/technical-design.md) | `crates/mako-sdk/src/image.rs` |
 
 ### 任务组织与项目定制
