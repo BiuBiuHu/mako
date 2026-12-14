@@ -890,7 +890,7 @@ impl View {
         frame.render_widget(
             Paragraph::new(
                 if self.select_mode {
-                    "选择模式：用鼠标拖选文字复制 · F6 返回（此时滚轮交给终端）".to_owned()
+                    "选择模式：用鼠标拖选文字复制 · 滚轮 / ↑↓ 滚动对话 · F6 返回".to_owned()
                 } else {
                     format!(
                         "Enter 发送 · Ctrl+O {}工具详情 · F6 选择复制 · F2 模型 · F3 Key · F4 日志 · Ctrl+Q 退出",
@@ -1071,10 +1071,41 @@ pub enum SettingsKind {
     Credential,
 }
 
+/// DECSET 1007 "alternate scroll": while the mouse is not captured, the terminal
+/// sends ↑/↓ for wheel turns on the alternate screen instead of scrolling its own
+/// scrollback (which would show the shell output from before Mako started).
+const ALTERNATE_SCROLL_ON: &str = "\x1b[?1007h";
+const ALTERNATE_SCROLL_OFF: &str = "\x1b[?1007l";
+
+/// F6 select mode: release the mouse so the terminal can drag-select text, but
+/// keep the wheel scrolling Mako's conversation through alternate scroll.
+fn set_select_mode(view: &mut View, on: bool) -> Result<()> {
+    view.select_mode = on;
+    if on {
+        execute!(
+            io::stdout(),
+            DisableMouseCapture,
+            crossterm::style::Print(ALTERNATE_SCROLL_ON)
+        )?;
+    } else {
+        execute!(
+            io::stdout(),
+            crossterm::style::Print(ALTERNATE_SCROLL_OFF),
+            EnableMouseCapture
+        )?;
+    }
+    Ok(())
+}
+
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
+        let _ = execute!(
+            io::stdout(),
+            DisableBracketedPaste,
+            DisableMouseCapture,
+            crossterm::style::Print(ALTERNATE_SCROLL_OFF)
+        );
         ratatui::restore();
     }
 }
@@ -1107,7 +1138,7 @@ where
         EnableBracketedPaste,
         EnableMouseCapture
     )?;
-    view.select_mode = false;
+    set_select_mode(view, false)?;
     terminal.clear()?;
     match result {
         Ok(Some(updated)) => *title = updated,
@@ -1348,10 +1379,10 @@ where
                                     };
                                     view.attach(&snapshot, image);
                                 },
-                                KeyCode::F(6) => {
-                                    view.select_mode = !view.select_mode;
-                                    if view.select_mode { execute!(io::stdout(), DisableMouseCapture)?; } else { execute!(io::stdout(), EnableMouseCapture)?; }
-                                },
+                                KeyCode::F(6) => { let on = !view.select_mode; set_select_mode(&mut view, on)?; },
+                                // Select mode: the terminal turns the wheel into ↑/↓ (alternate scroll),
+                                // so they scroll the conversation instead of recalling input history.
+                                KeyCode::Up | KeyCode::Down if view.select_mode => view.scroll_by(key.code == KeyCode::Up, 3, view.tools_focused),
                                 KeyCode::F(2) | KeyCode::F(3) => {
                                     let kind=if key.code==KeyCode::F(2){SettingsKind::Model}else{SettingsKind::Credential};
                                     configure(&mut terminal,&runtime,&mut view,&mut title,&mut settings,kind).await?;

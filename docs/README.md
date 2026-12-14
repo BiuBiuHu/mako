@@ -74,6 +74,7 @@
 |---|---|---|
 | TUI 架构与交互模型（事件循环、输入路由、渲染） | [tui-architecture](tui-architecture/04-engineering/technical-design.md) | `crates/mako-tui/src/lib.rs` |
 | 工具调用折叠、思考过程显示、复制 | [collapsible-tools](collapsible-tools/04-engineering/technical-design.md) | `crates/mako-tui/src/conversation.rs` |
+| 鼠标滚轮与 F6 选择模式（滚轮始终滚动对话） | [mouse-wheel-scroll](mouse-wheel-scroll/04-engineering/technical-design.md) | `crates/mako-tui/src/lib.rs` |
 | API Key 凭证管理与模型切换 | [credentials-model-switching](credentials-model-switching/04-engineering/technical-design.md) | `apps/mako/src/secrets.rs`、`ui.rs`、`preferences.rs` |
 | 发布、安装与自更新 | [cli-distribution](cli-distribution/04-engineering/technical-design.md) | `apps/mako/src/update.rs`、`install.sh`、`scripts/package_release.py` |
 
