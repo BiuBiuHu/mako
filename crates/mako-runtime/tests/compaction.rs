@@ -1,6 +1,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use mako_runtime::{Agent, CancellationToken, CompactionReport, ProgressEvent, Session};
+use mako_sdk::provider::{OutputTruncated, RequestOptions};
 use mako_sdk::{Completion, Message, ModelProvider, Permissions, ToolExecutor};
 use serde_json::{Value, json};
 use std::{
@@ -17,7 +18,11 @@ type Requests = Arc<Mutex<Vec<(Vec<Message>, usize)>>>;
 struct Recorder {
     replies: Arc<Mutex<VecDeque<Message>>>,
     requests: Requests,
+    /// Options of every `complete_with_options` call (summary requests).
+    options: Arc<Mutex<Vec<RequestOptions>>>,
 }
+/// A scripted reply with this content fails as `finish_reason: "length"`.
+const TRUNCATED: &str = "<truncated>";
 #[async_trait]
 impl ModelProvider for Recorder {
     async fn complete(&self, messages: &[Message], tools: &[Value]) -> Result<Completion> {
@@ -34,6 +39,22 @@ impl ModelProvider for Recorder {
                 .expect("script ran out"),
             usage: Value::Null,
         })
+        .and_then(|completion| {
+            if completion.message.content.as_deref() == Some(TRUNCATED) {
+                Err(OutputTruncated { streaming: false }.into())
+            } else {
+                Ok(completion)
+            }
+        })
+    }
+    async fn complete_with_options(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        options: &RequestOptions,
+    ) -> Result<Completion> {
+        self.options.lock().unwrap().push(*options);
+        self.complete(messages, tools).await
     }
 }
 impl Recorder {
@@ -250,4 +271,97 @@ async fn short_conversation_is_left_untouched_by_manual_compact() {
     assert_eq!(result.unwrap(), "上下文已经很短，无需压缩。");
     assert!(compactions(&events).is_empty());
     assert_eq!(agent.session.messages.len(), 1);
+}
+
+#[tokio::test]
+async fn summary_request_turns_thinking_off_and_sets_its_own_output_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let recorder = Recorder::new(vec![text("答案"), text("摘要")]);
+    let mut agent = agent(&recorder, dir.path(), 10, 10_000_000);
+    run(&mut agent, "任务一").await.0.unwrap();
+    run(&mut agent, "/compact").await.0.unwrap();
+    let options = recorder.options.lock().unwrap().clone();
+    assert_eq!(options.len(), 1);
+    assert!(options[0].disable_thinking);
+    assert_eq!(options[0].max_output_tokens, Some(32_768));
+}
+
+#[tokio::test]
+async fn truncated_summary_is_retried_once_over_less_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let recorder = Recorder::new(vec![
+        call("c1"),
+        text("答一"),
+        call("c2"),
+        text("答二"),
+        call("c3"),
+        text("答三"),
+        text(TRUNCATED),
+        text("较短的摘要"),
+    ]);
+    let mut agent = agent(&recorder, dir.path(), 3000, 10_000_000);
+    for task in ["任务一", "任务二", "任务三"] {
+        run(&mut agent, task).await.0.unwrap();
+    }
+    let (result, events) = run(&mut agent, "/compact").await;
+    assert!(result.unwrap().contains("已压缩上下文"));
+    let summaries = recorder.summary_requests();
+    assert_eq!(summaries.len(), 2);
+    let first = summaries[0][1].content.clone().unwrap();
+    let second = summaries[1][1].content.clone().unwrap();
+    // The retry covers a strict prefix of the first attempt's history and
+    // asks for a shorter summary.
+    assert!(second.len() < first.len(), "{second}\n---\n{first}");
+    assert!(second.contains("任务一"));
+    assert!(
+        summaries[1][0]
+            .content
+            .as_deref()
+            .unwrap()
+            .contains("cut off")
+    );
+    let report = &compactions(&events)[0];
+    assert!(report.summarized_messages >= 1);
+    // Messages after the smaller cut stay verbatim.
+    let kept = &agent.session.messages;
+    assert!(kept[1].content.as_deref().unwrap().contains("较短的摘要"));
+    assert!(kept.iter().any(|m| m.content.as_deref() == Some("答三")));
+    agent.session.validate().unwrap();
+}
+
+#[tokio::test]
+async fn summary_truncated_twice_leaves_the_session_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let recorder = Recorder::new(vec![
+        call("c1"),
+        text("答一"),
+        call("c2"),
+        text("答二"),
+        call("c3"),
+        text("答三"),
+        text(TRUNCATED),
+        text(TRUNCATED),
+    ]);
+    let mut agent = agent(&recorder, dir.path(), 3000, 10_000_000);
+    for task in ["任务一", "任务二", "任务三"] {
+        run(&mut agent, task).await.0.unwrap();
+    }
+    let before = agent.session.messages.len();
+    let error = format!("{:#}", run(&mut agent, "/compact").await.0.unwrap_err());
+    assert!(error.contains("缩小范围重试后摘要仍未完成"), "{error}");
+    assert!(error.contains("length"), "{error}");
+    assert_eq!(recorder.summary_requests().len(), 2);
+    assert_eq!(agent.session.messages.len(), before);
+}
+
+#[tokio::test]
+async fn single_turn_summary_that_is_truncated_is_not_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    let recorder = Recorder::new(vec![text("答案"), text(TRUNCATED)]);
+    let mut agent = agent(&recorder, dir.path(), 10, 10_000_000);
+    run(&mut agent, "任务一").await.0.unwrap();
+    let error = format!("{:#}", run(&mut agent, "/compact").await.0.unwrap_err());
+    assert!(error.contains("生成摘要失败"), "{error}");
+    assert_eq!(recorder.summary_requests().len(), 1);
+    assert_eq!(agent.session.messages.len(), 3);
 }

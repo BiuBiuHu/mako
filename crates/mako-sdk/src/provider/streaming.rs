@@ -8,6 +8,11 @@ struct Accumulator {
     finish: Option<String>,
     usage: Value,
     done: bool,
+    /// Bytes of model output kept in memory (text, reasoning, tool arguments,
+    /// other extra fields). This is what `MAX_RESPONSE_BYTES` bounds, not the
+    /// SSE bytes on the wire: each token arrives wrapped in a ~200-byte JSON
+    /// envelope, so wire bytes are 50-100x the content.
+    kept: usize,
 }
 impl Accumulator {
     fn event(
@@ -37,6 +42,7 @@ impl Accumulator {
         // Some providers (e.g. Qwen) send `"content": ""` in every reasoning chunk.
         // An empty fragment is not the start of the answer: do not report it.
         if let Some(text) = delta["content"].as_str().filter(|t| !t.is_empty()) {
+            self.keep(text.len())?;
             self.content.push_str(text);
             emit(StreamDelta::Text(text));
         }
@@ -44,6 +50,14 @@ impl Accumulator {
             for part in calls {
                 let index = part["index"].as_u64().context("流式工具缺少 index")? as usize;
                 ensure!(index < 32, "流式工具超过 32 个");
+                let function = &part["function"];
+                self.keep(
+                    [&part["id"], &function["name"], &function["arguments"]]
+                        .iter()
+                        .filter_map(|v| v.as_str())
+                        .map(str::len)
+                        .sum(),
+                )?;
                 let call = self.calls.entry(index).or_insert_with(|| ToolCall {
                     id: String::new(),
                     kind: "function".into(),
@@ -71,6 +85,10 @@ impl Accumulator {
                 if matches!(key.as_str(), "role" | "content" | "tool_calls") || value.is_null() {
                     continue;
                 }
+                self.keep(match value {
+                    Value::String(text) => text.len(),
+                    other => other.to_string().len(),
+                })?;
                 if let ("reasoning_content" | "reasoning", Some(text)) =
                     (key.as_str(), value.as_str().filter(|t| !t.is_empty()))
                 {
@@ -87,9 +105,17 @@ impl Accumulator {
         }
         Ok(())
     }
+    fn keep(&mut self, bytes: usize) -> Result<()> {
+        self.kept += bytes;
+        ensure!(self.kept <= MAX_RESPONSE_BYTES, response_too_large());
+        Ok(())
+    }
     fn complete(self) -> Result<Completion> {
         ensure!(self.done, "模型流在 [DONE] 前中断，未执行本轮工具");
         let finish = self.finish.context("模型流缺少 finish_reason")?;
+        if finish == "length" {
+            return Err(OutputTruncated { streaming: true }.into());
+        }
         ensure!(
             matches!(finish.as_str(), "stop" | "tool_calls"),
             "模型流未正常完成（{finish}），未执行本轮工具"
@@ -167,15 +193,30 @@ impl OpenAiCompatible {
             let mut pending = Vec::new();
             let mut event = String::new();
             let mut acc = Accumulator::default();
-            let mut count = 0usize;
+            let mut wire = 0usize;
             while let Some(chunk) = response.chunk().await.context("读取模型流失败")? {
-                count += chunk.len();
-                ensure!(count <= 16 * 1024 * 1024, "模型响应超过 16 MiB");
+                // Runaway guard only: memory is bounded by `kept` and the event
+                // buffers below, not by the raw byte count.
+                wire += chunk.len();
+                ensure!(
+                    wire <= MAX_STREAM_WIRE_BYTES,
+                    "模型流超过 {} MiB，已中止",
+                    MAX_STREAM_WIRE_BYTES >> 20
+                );
                 if !sse {
+                    ensure!(
+                        all.len() + chunk.len() <= MAX_RESPONSE_BYTES,
+                        response_too_large()
+                    );
                     all.extend_from_slice(&chunk);
                     continue;
                 }
                 pending.extend_from_slice(&chunk);
+                ensure!(
+                    pending.len() + event.len() <= MAX_RESPONSE_BYTES,
+                    "单个流式事件超过 {} MiB",
+                    MAX_RESPONSE_BYTES >> 20
+                );
                 while let Some(index) = pending.iter().position(|b| *b == b'\n') {
                     let bytes = pending.drain(..=index).collect::<Vec<_>>();
                     let line = std::str::from_utf8(&bytes)?.trim_end_matches(['\n', '\r']);
@@ -255,5 +296,49 @@ mod tests {
         let message = a.complete().unwrap().message;
         assert_eq!(message.extra["reasoning_content"], "先看文件");
         assert_eq!(message.content.as_deref(), Some("答案"));
+    }
+
+    #[test]
+    fn limit_counts_kept_output_not_the_sse_envelope() {
+        // 20 MiB of DeepSeek-style chunks whose content is one byte each:
+        // the old wire-byte limit failed here, the content is only ~100 KB.
+        let chunk = r#"{"id":"0c6a5e1f-4a1d-4b8e-9f2a-3c1d2e3f4a5b","object":"chat.completion.chunk","created":1765720000,"model":"deepseek-flash","system_fingerprint":"fp_a1b2c3d4e5_prod0820_fp8_kvcache","choices":[{"index":0,"delta":{"content":"x"},"logprobs":null,"finish_reason":null}],"usage":null}"#;
+        let mut a = Accumulator::default();
+        let mut wire = 0;
+        while wire < 20 << 20 {
+            a.event(chunk, &|_| {}).unwrap();
+            wire += chunk.len() + 8;
+        }
+        assert!(a.content.len() < 200_000);
+        // Output itself is still bounded: text, reasoning and tool arguments together.
+        let mut a = Accumulator::default();
+        let half = "y".repeat(MAX_RESPONSE_BYTES / 2);
+        let reasoning = json!({"choices":[{"delta":{"reasoning_content":half}}]}).to_string();
+        a.event(&reasoning, &|_| {}).unwrap();
+        let args = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"write_file","arguments":half}}]}}]}).to_string();
+        let error = a.event(&args, &|_| {}).unwrap_err().to_string();
+        assert!(error.contains("模型响应内容超过 16 MiB"), "{error}");
+    }
+
+    #[test]
+    fn length_finish_is_a_typed_truncation() {
+        let mut a = Accumulator::default();
+        a.event(
+            r#"{"choices":[{"delta":{"content":"写到一半"},"finish_reason":"length"}]}"#,
+            &|_| {},
+        )
+        .unwrap();
+        a.event("[DONE]", &|_| {}).unwrap();
+        let error = a.complete().unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<OutputTruncated>(),
+            Some(&OutputTruncated { streaming: true })
+        );
+        assert!(error.to_string().contains("length"));
+        let error = parse_completion(json!({"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"半"}}]})).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<OutputTruncated>(),
+            Some(&OutputTruncated { streaming: false })
+        );
     }
 }

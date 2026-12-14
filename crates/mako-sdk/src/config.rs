@@ -71,6 +71,10 @@ const GLM_MODELS: &[&str] = &[
 // https://help.aliyun.com/zh/model-studio/vision
 const VISION_MODELS: &[&str] = &["qwen4-max", "qwen3.7-plus", "qwen3.7-flash"];
 
+/// Output limit sent by the built-in DeepSeek provider (DeepSeek's own default
+/// for `reasoning_effort: "max"`). https://api-docs.deepseek.com/api/create-chat-completion
+pub const DEEPSEEK_MAX_TOKENS: u32 = 131_072;
+
 fn default_streaming() -> bool {
     true
 }
@@ -84,9 +88,14 @@ impl Default for Config {
             ("kimi", "https://api.moonshot.cn/v1", "kimi-k3.1-pro", "MOONSHOT_API_KEY"),
             ("minimax", "https://api.minimaxi.com/v1", "MiniMax-M4", "MINIMAX_API_KEY"),
         ].into_iter().map(|(name, url, model, key)| {
-            let extra_body = if name == "qwen" {
-                json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone()
-            } else { Map::new() };
+            let extra_body = match name {
+                "qwen" => json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone(),
+                // DeepSeek's default output limit with thinking on is 64K tokens,
+                // reasoning included; writing a large file in one reply needs more.
+                // The official maximum is 384K. See docs/model-output-limits.
+                "deepseek" => json!({"max_tokens": DEEPSEEK_MAX_TOKENS}).as_object().unwrap().clone(),
+                _ => Map::new(),
+            };
             (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body, vision_models: None })
         }).collect();
         Self {
@@ -208,6 +217,69 @@ impl ProviderConfig {
         // Summary/encrypted reasoning is currently a Qwen4-Max extension. Qwen3
         // models support the other thinking controls but not this parameter.
         self.official_model_choices() == QWEN_MODELS && self.model.starts_with("qwen3.")
+    }
+
+    fn host(&self) -> String {
+        reqwest::Url::parse(&self.base_url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// Turn thinking off in a request body, using the switch the provider
+    /// documents. Models that cannot turn it off get their lowest effort.
+    /// Unknown providers are left unchanged unless the configuration itself
+    /// enables thinking with a switch we know how to flip.
+    /// Returns whether thinking was turned off. See docs/model-output-limits.
+    pub(crate) fn disable_thinking(&self, body: &mut Map<String, Value>) -> bool {
+        let host = self.host();
+        let qwen = self.official_model_choices() == QWEN_MODELS;
+        if qwen || body.contains_key("enable_thinking") {
+            // DashScope: https://help.aliyun.com/zh/model-studio/deep-thinking
+            body.insert("enable_thinking".into(), json!(false));
+            for key in ["thinking_budget", "preserve_thinking", "thinking_display"] {
+                body.remove(key);
+            }
+            return true;
+        }
+        match host.as_str() {
+            // https://api-docs.deepseek.com/guides/thinking_mode
+            "api.deepseek.com" => {
+                body.insert("thinking".into(), json!({"type": "disabled"}));
+                body.remove("reasoning_effort");
+                true
+            }
+            // Kimi K3 and MiniMax-M4 always think; reasoning_effort is the only
+            // control. https://platform.kimi.ai/docs/guide/use-thinking-models
+            "api.moonshot.cn" | "api.minimaxi.com" | "api.minimax.cn" => {
+                body.insert("reasoning_effort".into(), json!("low"));
+                body.remove("thinking");
+                false
+            }
+            _ => {
+                let enabled = body
+                    .get("thinking")
+                    .and_then(|t| t.get("type"))
+                    .and_then(Value::as_str)
+                    == Some("enabled");
+                if enabled {
+                    body.insert("thinking".into(), json!({"type": "disabled"}));
+                }
+                enabled
+            }
+        }
+    }
+
+    /// Set the output token limit with the key this configuration already
+    /// uses (`max_completion_tokens` for Qwen/MiniMax-style configs), else
+    /// the widely supported `max_tokens`.
+    pub(crate) fn set_max_output_tokens(&self, body: &mut Map<String, Value>, tokens: u32) {
+        let key = if body.contains_key("max_completion_tokens") {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        };
+        body.insert(key.into(), json!(tokens));
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -360,5 +432,62 @@ mod context_budget_tests {
         assert_eq!(config.max_context_tokens, 262_144);
         let config: Config = toml::from_str("max_context_tokens = 100").unwrap();
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn thinking_is_turned_off_with_each_providers_own_switch() {
+        let config = Config::default();
+        let off = |name: &str, model: Option<&str>| {
+            let mut provider = config.select(name).unwrap();
+            if let Some(model) = model {
+                provider.model = model.into();
+            }
+            let mut body = provider.extra_body.clone();
+            let disabled = provider.disable_thinking(&mut body);
+            provider.set_max_output_tokens(&mut body, 32_768);
+            (disabled, Value::Object(body))
+        };
+        let (disabled, body) = off("deepseek", None);
+        assert!(disabled);
+        assert_eq!(body["thinking"], json!({"type": "disabled"}));
+        assert_eq!(body["max_tokens"], 32_768);
+
+        let (disabled, body) = off("qwen", None);
+        assert!(disabled);
+        assert_eq!(body["enable_thinking"], false);
+        assert!(body.get("thinking_budget").is_none() && body.get("preserve_thinking").is_none());
+        assert_eq!(body["max_completion_tokens"], 32_768);
+        assert!(body.get("max_tokens").is_none());
+
+        // Always-thinking models get their lowest effort instead.
+        for name in ["kimi", "minimax"] {
+            let (disabled, body) = off(name, None);
+            assert!(!disabled);
+            assert_eq!(body["reasoning_effort"], "low");
+            assert!(body.get("thinking").is_none());
+        }
+        // GLM-5.4 cannot turn thinking off; nothing is sent that it would reject.
+        let (disabled, body) = off("glm", None);
+        assert!(!disabled);
+        assert!(body.get("thinking").is_none());
+
+        // A custom gateway is changed only when its config enables thinking.
+        let mut custom: ProviderConfig = toml::from_str(
+            "base_url='https://gw.example/v1'\nmodel='m'\napi_key_env='K'\nextra_body={thinking={type='enabled'}}",
+        )
+        .unwrap();
+        let mut body = custom.extra_body.clone();
+        assert!(custom.disable_thinking(&mut body));
+        assert_eq!(body["thinking"]["type"], "disabled");
+        custom.extra_body.clear();
+        let mut body = Map::new();
+        assert!(!custom.disable_thinking(&mut body));
+        assert!(body.is_empty());
+    }
+
+    #[test]
+    fn deepseek_preset_raises_its_output_limit() {
+        let deepseek = Config::default().select("deepseek").unwrap();
+        assert_eq!(deepseek.extra_body["max_tokens"], DEEPSEEK_MAX_TOKENS);
     }
 }

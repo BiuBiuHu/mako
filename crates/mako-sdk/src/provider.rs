@@ -75,6 +75,58 @@ impl Message {
     }
 }
 
+/// Upper bound for model output kept in memory for one response: answer text,
+/// reasoning and tool arguments together (streaming), or the whole JSON body
+/// (non-streaming). The largest official output limit among supported models
+/// is 384K tokens (DeepSeek), at most ~2 MB of UTF-8; 16 MiB leaves room for
+/// JSON escaping of tool arguments. See docs/model-output-limits.
+pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Raw SSE bytes allowed for one streamed response. Not a memory bound (lines
+/// are parsed and dropped as they arrive): it only stops a stream that never
+/// ends. Each token costs ~200-300 wire bytes of JSON envelope, so 384K tokens
+/// are ~100 MiB on the wire.
+pub const MAX_STREAM_WIRE_BYTES: usize = 256 * 1024 * 1024;
+
+pub(crate) fn response_too_large() -> String {
+    format!("模型响应内容超过 {} MiB，已中止", MAX_RESPONSE_BYTES >> 20)
+}
+
+/// The model stopped because it reached its output token limit
+/// (`finish_reason: "length"`). Typed so callers such as context compaction
+/// can react (retry with a smaller request) instead of failing outright.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputTruncated {
+    pub streaming: bool,
+}
+
+impl std::fmt::Display for OutputTruncated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let source = if self.streaming {
+            "模型流"
+        } else {
+            "模型"
+        };
+        write!(
+            f,
+            "{source}未正常完成（length：达到输出 token 上限），未执行本轮工具；可增加输出上限或关闭思考后重试"
+        )
+    }
+}
+
+impl std::error::Error for OutputTruncated {}
+
+/// Per-request adjustments on top of the provider configuration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RequestOptions {
+    /// Ask the provider to turn thinking off (or to its lowest effort where it
+    /// cannot be turned off). Used for internal requests such as summaries,
+    /// where reasoning only consumes the output budget.
+    pub disable_thinking: bool,
+    /// Output token limit for this request, overriding the configured one.
+    pub max_output_tokens: Option<u32>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Completion {
     pub message: Message,
@@ -113,6 +165,17 @@ pub trait ModelProvider: Send + Sync {
     }
 
     async fn complete(&self, messages: &[Message], tools: &[Value]) -> Result<Completion>;
+
+    /// Non-streaming completion with per-request options. Providers that do not
+    /// understand the options fall back to a plain `complete`.
+    async fn complete_with_options(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        _options: &RequestOptions,
+    ) -> Result<Completion> {
+        self.complete(messages, tools).await
+    }
 
     /// Whether image attachments are sent to the model. Providers that answer
     /// false receive text placeholders instead of images.
@@ -201,6 +264,15 @@ impl OpenAiCompatible {
     }
 
     pub fn request_body(&self, messages: &[Message], tools: &[Value]) -> Value {
+        self.request_body_with(messages, tools, &RequestOptions::default())
+    }
+
+    pub fn request_body_with(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        options: &RequestOptions,
+    ) -> Value {
         let messages = wire_messages(messages, self.config.supports_images());
         let mut body = json!({"model": self.config.model, "messages": messages, "stream": false});
         // Some providers reject `tool_choice` without tools; a toolless request
@@ -214,6 +286,13 @@ impl OpenAiCompatible {
             .extend(self.config.extra_body.clone());
         if self.config.omit_thinking_display() {
             body.as_object_mut().unwrap().remove("thinking_display");
+        }
+        let object = body.as_object_mut().unwrap();
+        if options.disable_thinking {
+            self.config.disable_thinking(object);
+        }
+        if let Some(tokens) = options.max_output_tokens {
+            self.config.set_max_output_tokens(object, tokens);
         }
         body
     }
@@ -253,11 +332,21 @@ impl ModelProvider for OpenAiCompatible {
     }
 
     async fn complete(&self, messages: &[Message], tools: &[Value]) -> Result<Completion> {
+        self.complete_with_options(messages, tools, &RequestOptions::default())
+            .await
+    }
+
+    async fn complete_with_options(
+        &self,
+        messages: &[Message],
+        tools: &[Value],
+        options: &RequestOptions,
+    ) -> Result<Completion> {
         let endpoint = format!(
             "{}/chat/completions",
             self.config.base_url.trim_end_matches('/')
         );
-        let body = self.request_body(messages, tools);
+        let body = self.request_body_with(messages, tools, options);
         for attempt in 0..3u32 {
             let response = self
                 .client
@@ -290,8 +379,8 @@ impl ModelProvider for OpenAiCompatible {
             let mut bytes = Vec::new();
             while let Some(chunk) = response.chunk().await.context("读取模型响应失败")? {
                 ensure!(
-                    bytes.len() + chunk.len() <= 16 * 1024 * 1024,
-                    "模型响应超过 16 MiB"
+                    bytes.len() + chunk.len() <= MAX_RESPONSE_BYTES,
+                    response_too_large()
                 );
                 bytes.extend_from_slice(&chunk);
             }
@@ -318,6 +407,9 @@ fn parse_completion(value: Value) -> Result<Completion> {
     let finish = choice["finish_reason"]
         .as_str()
         .context("模型响应缺少 finish_reason")?;
+    if finish == "length" {
+        return Err(OutputTruncated { streaming: false }.into());
+    }
     ensure!(
         matches!(finish, "stop" | "tool_calls"),
         "模型未正常完成（{finish}），未执行本轮工具；可增加输出上限或关闭思考后重试"
