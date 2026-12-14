@@ -18,6 +18,7 @@ struct State {
 struct Inner {
     approvals: Option<Approvals>,
     mcp: Option<Arc<mako_sdk::McpHub>>,
+    web_search: Option<mako_sdk::web::SearchStatus>,
     steering: crate::agent::Steering,
     goal_pause: Arc<std::sync::atomic::AtomicBool>,
     agent: tokio::sync::Mutex<Agent>,
@@ -155,6 +156,7 @@ impl RuntimeHandle {
             inner: Arc::new(Inner {
                 approvals,
                 mcp: agent.mcp(),
+                web_search: agent.web_search_status(),
                 steering: agent.steering_queue(),
                 goal_pause: agent.goal_pause_flag(),
                 agent: tokio::sync::Mutex::new(agent),
@@ -769,6 +771,11 @@ impl RuntimeHandle {
     /// MCP server connections, when the tool executor has any.
     pub fn mcp(&self) -> Option<Arc<mako_sdk::McpHub>> {
         self.inner.mcp.clone()
+    }
+
+    /// Which search API web_search uses, when the executor includes web tools.
+    pub fn web_search_status(&self) -> Option<mako_sdk::web::SearchStatus> {
+        self.inner.web_search.clone()
     }
 
     pub async fn dispatch(&self, command: RuntimeCommand) -> Result<RuntimeReply> {

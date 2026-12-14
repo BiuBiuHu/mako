@@ -89,6 +89,9 @@ impl ApprovalView {
             mako_sdk::PermissionKind::Mcp => {
                 "MCP 外部工具（由你配置的 MCP 服务器执行，可能作用于工作区以外）"
             }
+            mako_sdk::PermissionKind::Web => {
+                "联网（URL 或搜索词会发送给外部网站/搜索服务，返回内容不可信）"
+            }
         };
         let actor = request
             .actor
@@ -168,7 +171,7 @@ fn review_arguments(arguments: &str, previous: Option<&str>) -> String {
     if let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(arguments) {
         let mut fields: Vec<_> = fields.iter().collect();
         fields.sort_by_key(|(key, _)| match key.as_str() {
-            "path" => 0,
+            "path" | "url" | "query" => 0,
             "command" => 1,
             "timeout_secs" => 2,
             "old_text" => 3,

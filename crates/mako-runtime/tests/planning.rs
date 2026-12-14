@@ -70,6 +70,7 @@ fn agent(dir: &std::path::Path, recorder: &Recorder) -> Agent {
             write: true,
             shell: true,
             mcp: false,
+            web: false,
         },
     )
     .unwrap();

@@ -90,6 +90,7 @@ fn runtime(dir: &std::path::Path, recorder: &Recorder) -> RuntimeHandle {
             write: true,
             shell: false,
             mcp: false,
+            web: false,
         },
     )
     .unwrap();

@@ -9,6 +9,7 @@ fn workspace(write: bool, shell: bool) -> (tempfile::TempDir, WorkspaceTools) {
             write,
             shell,
             mcp: false,
+            web: false,
         },
     )
     .unwrap();

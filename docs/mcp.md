@@ -52,7 +52,7 @@ headers = { Authorization = "Bearer ${GITHUB_TOKEN}" }
 
 - TUI：`/mcp` 查看每台服务器的状态、协议版本、工具和失败原因；`/mcp trust` 启动项目服务器；`/mcp restart [名称]` 重连（服务器更新了工具列表时用）。
 - 每次调用 MCP 工具前都会弹出审批，显示完整参数。选“本次会话允许”后，本次会话的 MCP 调用不再询问；`/permissions reset` 或 `/new` 会撤销。
-- 计划模式下 MCP 工具一律不可用。
+- 计划模式下 MCP 工具一律不可用（内置联网工具 `web_search`/`web_fetch` 除外，见 [web-search.md](web-search.md)）。
 - 子代理默认不能用 MCP 工具，需要在 `tools` 里写完整名称，例如 `tools: [Read, Grep, mcp__github__search_issues]`。
 - 非交互模式（`run`、`chat`、`serve`）需要 `--allow-mcp`，否则模型看不到 MCP 工具：
 

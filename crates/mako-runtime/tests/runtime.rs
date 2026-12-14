@@ -575,6 +575,7 @@ async fn preauthorized_capability_skips_prompt_but_approved_paths_are_still_vali
             write: true,
             shell: false,
             mcp: false,
+            web: false,
         },
     ));
     runtime.submit("write").unwrap();
@@ -675,6 +676,7 @@ async fn new_and_resume_isolate_grants_and_preserve_startup_flags() {
             write: false,
             shell: true,
             mcp: false,
+            web: false,
         },
     );
     let first = temp.path().join(".mako/sessions/first.session.json");
