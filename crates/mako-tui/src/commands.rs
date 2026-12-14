@@ -361,6 +361,38 @@ pub(crate) fn mcp_text(hub: &mako_sdk::McpHub) -> String {
     text
 }
 
+/// The `/context` section on provider prompt caching. See docs/cache-hit-rate.
+pub(crate) fn cache_text(cache: &mako_runtime::CacheStats) -> String {
+    let mut text = String::from("\n## 提示词缓存\n\n");
+    let Some(percent) = cache.session_percent() else {
+        text.push_str("厂商尚未报告缓存命中（部分厂商或模型不返回缓存字段）。\n");
+        return text;
+    };
+    match cache.last {
+        Some(last) => {
+            text.push_str(&format!(
+                "上次请求　命中 {} / {} token（{}%）",
+                last.cached_tokens,
+                last.prompt_tokens,
+                last.hit_percent()
+            ));
+            if last.cache_write_tokens > 0 {
+                text.push_str(&format!("，新写入缓存 {}", last.cache_write_tokens));
+            }
+            text.push('\n');
+        }
+        None => text.push_str("上次请求　厂商未报告缓存字段\n"),
+    }
+    text.push_str(&format!(
+        "本会话累计　命中 {} / {} token（{percent}%），{} 次请求\n",
+        cache.cached_tokens, cache.prompt_tokens, cache.requests
+    ));
+    if cache.cache_write_tokens > 0 {
+        text.push_str(&format!("累计写入缓存　{}\n", cache.cache_write_tokens));
+    }
+    text
+}
+
 pub(crate) fn context_text(usage: &mako_runtime::ContextUsage) -> String {
     let mut text = format!(
         "# 上下文占用\n\n当前约 {} / {} token（{}%），达到 {} 时自动压缩（还差约 {}）。\n",
@@ -383,6 +415,7 @@ pub(crate) fn context_text(usage: &mako_runtime::ContextUsage) -> String {
         usage.tool_result_tokens,
         usage.messages
     ));
+    text.push_str(&cache_text(&usage.cache));
     if !usage.largest_tool_results.is_empty() {
         text.push_str("\n## 最大的工具结果\n\n");
         for item in &usage.largest_tool_results {

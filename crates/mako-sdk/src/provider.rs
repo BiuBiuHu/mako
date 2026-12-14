@@ -1,4 +1,6 @@
+mod cache;
 mod streaming;
+pub use cache::PromptCache;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};

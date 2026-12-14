@@ -20,7 +20,7 @@ use std::{
 };
 pub(crate) use steering::{MAX_QUEUED, MAX_STEER_BYTES, Steering};
 pub use team::{EventSink, MemberStatus, MemberView, TeamSnapshot, TeamTask};
-pub use usage::{ContextUsage, ToolResultSize};
+pub use usage::{CacheStats, ContextUsage, ToolResultSize};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,8 @@ pub struct Agent {
     max_context_tokens: usize,
     /// Provider-reported prompt tokens of the last request and how many messages it sent.
     last_prompt: Option<(usize, usize)>,
+    /// Prompt-cache hits of this agent's own requests; see docs/cache-hit-rate.
+    cache: CacheStats,
     /// Read-only planning; runtime state only, never persisted.
     plan_mode: bool,
     /// Code Mode (`execute_code`); runtime state only. See docs/code-mode.
@@ -189,6 +191,7 @@ impl Agent {
             max_context_bytes,
             max_context_tokens: mako_sdk::config::DEFAULT_MAX_CONTEXT_TOKENS,
             last_prompt: None,
+            cache: CacheStats::default(),
             plan_mode: false,
             code_mode: false,
             steering: Steering::default(),
