@@ -83,6 +83,18 @@
 |---|---|---|
 | 真实模型冒烟测试 | [real-model-smoke](real-model-smoke/04-engineering/technical-design.md) | `scripts/smoke_real_model.py` |
 
+## 问题复盘文章
+
+按“现象 → 排查 → 根因 → 方案与取舍 → 验证 → 经验”讲具体问题的来龙去脉，适合学习排查思路。完整列表见 [articles/](articles/README.md)。
+
+| 文章 | 问题 |
+|---|---|
+| [01 模型 ID 没过时，过时的是模型周围的“元数据”](articles/01-model-context-window.md) | 上下文预算按模型窗口、图片、提示词写模型名 |
+| [02 给 Agent 加缓存命中率时，发现流式请求从来没拿到过 usage](articles/02-prompt-cache-hit-rate.md) | 缓存命中率、`include_usage` |
+| [03 滚轮为什么会“滑出历史记录”](articles/03-mouse-wheel-scroll.md) | F6 选择模式、DECSET 1007 |
+| [04 给编码 Agent 加联网：难的不是发 HTTP 请求](articles/04-web-search.md) | `web_search` / `web_fetch` |
+| [05 “模型响应超过 16 MiB”](articles/05-model-output-limits.md) | 字节上限、摘要被思考截断 |
+
 ## 其它文档
 
 | 文档 | 内容 |
