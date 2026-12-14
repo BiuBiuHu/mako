@@ -1,25 +1,74 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>/context 显示 7017，为什么分项加不起来 · Mako 技术博客</title>
-<meta name="description" content="在一个窗口上限为 10,000 token 的测试里，状态栏显示占用了 70%。打开 /context，总量是 7,017，模型服务上次报告的是 7,000。再拿计算器把下面五项加起来，却只有 4,106。哪个数字该信？">
+<title>/context 的总量是 7,017，五项相加却只有 4,106 · Mako 技术博客</title>
+<meta name="description" content="这张终端验收图保留了一个看起来很像算术错误的现场。系统提示 691，工具定义 1,323，用户消息 12，助手消息 74，工具结果 2,006。加起来只有 4,106。要是照着这个数，离压缩还差将近四千。状态栏却说只差 983。下一次请求究竟会按哪个数判断？">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/context-usage.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 上下文 / Mako v0.8.0</div>
-<h1>/context 显示 7017，为什么分项加不起来</h1>
-<p class="lead">在一个窗口上限为 10,000 token 的测试里，状态栏显示占用了 70%。打开 <code>/context</code>，总量是 7,017，模型服务上次报告的是 7,000。再拿计算器把下面五项加起来，却只有 4,106。哪个数字该信？</p>
-<h2 id="how">总量回答的是“下一次发出去有多大”</h2>
-<p>只要上次请求留下了用量，Mako 就以服务返回的 prompt token 数为起点，估算之后追加的消息。在这个例子里，新增部分约为 17。没有可用的历史用量时，运行时才会从头估算整份请求。</p>
-<figure class="screen"><a href="context-usage.png" target="_blank" rel="noopener" title="打开原图"><img src="context-usage.png" alt="模拟服务给出 7,000。下面的分项独立估算，最大的一条工具结果是读取 big.txt，约占 2,006 token。" width="778" height="574" ></a><figcaption>模拟服务给出 7,000。下面的分项独立估算，最大的一条工具结果是读取 big.txt，约占 2,006 token。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="context-usage.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">分项适合用来找大头</h2>
-<p>这次离自动压缩还有约 983 token。如果马上要读第二份大文件，可以先搜关键字，只取命中位置附近的内容。想保留特定信息，也可以主动输入 <code>/compact 保留报错编号和复现步骤</code>。分项能帮你决定先处理什么，账单仍要看服务商实际计量。</p>
+<h1>/context 的总量是 7,017，五项相加却只有 4,106</h1>
+<p class="lead">这张终端验收图保留了一个看起来很像算术错误的现场。系统提示 691，工具定义 1,323，用户消息 12，助手消息 74，工具结果 2,006。加起来只有 4,106。要是照着这个数，离压缩还差将近四千。状态栏却说只差 983。下一次请求究竟会按哪个数判断？</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">回到上次请求发出的那一刻</a>
+<a href="#section-2">用一组数字分辨三个问题</a>
+<a href="#section-3">为什么不把五项按比例放大</a>
+<a href="#section-4">什么时候应当丢掉旧基准</a></nav>
+<div class="essay"><figure class="screen"><a href="context-usage.png" target="_blank" rel="noopener" title="打开原图"><img src="context-usage.png" alt="模拟服务给出 7,000。下面的分项独立估算，最大的一条工具结果是读取 big.txt，约占 2,006 token。" width="778" height="574" ></a><figcaption>模拟服务给出 7,000。下面的分项独立估算，最大的一条工具结果是读取 big.txt，约占 2,006 token。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="context-usage.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="section-1">回到上次请求发出的那一刻</h2>
+<p>本地模拟服务给上一次请求填了 <code>prompt_tokens = 7000</code>。这个数字是测试输入，用来故意拉开两套计量的差距。运行时接收它的时候，还记下了当时发出了多少条消息。把这个条数记为 N，之后追加的内容就可以从下标 N 开始截取。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/compaction.rs#L47-L59"><span>crates/mako-runtime/src/agent/compaction.rs</span><b>L47–59 ↗</b></a><pre tabindex="0"><code><span class="hljs-title function_ invoke__">pub</span>(<span class="hljs-keyword">crate</span>) <span class="hljs-keyword">fn</span> <span class="hljs-title function_">estimated_tokens</span>(&amp;<span class="hljs-keyword">self</span>, definitions: &amp;[Value]) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;<span class="hljs-type">usize</span>&gt; {
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">let</span> <span class="hljs-variable">Some</span>((tokens, count)) = <span class="hljs-keyword">self</span>.last_prompt {
+        <span class="hljs-keyword">if</span> count &lt;= <span class="hljs-keyword">self</span>.session.messages.<span class="hljs-title function_ invoke__">len</span>() {
+            <span class="hljs-keyword">let</span> <span class="hljs-variable">added</span> = &amp;<span class="hljs-keyword">self</span>.session.messages[count..];
+            <span class="hljs-keyword">let</span> <span class="hljs-variable">bytes</span> = serde_json::<span class="hljs-title function_ invoke__">to_vec</span>(added)?.<span class="hljs-title function_ invoke__">len</span>();
+            <span class="hljs-keyword">return</span> <span class="hljs-title function_ invoke__">Ok</span>(tokens + <span class="hljs-title function_ invoke__">estimate_tokens</span>(bytes) + <span class="hljs-title function_ invoke__">image_tokens</span>(added));
+        }
+    }
+    <span class="hljs-title function_ invoke__">Ok</span>(<span class="hljs-title function_ invoke__">estimate_tokens</span>(
+        serde_json::<span class="hljs-title function_ invoke__">to_vec</span>(&amp;<span class="hljs-keyword">self</span>.session.messages)?.<span class="hljs-title function_ invoke__">len</span>()
+            + serde_json::<span class="hljs-title function_ invoke__">to_vec</span>(definitions)?.<span class="hljs-title function_ invoke__">len</span>(),
+    ) + <span class="hljs-title function_ invoke__">image_tokens</span>(&amp;<span class="hljs-keyword">self</span>.session.messages))
+}</code></pre></div>
+<p>上一次发出的提示已被服务端计过一次，再把这些消息的本地估算加进去就会重复计算。增量路径只序列化新增消息，用字节数除以三、向上取整，再加新增图片的估算。这里没有新增图片，所以 7,017 中的 17 来自尾部消息。不能由 17 反推出回答有 17 个字，角色和 JSON 结构也占字节。</p>
+<h2 id="section-2">用一组数字分辨三个问题</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>要回答的问题</th>
+<th style="text-align:right">本次用哪个数字</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>是否该压缩</td>
+<td style="text-align:right">7,017</td>
+<td>下次请求的估计总量</td>
+</tr>
+<tr>
+<td>哪块值得先缩减</td>
+<td style="text-align:right">2,006</td>
+<td>本地估算中最大的单项工具输出</td>
+</tr>
+<tr>
+<td>上次实际报告了什么</td>
+<td style="text-align:right">7,000</td>
+<td>模拟服务为上一次输入给出的计数</td>
+</tr>
+</tbody>
+</table></div><p>窗口 10,000，阈值 80%，所以还差 <code>8,000 − 7,017 = 983</code>。如果只看五项之和，误差会达到 2,911。也不能把差值叫作“隐藏提示词”，这里根本没有一项能证明多出了这段内容。</p>
+<h2 id="section-3">为什么不把五项按比例放大</h2>
+<p>服务只返回整次请求的计数，并没有逐条告诉客户端 big.txt 用了多少。若把五项按比例放大到 7,017，图表就对齐了，却隐含了“每类内容的估算误差相同”这个未经验证的假设。代码、中文和 JSON 结构的字节分布不同，分项保留本地估算反而更容易解释。</p>
+<h2 id="section-4">什么时候应当丢掉旧基准</h2>
+<p>历史被摘要替换后，“前 N 条还是上次发出的那批消息”已经不成立。压缩提交时会清空 <code>last_prompt</code>，下一次从完整消息和工具定义重新估算。只追加消息时的快速路径也有盲区，它不会重新计算旧前缀里每个变化。做精确费用统计仍应保留每次请求的用量记录。</p>
+<p>可以把下面的测试与 <code>breakdown_matches_the_conversation</code> 对照。前者故意设置 42,000 的服务端计数，后者让服务不提供用量。只有后一个场景才检查总量与分项接近。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/context_usage.rs#L101">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked provider_reported_tokens_take_precedence</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/usage.rs">crates/mako-runtime/src/agent/usage.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/context-usage/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -168,10 +217,13 @@
 <li>TUI：状态栏显示百分比；<code>/context</code> 弹窗显示明细（PTY 验收）。</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="code-mode.html"><small>← 上一篇</small>用 JavaScript 数一数两个文件里的 TODO</a><a href="context-compaction.html"><small>下一篇 →</small>一份旧日志占满对话后，Mako 先删掉什么</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="code-mode.html"><small>← 上一篇</small>统计两份文件里的 TODO，Code Mode 何时才划算？</a><a href="context-compaction.html"><small>下一篇 →</small>压缩对话最难的一刀，为什么不能切在工具结果前</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">总量回答的是“下一次发出去有多大”</a><a href="#check">分项适合用来找大头</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">回到上次请求发出的那一刻</a>
+<a href="#section-2">用一组数字分辨三个问题</a>
+<a href="#section-3">为什么不把五项按比例放大</a>
+<a href="#section-4">什么时候应当丢掉旧基准</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 结论</a>
 <a href="#part-3">2. 背景与问题</a>

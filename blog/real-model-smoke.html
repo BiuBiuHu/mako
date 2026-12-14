@@ -1,25 +1,79 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>模型说“改好了”，测试为什么还要把文件再读一遍 · Mako 技术博客</title>
-<meta name="description" content="测试项目里有份三行配置，依次是 name=demo、timeout=10 和 mode=fast。任务很窄，只把 10 改成 30。模型回答“完成”只要两个字，要确认它没顺手删掉最后一行，得重新打开文件。">
+<title>七项测试都绿了，模型真的会改代码了吗？ · Mako 技术博客</title>
+<meta name="description" content="项目里有份三行配置，要求只把 timeout=10 改成 timeout=30。模型回答“已修改”，实际把最后一行 mode=fast 删了。另一种情况是文件完全正确，模型却重写了整个文件。两个结果都偏离了预期，应该一起判失败吗？">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/real-model-smoke.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 发布与测试 / Mako v0.8.0</div>
-<h1>模型说“改好了”，测试为什么还要把文件再读一遍</h1>
-<p class="lead">测试项目里有份三行配置，依次是 <code>name=demo</code>、<code>timeout=10</code> 和 <code>mode=fast</code>。任务很窄，只把 10 改成 30。模型回答“完成”只要两个字，要确认它没顺手删掉最后一行，得重新打开文件。</p>
-<h2 id="how">把结果和做法分开判定</h2>
-<p>测试脚本逐字比较整个文件，连末尾的换行也在预期里。内容有差异就判失败。文件完全正确，但会话里没找到 <code>edit_file</code>，脚本会留下警告，提醒检查是否用了整文件重写。两种结果对定位问题很有帮助。</p>
+<h1>七项测试都绿了，模型真的会改代码了吗？</h1>
+<p class="lead">项目里有份三行配置，要求只把 timeout=10 改成 timeout=30。模型回答“已修改”，实际把最后一行 mode=fast 删了。另一种情况是文件完全正确，模型却重写了整个文件。两个结果都偏离了预期，应该一起判失败吗？</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">从编辑一个文件开始设计判据</a>
+<a href="#section-2">哪些“正确答案”可以碰巧猜中</a>
+<a href="#section-3">看看测试本身遗漏了什么</a>
+<a href="#section-4">自检和真实服务测试怎样分工</a></nav>
+<div class="essay"><h2 id="section-1">从编辑一个文件开始设计判据</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/scripts/smoke_real_model.py#L147-L153"><span>scripts/smoke_real_model.py</span><b>L147–153 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">elif</span> name == <span class="hljs-string">&quot;edit&quot;</span>:
+    runner.run(workspace, <span class="hljs-string">&quot;把 src/config.txt 里的 timeout=10 改成 timeout=30，其他内容保持不变。&quot;</span>, session, write=<span class="hljs-literal">True</span>)
+    actual = (workspace / <span class="hljs-string">&quot;src/config.txt&quot;</span>).read_text()
+    <span class="hljs-keyword">if</span> actual != <span class="hljs-string">&quot;name=demo\ntimeout=30\nmode=fast\n&quot;</span>:
+        <span class="hljs-keyword">raise</span> Failure(<span class="hljs-string">f&quot;文件内容不符：<span class="hljs-subst">{actual!r}</span>&quot;</span>)
+    <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;edit_file&quot;</span> <span class="hljs-keyword">not</span> <span class="hljs-keyword">in</span> tool_calls(load()):
+        warnings.append(<span class="hljs-string">&quot;没有使用 edit_file（可能整体重写）&quot;</span>)</code></pre></div>
+<p>把整个文件与预期字符串逐字比较，能同时抓住遗漏、误改和末尾换行变化。接着从会话记录里查 <code>edit_file</code>。内容正确但工具选择不同只触发警告，因为整体重写也有可能完成任务。工具名相同却不能证明编辑正确，所以内容检查要放在前面。</p>
 <figure class="diagram"><a href="real-model-smoke.svg" target="_blank" rel="noopener" title="打开原图"><img src="real-model-smoke.svg" alt="图中展示 edit 场景的判定顺序。文件是否正确是硬条件，工具选择单独记录。" width="514" height="827" ></a><figcaption>图中展示 edit 场景的判定顺序。文件是否正确是硬条件，工具选择单独记录。 <a class="enlarge" href="real-model-smoke.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">本地自检能证明哪一部分</h2>
-<p>这次用 0.8.0 正式程序运行 <code>scripts/smoke_real_model.py</code> 的 <code>--self-test</code>，回答、读取、搜索、编辑、待办、计划和压缩共七项通过，没有警告。这次自检用本地模拟服务验证脚本与程序的配合。要比较真实模型表现，需要另外指定服务商和模型，再查看每个场景的报告。</p>
+<h2 id="section-2">哪些“正确答案”可以碰巧猜中</h2>
+<p>问 6 乘 7，模型直接答 42，只能证明最短的请求路径有返回。让它读一份交接文档，再说出里面的随机口令，答案在每次运行时变化，脚本还会检查 <code>read_file</code> 记录。这样模型只靠训练语料猜中固定答案的可能性就小得多。</p>
+<p>待办场景也有个具体漏洞。题目要求三个文件都不带换行，断言却先调用了 <code>strip()</code>。即使文件尾多出换行，这项检查也能通过。若换行会影响下游消费，应该直接比较原始字节。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/scripts/smoke_real_model.py#L154-L160"><span>scripts/smoke_real_model.py</span><b>L154–160 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">elif</span> name == <span class="hljs-string">&quot;todos&quot;</span>:
+    runner.run(workspace, <span class="hljs-string">&quot;这是一个多步骤任务，请先用待办清单列出步骤并随进度更新：在 out 目录创建 a.txt、b.txt、c.txt，内容分别是 1、2、3（不带换行）。&quot;</span>, session, write=<span class="hljs-literal">True</span>)
+    <span class="hljs-keyword">for</span> file, content <span class="hljs-keyword">in</span> [(<span class="hljs-string">&quot;a.txt&quot;</span>, <span class="hljs-string">&quot;1&quot;</span>), (<span class="hljs-string">&quot;b.txt&quot;</span>, <span class="hljs-string">&quot;2&quot;</span>), (<span class="hljs-string">&quot;c.txt&quot;</span>, <span class="hljs-string">&quot;3&quot;</span>)]:
+        path = workspace / <span class="hljs-string">&quot;out&quot;</span> / file
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> path.exists() <span class="hljs-keyword">or</span> path.read_text().strip() != content:
+            <span class="hljs-keyword">raise</span> Failure(<span class="hljs-string">f&quot;out/<span class="hljs-subst">{file}</span> 不正确&quot;</span>)
+    todos = load().get(<span class="hljs-string">&quot;todos&quot;</span>, [])</code></pre></div>
+<p>对计划模式，检查方向正好相反。测试给程序写入能力，再要求它先提供计划。最后比较文件内容是否保持不变。若从启动时就禁止写入，即使计划模式本身失效，底层权限也会掩盖问题。</p>
+<h2 id="section-3">看看测试本身遗漏了什么</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/scripts/smoke_real_model.py#L177-L188"><span>scripts/smoke_real_model.py</span><b>L177–188 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">elif</span> name == <span class="hljs-string">&quot;compact&quot;</span>:
+    runner.run(workspace, <span class="hljs-string">&quot;读取 logs/big.log 的前 200 行，告诉我第一行和最后一行的请求编号。&quot;</span>, session)
+    before = <span class="hljs-built_in">len</span>(session.read_bytes())
+    result = runner.run(workspace, <span class="hljs-string">&quot;/compact 保留日志编号&quot;</span>, session, resume=<span class="hljs-literal">True</span>)
+    archives = <span class="hljs-built_in">sorted</span>(base.glob(<span class="hljs-string">f&quot;<span class="hljs-subst">{name}</span>.session.json.compact-*.json&quot;</span>))
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> archives:
+        <span class="hljs-keyword">raise</span> Failure(<span class="hljs-string">f&quot;没有生成压缩归档：<span class="hljs-subst">{result[<span class="hljs-string">&#x27;text&#x27;</span>][:<span class="hljs-number">200</span>]}</span>&quot;</span>)
+    data = load()
+    <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;以下是此前对话的自动摘要&quot;</span> <span class="hljs-keyword">not</span> <span class="hljs-keyword">in</span> json.dumps(data, ensure_ascii=<span class="hljs-literal">False</span>):
+        <span class="hljs-keyword">raise</span> Failure(<span class="hljs-string">&quot;压缩后的会话没有摘要&quot;</span>)
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(session.read_bytes()) &gt;= before:
+        warnings.append(<span class="hljs-string">&quot;压缩后会话没有变小&quot;</span>)</code></pre></div>
+<p>压缩用例要求生成归档，并在新会话中出现摘要标记。文件没变小只给警告。这里没有再次提问，验证摘要是否真的保留了指定的日志编号。一个把编号全部丢掉的摘要仍可能通过。要测语义保真度，可以先记录随机编号，压缩后禁止重读日志，再要求模型复述首尾编号，直接比较返回值。这是可以补上的测试，目前脚本还没做。</p>
+<h2 id="section-4">自检和真实服务测试怎样分工</h2>
+<pre><code class="language-sh">python3 scripts/smoke_real_model.py --binary <span class="hljs-string">&quot;<span class="hljs-subst">$(command -v mako)</span>&quot;</span> --self-test
+</code></pre>
+<p>本次用 0.8.0 正式程序跑自检，回答、读取、搜索、编辑、待办、计划和压缩七项通过，零警告。自检使用本地脚本化模型，可以发现参数变动、会话字段改名或判定逻辑跑不通。这个成绩不能拿来比较两家模型的能力。</p>
+<p>真实服务运行时还要记录模型版本、相同场景的重复次数和每次警告。脚本把没有 fail 的报告标成 passed，存在 warn 也会返回成功。若只收集退出码，一次从局部编辑退化成全文件重写的变化可能在连续多次构建中都保持绿色。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/scripts/smoke_real_model.py#L324-L337"><span>scripts/smoke_real_model.py</span><b>L324–337 ↗</b></a><pre tabindex="0"><code>    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;[<span class="hljs-subst">{status.upper():<span class="hljs-number">4</span>}</span>] <span class="hljs-subst">{name:<span class="hljs-number">8</span>}</span> <span class="hljs-subst">{elapsed:<span class="hljs-number">6.1</span>f}</span>s  <span class="hljs-subst">{detail}</span>&quot;</span>, flush=<span class="hljs-literal">True</span>)
+report = {
+    <span class="hljs-string">&quot;provider&quot;</span>: <span class="hljs-string">&quot;self-test&quot;</span> <span class="hljs-keyword">if</span> args.self_test <span class="hljs-keyword">else</span> args.provider,
+    <span class="hljs-string">&quot;model&quot;</span>: args.model <span class="hljs-keyword">or</span> <span class="hljs-string">&quot;(provider default)&quot;</span>,
+    <span class="hljs-string">&quot;binary&quot;</span>: <span class="hljs-built_in">str</span>(Path(args.binary).resolve()),
+    <span class="hljs-string">&quot;results&quot;</span>: results,
+    <span class="hljs-string">&quot;passed&quot;</span>: <span class="hljs-built_in">all</span>(r[<span class="hljs-string">&quot;status&quot;</span>] != <span class="hljs-string">&quot;fail&quot;</span> <span class="hljs-keyword">for</span> r <span class="hljs-keyword">in</span> results),
+}
+Path(args.report).parent.mkdir(parents=<span class="hljs-literal">True</span>, exist_ok=<span class="hljs-literal">True</span>)
+Path(args.report).write_text(json.dumps(report, ensure_ascii=<span class="hljs-literal">False</span>, indent=<span class="hljs-number">2</span>))
+failed = <span class="hljs-built_in">sum</span>(r[<span class="hljs-string">&quot;status&quot;</span>] == <span class="hljs-string">&quot;fail&quot;</span> <span class="hljs-keyword">for</span> r <span class="hljs-keyword">in</span> results)
+warned = <span class="hljs-built_in">sum</span>(r[<span class="hljs-string">&quot;status&quot;</span>] == <span class="hljs-string">&quot;warn&quot;</span> <span class="hljs-keyword">for</span> r <span class="hljs-keyword">in</span> results)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;\n<span class="hljs-subst">{<span class="hljs-built_in">len</span>(results) - failed - warned}</span> 通过 · <span class="hljs-subst">{warned}</span> 警告 · <span class="hljs-subst">{failed}</span> 失败；报告：<span class="hljs-subst">{args.report}</span>&quot;</span>)
+<span class="hljs-keyword">return</span> <span class="hljs-number">1</span> <span class="hljs-keyword">if</span> failed <span class="hljs-keyword">else</span> <span class="hljs-number">0</span></code></pre></div>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/scripts/smoke_real_model.py">scripts/smoke_real_model.py ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/real-model-smoke/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -180,10 +234,13 @@
 <li>真实模型：需要在有 Key 的机器上运行 <code>python3 scripts/smoke_real_model.py --binary target/release/mako --provider qwen</code>，或者手动触发 <code>smoke.yml</code>。</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="cli-distribution.html"><small>← 上一篇</small>从 0.8.0 退回 0.7.0，再升上来一次</a><a href="../#blog"><small>技术博客</small>查看全部文章</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="cli-distribution.html"><small>← 上一篇</small>为什么连新程序的 --version 都要等到验签之后再跑</a><a href="../#blog"><small>技术博客</small>查看全部文章</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">把结果和做法分开判定</a><a href="#check">本地自检能证明哪一部分</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">从编辑一个文件开始设计判据</a>
+<a href="#section-2">哪些“正确答案”可以碰巧猜中</a>
+<a href="#section-3">看看测试本身遗漏了什么</a>
+<a href="#section-4">自检和真实服务测试怎样分工</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 结论</a>
 <a href="#part-3">2. 背景与问题</a>

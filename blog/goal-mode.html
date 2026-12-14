@@ -1,25 +1,108 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>/goal 要写九个文件，为什么停在第二个 · Mako 技术博客</title>
-<meta name="description" content="把任务设为写出 c1.txt 到 c9.txt，再把自动继续的预算压到两轮。测试模型每轮只写一个文件。第二个文件落盘之后，模型还收到了一次请求。要是这次还能动手，它就有机会偷偷写出第三个。">
+<title>/goal 的两轮预算，为什么产生了五次模型调用？ · Mako 技术博客</title>
+<meta name="description" content="把任务设成依次写出 c1.txt 到 c9.txt，测试模型每轮只写一个，再把自动继续次数限制为二。验收画面的上半段写着第 2/2 轮，下面却写着 5 轮。查请求日志确实能数出五次。要判断是否超支，得先画出两层循环。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/goal-mode.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 任务协作 / Mako v0.8.0</div>
-<h1>/goal 要写九个文件，为什么停在第二个</h1>
-<p class="lead">把任务设为写出 <code>c1.txt</code> 到 <code>c9.txt</code>，再把自动继续的预算压到两轮。测试模型每轮只写一个文件。第二个文件落盘之后，模型还收到了一次请求。要是这次还能动手，它就有机会偷偷写出第三个。</p>
-<h2 id="how">最后一次请求只准交代进度</h2>
-<p>预算用完时，运行时撤掉工具列表和目标指令，请模型总结进展。测试服务器会检查请求里连 <code>tool_choice</code> 都没有。于是最后一段回答列出已完成的 c1、c2 和剩余的 c3 到 c9，工作区也停在前两个文件。</p>
-<figure class="screen"><a href="goal-mode.png" target="_blank" rel="noopener" title="打开原图"><img src="goal-mode.png" alt="“自动继续第 2/2 轮”是目标预算。回答标题里的“5 轮”统计的是模型交互，两者计算的单位不同。" width="628" height="630" ></a><figcaption>“自动继续第 2/2 轮”是目标预算。回答标题里的“5 轮”统计的是模型交互，两者计算的单位不同。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="goal-mode.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">决定下一次给多少空间</h2>
-<p>核对文件后，可以用 <code>/goal resume --turns 2</code> 再给两轮。假如模型只是在问你文件该叫什么，运行时也会暂停等待答案。重新打开保存的会话只会恢复目标状态，测试专门检查了恢复时没有自动发出新请求。</p>
+<h1>/goal 的两轮预算，为什么产生了五次模型调用？</h1>
+<p class="lead">把任务设成依次写出 c1.txt 到 c9.txt，测试模型每轮只写一个，再把自动继续次数限制为二。验收画面的上半段写着第 2/2 轮，下面却写着 5 轮。查请求日志确实能数出五次。要判断是否超支，得先画出两层循环。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">先从第五次请求倒推</a>
+<a href="#section-2">有些轮次不该自动继续</a>
+<a href="#section-3">收尾为什么需要两道限制</a>
+<a href="#section-4">预算是检查点，不能充当精确账单上限</a></nav>
+<div class="essay"><figure class="screen"><a href="goal-mode.png" target="_blank" rel="noopener" title="打开原图"><img src="goal-mode.png" alt="“自动继续第 2/2 轮”是目标预算。回答标题里的“5 轮”统计的是模型交互，两者计算的单位不同。" width="628" height="630" ></a><figcaption>“自动继续第 2/2 轮”是目标预算。回答标题里的“5 轮”统计的是模型交互，两者计算的单位不同。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="goal-mode.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="section-1">先从第五次请求倒推</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>模型请求</th>
+<th>模型看到了什么</th>
+<th>执行侧的结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>目标和工具</td>
+<td>请求创建 c1.txt</td>
+</tr>
+<tr>
+<td>2</td>
+<td>第一份写入结果</td>
+<td>回答本轮已写完一个文件</td>
+</tr>
+<tr>
+<td>3</td>
+<td>继续目标的提示</td>
+<td>请求创建 c2.txt</td>
+</tr>
+<tr>
+<td>4</td>
+<td>第二份写入结果</td>
+<td>本轮结束，达到目标轮数上限</td>
+</tr>
+<tr>
+<td>5</td>
+<td>已完成的记录和收尾要求</td>
+<td>总结 c1、c2，列出剩余七份</td>
+</tr>
+</tbody>
+</table></div><p>外层 <code>goal_loop</code> 的一次迭代会进入一次 <code>model_loop</code>。内层可能执行多步，直到模型给出本轮答案或触发其他退出条件。上表的 2 + 2 + 1 是这个测试脚本的行为。换成一次请求同时写五份文件的模型，限制两轮也挡不住第一轮就写五份。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/goal.rs#L375-L385"><span>crates/mako-runtime/src/agent/goal.rs</span><b>L375–385 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">let</span> <span class="hljs-keyword">mut </span><span class="hljs-variable">total</span> = RunResult::<span class="hljs-title function_ invoke__">default</span>();
+<span class="hljs-keyword">loop</span> {
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">let</span> <span class="hljs-variable">Some</span>(goal) = <span class="hljs-keyword">self</span>.session.goal.<span class="hljs-title function_ invoke__">as_mut</span>() {
+        goal.turns += <span class="hljs-number">1</span>;
+        goal.total_turns += <span class="hljs-number">1</span>;
+    }
+    <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">emit_goal</span>(emit);
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">calls_before</span> = <span class="hljs-keyword">self</span>.tool_calls;
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">definitions</span> = <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">tool_definitions</span>();
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">result</span> = <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">model_loop</span>(&amp;definitions, cancellation, emit).<span class="hljs-keyword">await</span>?;
+    <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">absorb_turn</span>(&amp;<span class="hljs-keyword">mut</span> total, result);</code></pre></div>
+<h2 id="section-2">有些轮次不该自动继续</h2>
+<p>运行时在进入内层前保存工具调用计数，回来后比较差值。若本轮没有工具活动，目标仍处于活动状态，可能是模型在问“文件叫什么”，也可能只是在重复解释。此时暂停，把决定权交还用户。否则“请继续”的自动回复可能把一个澄清问题重复几十次。</p>
+<p>这个判断只知道有没有调用，不知道调用有没有带来进展。连续查同一个不存在的文件也能改变计数。目标预算仍有必要，而且验收完成还得检查磁盘上的产物。</p>
+<h2 id="section-3">收尾为什么需要两道限制</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/goal.rs#L421-L434"><span>crates/mako-runtime/src/agent/goal.rs</span><b>L421–434 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">stop_goal</span>(GoalStatus::BudgetLimited, note);
+<span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">refresh_system</span>()?;
+<span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">emit_goal</span>(emit);
+<span class="hljs-keyword">self</span>.session.messages.<span class="hljs-title function_ invoke__">push</span>(Message::<span class="hljs-title function_ invoke__">text</span>(
+    <span class="hljs-string">&quot;user&quot;</span>,
+    <span class="hljs-built_in">format!</span>(
+        <span class="hljs-string">&quot;{GOAL_MESSAGE_MARK} budget] The goal&#x27;s {what} is exhausted; the runtime has stopped the goal. Do not start new work and do not call tools. In the user&#x27;s language, summarize what was achieved (with evidence), what remains, and the next concrete step.&quot;</span>
+    ),
+));
+<span class="hljs-comment">// No tools are offered, and any hallucinated call is refused.</span>
+<span class="hljs-keyword">self</span>.tools_disabled = <span class="hljs-literal">true</span>;
+<span class="hljs-keyword">let</span> <span class="hljs-variable">wrap</span> = <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">model_loop</span>(&amp;[], cancellation, emit).<span class="hljs-keyword">await</span>;
+<span class="hljs-keyword">self</span>.tools_disabled = <span class="hljs-literal">false</span>;
+<span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">absorb_turn</span>(&amp;<span class="hljs-keyword">mut</span> total, wrap?);</code></pre></div>
+<p>先把目标置为预算用尽，刷新系统消息，再让最后一轮只负责总结。传入空工具列表可以改变正常模型看到的接口。<code>tools_disabled</code> 还要防止模型照着历史中的调用格式自行拼出一个请求。单纯在提示词里写“请别再动手”，不能保证第三个文件一定不会出现。</p>
+<h2 id="section-4">预算是检查点，不能充当精确账单上限</h2>
+<p>轮次和 token 检查都发生在一次内层执行结束后。假设剩余 100 token，这一轮要用掉 700，运行时只有拿到用量才能确认越界。最后的总结本身也有成本。恢复时，<code>/goal resume --turns 2</code> 能给新的继续次数，累计 token 已用尽时还得提高相应预算。</p>
+<p>还有一组不同的回归测试。模型在第五次请求时仍试图创建 3.txt，遭拒后又多走一步才给出总结。这次总共有六次交互，目标轮数仍是二。测试同时检查第五次请求是否提供工具、第三个文件是否缺席，以及最终状态是否为预算用尽。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/goal.rs#L259-L270"><span>crates/mako-runtime/tests/goal.rs</span><b>L259–270 ↗</b></a><pre tabindex="0"><code><span class="hljs-built_in">assert_eq!</span>(result.text, <span class="hljs-string">&quot;总结：完成了 1 和 2，还剩 3&quot;</span>);
+<span class="hljs-keyword">let</span> <span class="hljs-variable">goal</span> = result.goal.<span class="hljs-title function_ invoke__">unwrap</span>();
+<span class="hljs-built_in">assert_eq!</span>(goal.status, GoalStatus::BudgetLimited);
+<span class="hljs-built_in">assert_eq!</span>(goal.turns, <span class="hljs-number">2</span>);
+<span class="hljs-built_in">assert!</span>(goal.note.<span class="hljs-title function_ invoke__">as_deref</span>().<span class="hljs-title function_ invoke__">unwrap</span>().<span class="hljs-title function_ invoke__">contains</span>(<span class="hljs-string">&quot;2 轮上限&quot;</span>));
+<span class="hljs-built_in">assert!</span>(temp.<span class="hljs-title function_ invoke__">path</span>().<span class="hljs-title function_ invoke__">join</span>(<span class="hljs-string">&quot;2.txt&quot;</span>).<span class="hljs-title function_ invoke__">exists</span>());
+<span class="hljs-built_in">assert!</span>(!temp.<span class="hljs-title function_ invoke__">path</span>().<span class="hljs-title function_ invoke__">join</span>(<span class="hljs-string">&quot;3.txt&quot;</span>).<span class="hljs-title function_ invoke__">exists</span>(), <span class="hljs-string">&quot;wrap-up must not act&quot;</span>);
+<span class="hljs-keyword">let</span> <span class="hljs-variable">requests</span> = recorder.<span class="hljs-title function_ invoke__">requests</span>();
+<span class="hljs-keyword">let</span> (wrap, tools) = &amp;requests[<span class="hljs-number">4</span>];
+<span class="hljs-built_in">assert!</span>(tools.<span class="hljs-title function_ invoke__">is_empty</span>(), <span class="hljs-string">&quot;{tools:?}&quot;</span>);
+<span class="hljs-built_in">assert!</span>(<span class="hljs-title function_ invoke__">last_user</span>(wrap).<span class="hljs-title function_ invoke__">starts_with</span>(<span class="hljs-string">&quot;[Mako goal budget]&quot;</span>));
+<span class="hljs-built_in">assert!</span>(!wrap[<span class="hljs-number">0</span>].content.<span class="hljs-title function_ invoke__">as_deref</span>().<span class="hljs-title function_ invoke__">unwrap</span>().<span class="hljs-title function_ invoke__">contains</span>(<span class="hljs-string">&quot;ACTIVE GOAL&quot;</span>));</code></pre></div>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/goal.rs#L240">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked turn_budget_ends_with_a_toolless_wrap_up_that_cannot_act</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/goal.rs">crates/mako-runtime/src/agent/goal.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/goal-mode/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -657,10 +740,13 @@ Goal mode: work autonomously toward this end state; … Call update_goal(status=
 <li>出错后的自动重试与退避（目前出错即暂停，由用户 resume）。</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="mid-run-steering.html"><small>← 上一篇</small>任务跑到一半，补一句“也看看 README”来得及吗</a><a href="agent-team.html"><small>下一篇 →</small>两个队友同时写代码，撞到同一个文件怎么办</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="mid-run-steering.html"><small>← 上一篇</small>插话刚入队，任务却结束了。这条消息归谁？</a><a href="agent-team.html"><small>下一篇 →</small>两个 Agent 争写同一文件，审批队列为什么解决不了冲突？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">最后一次请求只准交代进度</a><a href="#check">决定下一次给多少空间</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">先从第五次请求倒推</a>
+<a href="#section-2">有些轮次不该自动继续</a>
+<a href="#section-3">收尾为什么需要两道限制</a>
+<a href="#section-4">预算是检查点，不能充当精确账单上限</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 结论</a>
 <a href="#part-3">2. 背景与问题</a>

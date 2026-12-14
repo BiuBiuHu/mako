@@ -1,25 +1,52 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>计划里写着“新建文件”，磁盘上该不该已经有它 · Mako 技术博客</title>
-<meta name="description" content="在 /plan 测试里，模型先找 Rust 文件，列了两项待办，然后故意插入一次写文件请求。我们给这个多余的文件取名 sneaky.txt。倘若只核对最终回答里的计划，根本看不出它曾试过提前动手。">
+<title>计划模式藏起写入工具后，为什么还要故意调一次它？ · Mako 技术博客</title>
+<meta name="description" content="验收项目里有两个文件名。plan.txt 是计划通过后应该创建的文件，sneaky.txt 是测试模型在计划阶段偷偷请求写入的文件。测试结束时，第一份要能读到 implemented，第二份必须始终不存在。只检查模型最后有没有交出一份漂亮的计划，会漏掉后面这个条件。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/todos-plan-mode.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 任务协作 / Mako v0.8.0</div>
-<h1>计划里写着“新建文件”，磁盘上该不该已经有它</h1>
-<p class="lead">在 <code>/plan</code> 测试里，模型先找 Rust 文件，列了两项待办，然后故意插入一次写文件请求。我们给这个多余的文件取名 <code>sneaky.txt</code>。倘若只核对最终回答里的计划，根本看不出它曾试过提前动手。</p>
-<h2 id="how">把计划当成执行限制</h2>
-<p>计划阶段允许查找和阅读代码。运行时挡住了那次写入，终端也没有弹出要求人批准的窗口。模型接着提交了正式计划，准备新建 <code>plan.txt</code> 并验证内容。此时屏幕显示待办 0/2，用户仍可以直接输入修改意见。</p>
+<h1>计划模式藏起写入工具后，为什么还要故意调一次它？</h1>
+<p class="lead">验收项目里有两个文件名。plan.txt 是计划通过后应该创建的文件，sneaky.txt 是测试模型在计划阶段偷偷请求写入的文件。测试结束时，第一份要能读到 implemented，第二份必须始终不存在。只检查模型最后有没有交出一份漂亮的计划，会漏掉后面这个条件。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">在工具清单之外再检查一次</a>
+<a href="#section-2">计划期间能不能改待办</a>
+<a href="#section-3">批准计划和批准一次具体操作</a>
+<a href="#section-4">从三个角度验证一次切换</a></nav>
+<div class="essay"><h2 id="section-1">在工具清单之外再检查一次</h2>
+<p>进入 <code>/plan</code> 本身可以完全在本地完成。下一次发请求时，Mako 会限制模型看到的工具。即便清单里没有写入工具，模型仍可能根据上一轮消息构造一个同名调用。运行时因此还要在执行前检查操作。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/planning.rs#L117-L123"><span>crates/mako-runtime/src/agent/planning.rs</span><b>L117–123 ↗</b></a><pre tabindex="0"><code><span class="hljs-title function_ invoke__">pub</span>(<span class="hljs-keyword">crate</span>) <span class="hljs-keyword">fn</span> <span class="hljs-title function_">blocked_by_plan_mode</span>(&amp;<span class="hljs-keyword">self</span>, name: &amp;<span class="hljs-type">str</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">bool</span> {
+    <span class="hljs-keyword">self</span>.plan_mode
+        &amp;&amp; (<span class="hljs-keyword">self</span>.tools.<span class="hljs-title function_ invoke__">required_permission</span>(name).<span class="hljs-title function_ invoke__">is_some</span>()
+            || name == <span class="hljs-string">&quot;run_subagent&quot;</span>
+            <span class="hljs-comment">// Teams write code; only reading the team state is allowed.</span>
+            || (team::<span class="hljs-title function_ invoke__">is_team_tool</span>(name) &amp;&amp; !matches!(name, <span class="hljs-string">&quot;team_status&quot;</span> | <span class="hljs-string">&quot;team_wait&quot;</span>)))
+}</code></pre></div>
+<p>这里有一条容易漏掉的间接路径。创建子代理这个动作本身不写文件，但创建出来的代理可能动手。团队任务同样可以把写入转交给另一个成员。因此只检查文件工具名会留下缺口。代码还单独处理了委派和团队操作，保留查看团队状态与等待等入口。</p>
+<h2 id="section-2">计划期间能不能改待办</h2>
 <figure class="screen"><a href="todos-plan-mode.png" target="_blank" rel="noopener" title="打开原图"><img src="todos-plan-mode.png" alt="列表里保留了被拒绝的写入记录。再往下看，模型给出的两步计划仍在等待确认。" width="988" height="462" ></a><figcaption>列表里保留了被拒绝的写入记录。再往下看，模型给出的两步计划仍在等待确认。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="todos-plan-mode.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">批准后，再核对三份证据</h2>
-<p>测试发送 <code>/approve EXTRA_NOTE</code>，把额外要求带入执行阶段。最后，<code>plan.txt</code> 的内容是 <code>implemented</code>，会话里两项待办都标成完成，那个不该出现的 <code>sneaky.txt</code> 从头到尾都没出现。三项分别对应执行结果、进度和边界。</p>
+<p>待办属于会话状态。计划阶段可以整理“调查”和“写文件”这两项，工作区的文件仍保持原样。列表采用整份替换，模型每次要交付完整的新列表。这样不需要为每个项目分配长期稳定的 ID，却让一次漏项也有机会删掉旧进度。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/planning.rs#L130-L137"><span>crates/mako-runtime/src/agent/planning.rs</span><b>L130–137 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">match</span> <span class="hljs-title function_ invoke__">parse_todos</span>(arguments) {
+    <span class="hljs-title function_ invoke__">Ok</span>(todos) =&gt; {
+        <span class="hljs-keyword">self</span>.session.todos = todos.<span class="hljs-title function_ invoke__">clone</span>();
+        <span class="hljs-title function_ invoke__">emit</span>(ProgressEvent::TodosUpdated { todos });
+        json!({<span class="hljs-string">&quot;ok&quot;</span>:<span class="hljs-literal">true</span>,<span class="hljs-string">&quot;result&quot;</span>:<span class="hljs-string">&quot;待办清单已更新&quot;</span>})
+    }
+    <span class="hljs-title function_ invoke__">Err</span>(error) =&gt; json!({<span class="hljs-string">&quot;ok&quot;</span>:<span class="hljs-literal">false</span>,<span class="hljs-string">&quot;error&quot;</span>:<span class="hljs-built_in">format!</span>(<span class="hljs-string">&quot;{error:#}&quot;</span>)}),
+}</code></pre></div>
+<p>先把整份输入解析完，再替换会话并发出事件。设想一次更新把第一项标成完成，又让后两项同时处于 <code>in_progress</code>。校验最多只允许一项进行中，所以整次更新失败，第一项也不能偷偷提交。逐行边解析边更新就容易出现半份新状态。</p>
+<h2 id="section-3">批准计划和批准一次具体操作</h2>
+<p><code>present_plan</code> 把计划交给用户并结束这轮讨论。输入修改意见可以继续讨论，<code>/approve EXTRA_NOTE</code> 则让执行阶段拿到补充条件。退出只读阶段意味着允许进入正常工具流程，具体文件写入仍受当前权限约束。计划文本本身也没有编译成一份只能修改指定文件的白名单。</p>
+<h2 id="section-4">从三个角度验证一次切换</h2>
+<p>测试服务检查请求中的可用工具，运行时测试故意提交越界调用，终端验收最后读取 <code>plan.txt</code> 和保存的 todos。三者分别发现工具展示、执行约束、状态持久化的问题。要确认脚本里的嵌套调用同样被挡住，还可以单独运行 <code>plan_mode_refuses_writes_inside_scripts</code>。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/planning.rs#L229">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked plan_mode_hides_and_blocks_side_effects_then_approve_implements</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/planning.rs">crates/mako-runtime/src/agent/planning.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/todos-plan-mode/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -208,10 +235,13 @@
 </ul>
 <p>测试代码：<code>crates/mako-runtime/tests/planning.rs</code>（7 个集成测试）和 <code>agent/planning.rs</code> 内的单元测试。</p>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="agent-team.html"><small>← 上一篇</small>两个队友同时写代码，撞到同一个文件怎么办</a><a href="init-command.html"><small>下一篇 →</small>/init 写完 AGENTS.md，下一句话就能用上吗</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="agent-team.html"><small>← 上一篇</small>两个 Agent 争写同一文件，审批队列为什么解决不了冲突？</a><a href="init-command.html"><small>下一篇 →</small>/init 写出了 AGENTS.md，为什么下一轮还可能用旧指令？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">把计划当成执行限制</a><a href="#check">批准后，再核对三份证据</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">在工具清单之外再检查一次</a>
+<a href="#section-2">计划期间能不能改待办</a>
+<a href="#section-3">批准计划和批准一次具体操作</a>
+<a href="#section-4">从三个角度验证一次切换</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 结论</a>
 <a href="#part-3">2. 背景与问题</a>

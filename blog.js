@@ -76,3 +76,22 @@ if (design && window.HTMLDialogElement) {
   }
   dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close() })
 }
+
+for(const box of document.querySelectorAll('.verify')){
+  if (!navigator.clipboard?.writeText) continue
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'copy-test'
+  button.textContent = '复制命令'
+  button.setAttribute('aria-live','polite')
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(box.querySelector('code').textContent)
+      button.textContent = '已复制'
+    } catch {
+      button.textContent = '请选中命令手动复制'
+    }
+    setTimeout(() => { button.textContent = '复制命令' }, 2500)
+  })
+  box.append(button)
+}

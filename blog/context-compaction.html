@@ -1,25 +1,79 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>一份旧日志占满对话后，Mako 先删掉什么 · Mako 技术博客</title>
-<meta name="description" content="假设刚才读了十份构建日志，第一份有几千行。接下来你只想继续查最后一次失败。把十份日志原样带到下一轮开销很大，直接总结整段对话又可能丢掉刚看到的报错行。">
+<title>压缩对话最难的一刀，为什么不能切在工具结果前 · Mako 技术博客</title>
+<meta name="description" content="假设最近一轮返回了两份测试日志。第二份恰好能塞进预留空间，连第一份一起保留就超了。一个按字节倒数的截断器会很自然地留下最后一份。模型下一轮却会收到一个找不到原调用的 tool 消息。大模型还没开始总结，历史已经被切坏了。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/context-compaction.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 上下文 / Mako v0.8.0</div>
-<h1>一份旧日志占满对话后，Mako 先删掉什么</h1>
-<p class="lead">假设刚才读了十份构建日志，第一份有几千行。接下来你只想继续查最后一次失败。把十份日志原样带到下一轮开销很大，直接总结整段对话又可能丢掉刚看到的报错行。</p>
-<h2 id="how">先处理两份最旧的输出</h2>
-<p>在下一次请求前，估算占用达到窗口的 80% 就会触发自动压缩。第一步先留下最近八条工具结果。更早的两条里，超过 1,000 字节且尚未裁剪的内容会缩成前 400 个字符、原始字节数和一条可重新读取的提示。</p>
+<h1>压缩对话最难的一刀，为什么不能切在工具结果前</h1>
+<p class="lead">假设最近一轮返回了两份测试日志。第二份恰好能塞进预留空间，连第一份一起保留就超了。一个按字节倒数的截断器会很自然地留下最后一份。模型下一轮却会收到一个找不到原调用的 tool 消息。大模型还没开始总结，历史已经被切坏了。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">先问有没有必要调用总结模型</a>
+<a href="#section-2">手算一次合法切点</a>
+<a href="#section-3">摘要写到一半失败怎么办</a>
+<a href="#section-4">压缩成功也可能发不出下一次请求</a></nav>
+<div class="essay"><h2 id="section-1">先问有没有必要调用总结模型</h2>
+<p>每次进入模型循环的一步，运行时先接收插话和团队消息，再检查估算占用是否达到窗口的 80%。压缩从当前会话复制出候选版本。最近八条工具结果在第一阶段原样保留。更老的结果中，只有超过 1,000 字节、尚未裁剪的条目才改成带原始大小、前 400 字符和重读提示的短记录。</p>
 <figure class="diagram"><a href="context-compaction.svg" target="_blank" rel="noopener" title="打开原图"><img src="context-compaction.svg" alt="自动压缩会在裁剪后重新估算。只有仍达到阈值时，才尝试让模型总结较早的对话。" width="482" height="652" ></a><figcaption>自动压缩会在裁剪后重新估算。只有仍达到阈值时，才尝试让模型总结较早的对话。 <a class="enlarge" href="context-compaction.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">一次调用和它的结果要留在一起</h2>
-<p>划分新旧消息时，切点不能落在一次工具调用和对应的结果中间。运行时先在副本上试做，校验通过后，有会话路径的任务会先归档原文再替换。若生成摘要失败，原会话保留。日志里的关键字可能在第 401 个字符之后，遇到这种情况，重新读原文件更可靠。</p>
+<p>这两个单位很重要。一段 360 个常见汉字的文本，按 UTF-8 可能已经超过 1,000 字节，取前 400 个字符却仍保留了全文。再加元数据，记录甚至可能变大。因此程序要重新测量候选内容，不能根据“裁剪了几项”推算释放了多少空间。</p>
+<h2 id="section-2">手算一次合法切点</h2>
+<p>默认把窗口约 30% 折算成尾部字节预算。为便于手算，下面把预算缩到 600 字节，假设前面已有足够多的旧轮次可以总结。表格从最后一条往前读。</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>倒序经过</th>
+<th style="text-align:right">单条字节</th>
+<th style="text-align:right">累计</th>
+<th>能从这里保留吗</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>tool B</td>
+<td style="text-align:right">320</td>
+<td style="text-align:right">320</td>
+<td>不能，缺调用</td>
+</tr>
+<tr>
+<td>tool A</td>
+<td style="text-align:right">220</td>
+<td style="text-align:right">540</td>
+<td>不能，仍缺调用</td>
+</tr>
+<tr>
+<td>assistant 声明 A 和 B</td>
+<td style="text-align:right">150</td>
+<td style="text-align:right">690</td>
+<td>可以，最小合法尾部已超预算</td>
+</tr>
+</tbody>
+</table></div><div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/compaction.rs#L229-L242"><span>crates/mako-runtime/src/agent/compaction.rs</span><b>L229–242 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">let</span> <span class="hljs-keyword">mut </span><span class="hljs-variable">best</span> = <span class="hljs-literal">None</span>;
+<span class="hljs-keyword">for</span> <span class="hljs-variable">index</span> <span class="hljs-keyword">in</span> (<span class="hljs-number">2</span>..messages.<span class="hljs-title function_ invoke__">len</span>()).<span class="hljs-title function_ invoke__">rev</span>() {
+    tail += sizes[index];
+    <span class="hljs-keyword">if</span> messages[index].role == <span class="hljs-string">&quot;tool&quot;</span> {
+        <span class="hljs-keyword">continue</span>;
+    }
+    <span class="hljs-keyword">if</span> best.<span class="hljs-title function_ invoke__">is_none</span>() || tail &lt;= tail_bytes {
+        <span class="hljs-comment">// Always keep at least the latest turn, even when it alone is over budget.</span>
+        best = <span class="hljs-title function_ invoke__">Some</span>(index);
+    }
+    <span class="hljs-keyword">if</span> tail &gt; tail_bytes {
+        <span class="hljs-keyword">break</span>;
+    }
+}</code></pre></div>
+<p>循环先加大小，再跳过 tool。第一次遇到合法起点时，即使已经超过目标也保留这个起点。这里多花了 90 字节，换来一组能继续发送的消息。<code>best.is_none()</code> 如果被简化掉，最需要压缩的大批量结果反而可能找不到切点。</p>
+<h2 id="section-3">摘要写到一半失败怎么办</h2>
+<p>摘要请求拿不到正文时，候选版本不会替换现有会话。成功时先验证候选结构，再按会话路径归档原文，随后切换内存状态、清空用量基准并保存。注意最后一次保存发生在内存切换之后。这些步骤没有形成一个跨多个文件的事务，排查磁盘写入错误时应同时检查归档和当前会话。</p>
+<h2 id="section-4">压缩成功也可能发不出下一次请求</h2>
+<p>自动压缩在一次模型循环中最多尝试三次，且还有单独的本地字节上限。如果大头恰好是必须保留的最近结果，继续做摘要的收益很小。此时更有效的是把日志查询改成带范围的搜索。下面的测试专门检查一次切分能否拆散调用与结果。检查节省比例的测试无法替代它。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/compaction.rs#L317">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked cut_point_never_splits_tool_results</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/compaction.rs">crates/mako-runtime/src/agent/compaction.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/context-compaction/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -219,10 +273,13 @@
 <li>P2 的检查点功能复用 <code>.compact-N.json</code> 归档。</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="context-usage.html"><small>← 上一篇</small>/context 显示 7017，为什么分项加不起来</a><a href="image-input.html"><small>下一篇 →</small>两张截图发出去，为什么会话文件只有几 KB</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="context-usage.html"><small>← 上一篇</small>/context 的总量是 7,017，五项相加却只有 4,106</a><a href="image-input.html"><small>下一篇 →</small>三张图片，会话文件只有 3,761 字节。恢复时模型还能看见什么？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">先处理两份最旧的输出</a><a href="#check">一次调用和它的结果要留在一起</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">先问有没有必要调用总结模型</a>
+<a href="#section-2">手算一次合法切点</a>
+<a href="#section-3">摘要写到一半失败怎么办</a>
+<a href="#section-4">压缩成功也可能发不出下一次请求</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 结论</a>
 <a href="#part-3">2. 背景与问题</a>

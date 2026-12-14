@@ -54,7 +54,7 @@
 .post figcaption{margin-top:12px}
 .post figcaption span{display:block;font-size:12px;margin-top:5px;color:#687461}
 .refs{display:flex;flex-wrap:wrap;gap:8px 18px;margin:32px 0}
-.refs a,.original a{color:#406a16;text-decoration:underline;text-underline-offset:3px}
+.refs a,.original a,.essay p a{color:#406a16;text-decoration:underline;text-underline-offset:3px}
 .refs a{font-family:var(--mono)}
 .toc{position:sticky;top:122px;max-height:calc(100vh - 155px);overflow:auto;padding-left:20px;border-left:1px solid var(--line)}
 .toc b{font-size:13px;color:var(--ink)}
@@ -68,14 +68,14 @@
 .original{padding:1.6em 0;font-size:16px}
 .inside{display:grid;gap:4px;padding:12px 0}
 .original ul,.original ol{padding-left:1.45em}
-.original pre,.table-wrap{overflow:auto;max-width:100%;margin:26px 0}
-.original pre{padding:18px;background:#171d17;border-radius:10px;line-height:1.55;tab-size:4}
-.original pre code{color:#e2edda;background:transparent;line-height:1.6;padding:0;font-size:14px}
+.post pre,.table-wrap{overflow:auto;max-width:100%;margin:26px 0}
+.post pre{padding:18px;background:#171d17;border-radius:10px;line-height:1.55;tab-size:4}
+.post pre code{color:#e2edda;background:transparent;line-height:1.6;padding:0;font-size:14px}
 .hljs-keyword,.hljs-literal{color:#f7b8dc}.hljs-string,.hljs-attr{color:#c2f970}.hljs-comment{color:#9cab94}.hljs-title,.hljs-number{color:#95dff5}
 .original blockquote{margin:24px 0;padding-left:15px;border-left:3px solid #9bc66b;color:#535e4d}
 .table-wrap table{border-collapse:collapse;line-height:1.65;font-size:14px;width:100%;min-width:475px;overflow-wrap:normal}
-.original td,.original th{padding:10px;text-align:left;border:1px solid var(--line);vertical-align:top}
-.original th{background:#f4f7f1}
+.post td,.post th{padding:10px;text-align:left;border:1px solid var(--line);vertical-align:top}
+.post th{background:#f4f7f1}
 .pager{display:grid;grid-template-columns:1fr 1fr;gap:24px;padding-top:36px;line-height:1.65;font-size:15px;font-weight:600}
 .pager a:last-child{text-align:right}
 .pager small{display:block;font-weight:400;margin-bottom:7px}
@@ -134,3 +134,36 @@
 .viewer button{padding:6px 15px;background:#151a14;color:white;border:none;border-radius:7px}
 .highlights strong{text-wrap:pretty}
 @media(max-width:700px){.highlights strong{word-break:normal}}
+.compact-toc{display:none}
+.essay h2{margin-top:2.2em;line-height:1.48}
+.essay figure figcaption a.enlarge{color:#446723}
+.essay .table-wrap{border-radius:9px;border:1px solid var(--line)}
+.essay table{border-style:hidden;line-height:1.8;font-size:15px}
+.essay th{font-weight:600;white-space:nowrap}
+.essay td,.essay th{padding:12px 15px}
+.essay tbody tr:nth-child(even){background:#fafbf8}
+.essay td code{overflow-wrap:anywhere}
+.excerpt{margin:26px 0;color:#eef6e7;background:#171d17;border-radius:10px}
+.excerpt a{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 18px;border-bottom:1px solid #354234;font:13px/1.6 var(--mono);color:#c8d3be}
+.excerpt a:hover{color:var(--lime)}
+.excerpt a b{font-weight:500;white-space:nowrap;color:var(--lime)}
+.post .excerpt pre{margin:0;border-radius:0 0 10px 10px}
+.post .excerpt pre code{line-height:1.68}
+.verify{margin:36px 0 20px;padding:18px 22px;border-radius:10px;background:#f3f7ef;font-size:14px}
+.verify a{float:right;color:#406a16;text-decoration:underline;text-underline-offset:4px}
+.post .verify pre{margin:10px 0 0;background:none;padding:0;white-space:pre-wrap}
+.post .verify pre code{color:var(--ink);overflow-wrap:anywhere}
+.post .copy-test{padding:5px 12px;background:white;font-size:13px;color:#284219;border:1px solid #c6d6b8;border-radius:7px;margin-top:14px}
+.post .copy-test:hover{background:var(--lime)}
+.post pre:focus-visible,.essay .table-wrap:focus-visible{outline:2px solid #56862b;outline-offset:2px}
+@media(max-width:960px){
+ .compact-toc{display:grid;gap:8px;font-size:14px;line-height:1.5;padding:3px 15px;border-left:3px solid #afd581;margin:26px 0 30px;color:#42671c}
+}
+@media(max-width:700px){
+ .post .excerpt pre,.post pre{padding:14px}.post pre code{font-size:13px}
+ .excerpt a{font-size:11px;padding:10px 13px}
+ .essay table{font-size:14px;min-width:360px}
+ .essay td,.essay th{padding:9px 10px}
+ .verify{padding:14px}
+ .verify a{float:none;display:block}
+}

@@ -1,25 +1,84 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>一条项目约定、一项技能和一个审查助手，分别放在哪儿 · Mako 技术博客</title>
-<meta name="description" content="假设项目要求所有改动都跑测试，文档改动还要检查链接，偶尔需要有人单独读一遍补丁。如果把三段流程全塞进根目录指令，每次只改一个错别字，模型也得带着整套审查手册。">
+<title>给代码审查助手加一条禁止规则，为什么整个任务会被拒绝？ · Mako 技术博客</title>
+<meta name="description" content="假设仓库配置了一个 reviewer，允许 Read、Grep 和 Bash。你希望它查看代码，但禁止执行某一种命令，于是在排除列表里写了一个带参数的模式。运行时在第一次模型调用之前就报错。要判断这是配置问题还是权限检查失效，可以自己算一遍工具集合。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/project-customization.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 任务协作 / Mako v0.8.0</div>
-<h1>一条项目约定、一项技能和一个审查助手，分别放在哪儿</h1>
-<p class="lead">假设项目要求所有改动都跑测试，文档改动还要检查链接，偶尔需要有人单独读一遍补丁。如果把三段流程全塞进根目录指令，每次只改一个错别字，模型也得带着整套审查手册。</p>
-<h2 id="how">让约定跟着适用范围走</h2>
-<p>公共测试命令适合放进 <code>AGENTS.md</code>。文档目录特有的要求可以写成带路径条件的规则。需要明确触发的一串步骤可以放进 <code>.mako/skills/check/SKILL.md</code>，使用时通过 <code>/skill check</code> 加上具体任务。先运行 <code>/project</code> 核对加载来源，能省掉许多猜测。</p>
+<h1>给代码审查助手加一条禁止规则，为什么整个任务会被拒绝？</h1>
+<p class="lead">假设仓库配置了一个 reviewer，允许 Read、Grep 和 Bash。你希望它查看代码，但禁止执行某一种命令，于是在排除列表里写了一个带参数的模式。运行时在第一次模型调用之前就报错。要判断这是配置问题还是权限检查失效，可以自己算一遍工具集合。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">先决定一条规则应该放在哪里</a>
+<a href="#section-2">一次允许列表的手算</a>
+<a href="#section-3">为什么不认识的排除项也要报错</a>
+<a href="#section-4">新对话与共享审批可以同时成立</a></nav>
+<div class="essay"><h2 id="section-1">先决定一条规则应该放在哪里</h2>
+<p>总要遵守的构建约定放根目录指令。只适用于文档的规则附带路径条件。把可重复的审查步骤放进 skill，显式激活时再加载正文。若还要求独立的对话和工具范围，就把这个角色定义成子代理。把“不要写文件”放进一段自然语言提示，仍需要模型逐轮遵守，无法代替执行侧的工具检查。</p>
 <figure class="screen"><a href="project-customization.png" target="_blank" rel="noopener" title="打开原图"><img src="project-customization.png" alt="在配置了 reviewer 的测试项目里，执行 /agent reviewer inspect source 后，子代理读取 example.txt 并返回审查结果。" width="588" height="518" ></a><figcaption>在配置了 reviewer 的测试项目里，执行 /agent reviewer inspect source 后，子代理读取 example.txt 并返回审查结果。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="project-customization.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">单独审查需要一段独立对话</h2>
-<p>子代理拿到任务后建立自己的对话，按允许的工具范围查证，再把结果交回。这样主对话不必展开每次搜索。<code>reviewer</code> 是这个示例项目定义的名字，换到另一个仓库前先确认它也配置了同名助手。</p>
+<h2 id="section-2">一次允许列表的手算</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>步骤</th>
+<th>示例集合</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>声明允许</td>
+<td>Read、Grep、Bash</td>
+</tr>
+<tr>
+<td>转成实际名称</td>
+<td>read_file、grep、run_command</td>
+</tr>
+<tr>
+<td>明确排除 Bash</td>
+<td>read_file、grep</td>
+</tr>
+<tr>
+<td>父级只允许 read_file</td>
+<td>校验失败，仍多出 grep</td>
+</tr>
+</tbody>
+</table></div><p>这里有两个设计选择。排除项与允许项先用同一套别名表归一化，否则允许 <code>Bash</code> 却排除 <code>run_command</code> 时会漏掉同一工具。旧配置名 <code>search</code> 也会映射到 <code>grep</code>。之后才检查可用性和父级范围。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/extensions.rs#L90-L113"><span>crates/mako-runtime/src/agent/extensions.rs</span><b>L90–113 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">let</span> <span class="hljs-variable">denied</span>: HashSet&lt;_&gt; = definition
+    .disallowed_tools
+    .<span class="hljs-title function_ invoke__">iter</span>()
+    .<span class="hljs-title function_ invoke__">map</span>(|s| <span class="hljs-title function_ invoke__">normalize</span>(s))
+    .<span class="hljs-title function_ invoke__">collect</span>();
+allowed.<span class="hljs-title function_ invoke__">retain</span>(|s| !denied.<span class="hljs-title function_ invoke__">contains</span>(s));
+<span class="hljs-keyword">let</span> <span class="hljs-variable">available</span>: HashSet&lt;<span class="hljs-type">String</span>&gt; = <span class="hljs-keyword">self</span>
+    .tools
+    .<span class="hljs-title function_ invoke__">approval_definitions</span>()
+    .<span class="hljs-title function_ invoke__">iter</span>()
+    .<span class="hljs-title function_ invoke__">filter_map</span>(|v| v[<span class="hljs-string">&quot;function&quot;</span>][<span class="hljs-string">&quot;name&quot;</span>].<span class="hljs-title function_ invoke__">as_str</span>().<span class="hljs-title function_ invoke__">map</span>(<span class="hljs-type">str</span>::to_owned))
+    .<span class="hljs-title function_ invoke__">collect</span>();
+ensure!(
+    denied.<span class="hljs-title function_ invoke__">iter</span>().<span class="hljs-title function_ invoke__">all</span>(|s| available.<span class="hljs-title function_ invoke__">contains</span>(s)),
+    <span class="hljs-string">&quot;disallowedTools 只支持完整工具名，不支持命令模式或未知工具&quot;</span>
+);
+ensure!(
+    !allowed.<span class="hljs-title function_ invoke__">is_empty</span>() &amp;&amp; allowed.<span class="hljs-title function_ invoke__">iter</span>().<span class="hljs-title function_ invoke__">all</span>(|s| available.<span class="hljs-title function_ invoke__">contains</span>(s)),
+    <span class="hljs-string">&quot;子代理 tools 含不支持/空的工具，支持 read_file/list_files/glob/grep/write_file/edit_file/run_command 及 Read/Glob/Grep/Write/Edit/Bash 别名（search 视为 grep）&quot;</span>
+);
+<span class="hljs-keyword">if</span> <span class="hljs-keyword">let</span> <span class="hljs-variable">Some</span>(parent) = &amp;<span class="hljs-keyword">self</span>.allowed_tools {
+    ensure!(allowed.<span class="hljs-title function_ invoke__">is_subset</span>(parent), <span class="hljs-string">&quot;子代理工具不能扩大父级范围&quot;</span>);
+}
+<span class="hljs-title function_ invoke__">Ok</span>(allowed)</code></pre></div>
+<p>如果父级缺少 grep，可以静默取交集让 reviewer 继续跑。代价是它会在没有搜索能力的情况下交一份看似正常的审查结果。这里选择直接拒绝，让配置作者有机会修正预期。</p>
+<h2 id="section-3">为什么不认识的排除项也要报错</h2>
+<p>假定允许列表里有 Bash，却把排除项写成了某条命令的模式。简单的集合相减会发现两者名称不同，于是完整保留了 Shell。用户以为设置了限制，实际权限丝毫没有变化。0.8.0 只支持完整工具名，遇到不能表达的规则时整体拒绝。要得到只读角色，就别给它 Shell 能力。</p>
+<h2 id="section-4">新对话与共享审批可以同时成立</h2>
+<p>子代理创建独立会话，复用父级模型、工具和审批控制器。默认工具是 <code>read_file</code>、<code>list_files</code>、<code>glob</code>、<code>grep</code>。即便显式开放写入，它仍要经过原有授权。独立会话能让主对话少接收中间细节，却不会自动得到一份隔离的工作区。验证配置错误时，测试还要确认没有模型请求和文件副作用，不能只检查返回的报错文字。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/extensions.rs#L288">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked unsupported_disallowed_tool_patterns_fail_before_any_model_or_side_effect</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/src/project.rs">crates/mako-sdk/src/project.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/project-customization/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -228,10 +287,13 @@ Available project subagents (run_subagent name/task; ...):
 <li><a href="interactive-approvals.html">交互审批</a>：子代理如何共用审批</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="init-command.html"><small>← 上一篇</small>/init 写完 AGENTS.md，下一句话就能用上吗</a><a href="tui-architecture.html"><small>下一篇 →</small>同一个 Esc，什么时候关面板，什么时候停任务</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="init-command.html"><small>← 上一篇</small>/init 写出了 AGENTS.md，为什么下一轮还可能用旧指令？</a><a href="tui-architecture.html"><small>下一篇 →</small>按一次 Esc，应该关窗口、拒绝审批，还是停任务？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">让约定跟着适用范围走</a><a href="#check">单独审查需要一段独立对话</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">先决定一条规则应该放在哪里</a>
+<a href="#section-2">一次允许列表的手算</a>
+<a href="#section-3">为什么不认识的排除项也要报错</a>
+<a href="#section-4">新对话与共享审批可以同时成立</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 一句话结论</a>
 <a href="#part-3">2. 要解决的问题</a>

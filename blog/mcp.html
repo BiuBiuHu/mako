@@ -1,25 +1,96 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>项目带了一份 .mcp.json，打开目录会启动什么 · Mako 技术博客</title>
-<meta name="description" content="我们在测试里配了两台本地 MCP 服务器，一台写进用户配置，一台叫 proj，跟着仓库里的 .mcp.json 走。两台都会把收到的请求记到各自的日志。刚启动 Mako 时，只有第一份日志出现。">
+<title>MCP 第一次握手失败，什么时候该换协议，什么时候该停？ · Mako 技术博客</title>
+<meta name="description" content="仓库里的两台测试服务器都提供 echo。一台认识 server/discover，另一台收到陌生方法会返回错误。如果客户端把所有失败都当成“服务器不可用”，第二台永远连不上。若把所有错误都当成旧协议，服务端明明拒绝了版本，客户端却还会再试一遍。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/mcp.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 工具与权限 / Mako v0.8.0</div>
-<h1>项目带了一份 .mcp.json，打开目录会启动什么</h1>
-<p class="lead">我们在测试里配了两台本地 MCP 服务器，一台写进用户配置，一台叫 <code>proj</code>，跟着仓库里的 <code>.mcp.json</code> 走。两台都会把收到的请求记到各自的日志。刚启动 Mako 时，只有第一份日志出现。</p>
-<h2 id="how">先决定是否连接</h2>
-<p>项目配置可能包含本地启动命令。用 <code>/mcp</code> 查看来源，核对命令和参数后再决定是否 <code>/mcp trust</code>。测试给出信任后，第二台服务器才收到初始化请求。两个服务都提供 echo，Mako 用服务名前缀区分它们。</p>
+<h1>MCP 第一次握手失败，什么时候该换协议，什么时候该停？</h1>
+<p class="lead">仓库里的两台测试服务器都提供 echo。一台认识 server/discover，另一台收到陌生方法会返回错误。如果客户端把所有失败都当成“服务器不可用”，第二台永远连不上。若把所有错误都当成旧协议，服务端明明拒绝了版本，客户端却还会再试一遍。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">在探测前先决定能不能启动</a>
+<a href="#section-2">从探测答复里区分“不懂”和“明确不支持”</a>
+<a href="#section-3">有时第二次握手还需要第二个进程</a>
+<a href="#section-4">最容易漏掉的隔离条件</a></nav>
+<div class="essay"><h2 id="section-1">在探测前先决定能不能启动</h2>
+<p>stdio 服务的配置里放的是可执行命令。读取项目配置和实际执行它之间必须留一道决定。终端测试为用户服务和项目服务各留一份日志。刚打开工作区时，项目服务的日志文件甚至不应存在。执行 <code>/mcp trust</code> 之后，才允许它开始握手。</p>
 <figure class="screen"><a href="mcp.png" target="_blank" rel="noopener" title="打开原图"><img src="mcp.png" alt="模型申请的是项目服务的 mcp__proj__echo。工具名里可以直接读出请求将发给谁。" width="808" height="154" ></a><figcaption>模型申请的是项目服务的 mcp__proj__echo。工具名里可以直接读出请求将发给谁。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="mcp.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">连接成功后，调用还要单独看</h2>
-<p>测试模型传入了短短三个字符 <code>PTY</code>，终端仍然弹出审批。允许连接只让 Mako 能发现工具。真正调用时，参数会交给外部进程，作用范围也由那个进程决定。这是两次需要看不同信息的选择。</p>
+<p>这里存在三个独立事实。程序可以启动某个服务，服务能与客户端互通，模型获准把本次参数交给服务。第一项成立不会自动推出后两项。以两个 echo 为例，工具名中的 <code>proj</code> 让人能在审批时看出接收方。</p>
+<h2 id="section-2">从探测答复里区分“不懂”和“明确不支持”</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/src/mcp/client.rs#L78-L91"><span>crates/mako-sdk/src/mcp/client.rs</span><b>L78–91 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">let</span> <span class="hljs-variable">result</span> = response[<span class="hljs-string">&quot;result&quot;</span>].<span class="hljs-title function_ invoke__">clone</span>();
+<span class="hljs-keyword">let</span> <span class="hljs-variable">versions</span>: <span class="hljs-type">Vec</span>&lt;&amp;<span class="hljs-type">str</span>&gt; = result[<span class="hljs-string">&quot;supportedVersions&quot;</span>]
+    .<span class="hljs-title function_ invoke__">as_array</span>()
+    .<span class="hljs-title function_ invoke__">map</span>(|v| v.<span class="hljs-title function_ invoke__">iter</span>().<span class="hljs-title function_ invoke__">filter_map</span>(Value::as_str).<span class="hljs-title function_ invoke__">collect</span>())
+    .<span class="hljs-title function_ invoke__">unwrap_or_default</span>();
+<span class="hljs-keyword">if</span> versions.<span class="hljs-title function_ invoke__">contains</span>(&amp;MODERN_VERSION) {
+    <span class="hljs-title function_ invoke__">Ok</span>(Probe::<span class="hljs-title function_ invoke__">Modern</span>(result))
+} <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> versions.<span class="hljs-title function_ invoke__">is_empty</span>() {
+    <span class="hljs-comment">// Not a DiscoverResult: some legacy servers answer unknown methods oddly.</span>
+    <span class="hljs-title function_ invoke__">Ok</span>(Probe::Legacy)
+} <span class="hljs-keyword">else</span> {
+    bail!(
+        <span class="hljs-string">&quot;MCP 服务器只支持协议版本 {versions:?}，Mako 支持 {MODERN_VERSION} 及旧版握手协议&quot;</span>
+    )</code></pre></div>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>探测观察</th>
+<th>0.8.0 的决定</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>版本列表包含客户端支持的版本</td>
+<td>采用新协议</td>
+<td>双方有明确交集</td>
+</tr>
+<tr>
+<td>列表非空却无交集</td>
+<td>报告支持的版本</td>
+<td>已知对方理解发现协议</td>
+</tr>
+<tr>
+<td>缺少列表或普通未知方法错误</td>
+<td>尝试旧握手</td>
+<td>旧实现的答复格式不同</td>
+</tr>
+<tr>
+<td>超时或传输失败</td>
+<td>进入兼容路径</td>
+<td>证据不足，容许再试一次</td>
+</tr>
+<tr>
+<td>收到明确的版本拒绝错误</td>
+<td>报错并停止</td>
+<td>继续回退会掩盖拒绝原因</td>
+</tr>
+</tbody>
+</table></div><p>超时回退有代价。服务端只是启动缓慢时，一次连接可能先用完探测时间，再消耗旧握手的时间。看日志时要把这两段分开，最后一条错误未必是最初的失败原因。</p>
+<h2 id="section-3">有时第二次握手还需要第二个进程</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/src/mcp/mod.rs#L558-L569"><span>crates/mako-sdk/src/mcp/mod.rs</span><b>L558–569 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">let</span> <span class="hljs-variable">client</span> = <span class="hljs-keyword">match</span> client::<span class="hljs-title function_ invoke__">probe</span>(&amp;*transport, probe_timeout).<span class="hljs-keyword">await</span> {
+    <span class="hljs-title function_ invoke__">Ok</span>(Probe::<span class="hljs-title function_ invoke__">Modern</span>(discover)) =&gt; Client::<span class="hljs-title function_ invoke__">modern</span>(transport, &amp;discover),
+    <span class="hljs-title function_ invoke__">Ok</span>(Probe::Legacy) =&gt; {
+        <span class="hljs-comment">// A legacy server may have exited on the unknown request.</span>
+        <span class="hljs-keyword">let</span> <span class="hljs-variable">transport</span> = <span class="hljs-keyword">if</span> transport.<span class="hljs-title function_ invoke__">alive</span>() {
+            transport
+        } <span class="hljs-keyword">else</span> {
+            transport.<span class="hljs-title function_ invoke__">close</span>().<span class="hljs-keyword">await</span>;
+            <span class="hljs-title function_ invoke__">spawn</span>()?
+        };
+        <span class="hljs-keyword">match</span> Client::<span class="hljs-title function_ invoke__">initialize</span>(transport.<span class="hljs-title function_ invoke__">clone</span>()).<span class="hljs-keyword">await</span> {
+            <span class="hljs-title function_ invoke__">Ok</span>(client) =&gt; client,</code></pre></div>
+<p>有些旧进程会直接退出。对原管道继续写 initialize 只会得到新的传输错误。这里先检查存活状态，能复用就复用，已经结束才关闭并重建。因此看到两次启动记录时，先核对第一个进程是否死在发现请求后，别急着查配置是不是加载了两遍。</p>
+<h2 id="section-4">最容易漏掉的隔离条件</h2>
+<p>把一台始终启动失败的服务和一台正常服务放到同一配置里，分别检查错误可见性和正常服务的工具清单。只测单台服务，无法发现一个初始化错误让所有工具一起消失。下面的测试把这两个结果放在同一次运行里检查。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/tests/mcp.rs#L256">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked failures_are_reported_without_blocking_other_servers</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/src/mcp/mod.rs">crates/mako-sdk/src/mcp/mod.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/mcp/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -345,10 +416,13 @@
 <li><strong>协议演进</strong>：MCP 仍在快速变化，版本常量和探测逻辑集中在 <code>client.rs</code>。</li>
 </ol>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="interactive-approvals.html"><small>← 上一篇</small>同意改文件之后，为什么还要确认一次命令</a><a href="code-mode.html"><small>下一篇 →</small>用 JavaScript 数一数两个文件里的 TODO</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="interactive-approvals.html"><small>← 上一篇</small>刚拒绝写 A，又允许本会话写 B。再写 A 怎么判？</a><a href="code-mode.html"><small>下一篇 →</small>统计两份文件里的 TODO，Code Mode 何时才划算？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">先决定是否连接</a><a href="#check">连接成功后，调用还要单独看</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">在探测前先决定能不能启动</a>
+<a href="#section-2">从探测答复里区分“不懂”和“明确不支持”</a>
+<a href="#section-3">有时第二次握手还需要第二个进程</a>
+<a href="#section-4">最容易漏掉的隔离条件</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 结论</a>
 <a href="#part-3">2. 背景与问题</a>

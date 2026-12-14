@@ -1,25 +1,58 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>两个队友同时写代码，撞到同一个文件怎么办 · Mako 技术博客</title>
-<meta name="description" content="测试里，队长让 frontend 写前端说明、backend 写后端说明。两边一开始各管一份文件，后来 frontend 又试图覆盖 back.txt。这时任务列表分得再清楚，也挡不住一次指向错误路径的写入。">
+<title>两个 Agent 争写同一文件，审批队列为什么解决不了冲突？ · Mako 技术博客</title>
+<meta name="description" content="团队模式的验收里，frontend 写前端说明，backend 写后端说明。两次刻意延迟一秒的本地模型请求重叠了约 0.99 秒。随后 frontend 试图覆盖 backend 刚写的 back.txt。界面没有弹出第三次审批，文件也没被改。要解释这个结果，得看三个彼此独立的判断。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/agent-team.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 任务协作 / Mako v0.8.0</div>
-<h1>两个队友同时写代码，撞到同一个文件怎么办</h1>
-<p class="lead">测试里，队长让 frontend 写前端说明、backend 写后端说明。两边一开始各管一份文件，后来 frontend 又试图覆盖 <code>back.txt</code>。这时任务列表分得再清楚，也挡不住一次指向错误路径的写入。</p>
-<h2 id="how">并行工作，逐个审批</h2>
-<p>队友各有对话上下文，通过共享任务列表分工。一次本地验收中，两个模拟模型请求重叠了约 0.99 秒，说明两边确实同时工作。到了需要用户决定的步骤，审批请求会排队，面板标出发起操作的队友。</p>
+<h1>两个 Agent 争写同一文件，审批队列为什么解决不了冲突？</h1>
+<p class="lead">团队模式的验收里，frontend 写前端说明，backend 写后端说明。两次刻意延迟一秒的本地模型请求重叠了约 0.99 秒。随后 frontend 试图覆盖 backend 刚写的 back.txt。界面没有弹出第三次审批，文件也没被改。要解释这个结果，得看三个彼此独立的判断。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">任务分配回答不了文件归属</a>
+<a href="#section-2">竞争发生在哪一行</a>
+<a href="#section-3">同一个文件有多少种写法</a>
+<a href="#section-4">为什么释放点选在成员空闲时</a></nav>
+<div class="essay"><h2 id="section-1">任务分配回答不了文件归属</h2>
+<p>任务表可以要求“只把后端说明发给 backend”，也可以让任务等依赖完成。调度器查找 pending 项，检查受让人、依赖和该成员是否已经收到过任务。但任务标题是一段文字，无法据此算出接下来会改的所有文件。两个任务都合法，最后可能一起改到同一份索引。</p>
 <figure class="screen"><a href="agent-team.png" target="_blank" rel="noopener" title="打开原图"><img src="agent-team.png" alt="/team status 显示两项任务都已完成，backend 和 frontend 已回到空闲状态。" width="588" height="238" ></a><figcaption><code>/team status</code> 显示两项任务都已完成，backend 和 frontend 已回到空闲状态。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="agent-team.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">完成两项任务，还要检查两个文件</h2>
-<p>backend 先写入 back.txt，运行时就记下这份文件正由它修改。趁它还在忙，frontend 试图覆盖同一路径，没等到弹窗就被拒绝了。测试重新读了两份文件，内容都还在。成员空闲时会释放文件，保护也只覆盖 <code>write_file</code> 和 <code>edit_file</code>。Shell 命令可能改动同一目录，分工时仍要约好各自负责的路径。</p>
+<p>如果只让审批框排队，用户先后批准两次写入，后一份内容仍可能基于旧版本生成。按顺序执行两个覆盖动作，不能自动合并它们。Mako 在文件工具进入审批之前先做归属检查，普通调用和 Code Mode 里的调用都走这一段。</p>
+<h2 id="section-2">竞争发生在哪一行</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/team.rs#L402-L413"><span>crates/mako-runtime/src/agent/team.rs</span><b>L402–413 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">fn</span> <span class="hljs-title function_">claim_file</span>(&amp;<span class="hljs-keyword">self</span>, me: &amp;<span class="hljs-type">str</span>, path: &amp;<span class="hljs-type">str</span>) <span class="hljs-punctuation">-&gt;</span> std::result::<span class="hljs-type">Result</span>&lt;(), <span class="hljs-type">String</span>&gt; {
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">key</span> = <span class="hljs-title function_ invoke__">normalize_path</span>(path);
+    <span class="hljs-keyword">let</span> <span class="hljs-keyword">mut </span><span class="hljs-variable">state</span> = <span class="hljs-keyword">self</span>.state.<span class="hljs-title function_ invoke__">lock</span>().<span class="hljs-title function_ invoke__">unwrap</span>();
+    <span class="hljs-keyword">match</span> state.owners.<span class="hljs-title function_ invoke__">get</span>(&amp;key) {
+        <span class="hljs-title function_ invoke__">Some</span>(owner) <span class="hljs-keyword">if</span> owner != me =&gt; <span class="hljs-title function_ invoke__">Err</span>(owner.<span class="hljs-title function_ invoke__">clone</span>()),
+        <span class="hljs-title function_ invoke__">Some</span>(_) =&gt; <span class="hljs-title function_ invoke__">Ok</span>(()),
+        <span class="hljs-literal">None</span> =&gt; {
+            state.owners.<span class="hljs-title function_ invoke__">insert</span>(key, me.<span class="hljs-title function_ invoke__">into</span>());
+            <span class="hljs-title function_ invoke__">Ok</span>(())
+        }
+    }
+}</code></pre></div>
+<p>把查表和首次登记放在同一把锁下，两个成员即使同时到达，也只有先拿到锁的成员能把空项改成自己的名字。已有归属时，同一成员可以继续编辑，其他成员得到冲突。若分成两次加锁，中间就会留下双方都读到“空闲”的窗口。</p>
+<p>还有一个反直觉的细节。归属在请求审批之前就可能建立，因此它表示“当前有人在处理这个路径”。仅看这张表，推不出文件已经写成功。先登记可以把冲突挡在审批框外，代价是等待用户时也会占住路径。</p>
+<h2 id="section-3">同一个文件有多少种写法</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/team.rs#L700-L707"><span>crates/mako-runtime/src/agent/team.rs</span><b>L700–707 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">fn</span> <span class="hljs-title function_">normalize_path</span>(path: &amp;<span class="hljs-type">str</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">String</span> {
+    path.<span class="hljs-title function_ invoke__">replace</span>(<span class="hljs-string">&#x27;\<span class="hljs-char escape_">\&#x27;</span>, &quot;/&quot;)
+        .split(&#x27;</span>/<span class="hljs-string">&#x27;)
+        .filter(|part| !part.is_empty() &amp;&amp; *part != &quot;.&quot;)
+        .collect::&lt;Vec&lt;_&gt;&gt;()
+        .join(&quot;/&quot;)
+        .to_lowercase()
+}</span></code></pre></div>
+<p>回归测试让成员 A 用 <code>./src\Main.rs</code> 认领，再让 B 请求 <code>src//main.rs</code>，连队长请求 <code>SRC/main.rs</code> 也要被拒绝。去掉空段、点段、统一分隔符再转小写，可以覆盖常见的路径别名。可在区分大小写的文件系统上，两个真正不同的文件也可能被保守地当成冲突。</p>
+<h2 id="section-4">为什么释放点选在成员空闲时</h2>
+<p>一项任务点了完成，成员仍可能在处理来自队长的附加消息。反过来，临时协助也可能没有对应的任务编号。按成员释放可以覆盖这两种情况。释放后 B 可以接手，但应该先重读 A 写出的版本，等待本身不会刷新已经读到的内容。</p>
+<p>这份表在进程内工作，只约束 <code>write_file</code> 和 <code>edit_file</code>。Shell 命令、外部编辑器、另一个 Mako 进程都可能动同一个文件。并行请求的 0.99 秒重叠只验证了调度，没有证明任务整体快了一倍，更不能作为跨进程互斥的证据。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/team.rs#L1142">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked file_ownership_blocks_others_until_release</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/team.rs">crates/mako-runtime/src/agent/team.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/agent-team/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -601,10 +634,13 @@ end_run: 取消子令牌（无人在跑）→ workers==0 → 清空文件归属
 <li>团队随会话保存和 <code>--resume</code> 恢复（需要把队友对话和任务列表写进会话文件，并处理恢复时的进行中任务）。</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="goal-mode.html"><small>← 上一篇</small>/goal 要写九个文件，为什么停在第二个</a><a href="todos-plan-mode.html"><small>下一篇 →</small>计划里写着“新建文件”，磁盘上该不该已经有它</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="goal-mode.html"><small>← 上一篇</small>/goal 的两轮预算，为什么产生了五次模型调用？</a><a href="todos-plan-mode.html"><small>下一篇 →</small>计划模式藏起写入工具后，为什么还要故意调一次它？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">并行工作，逐个审批</a><a href="#check">完成两项任务，还要检查两个文件</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">任务分配回答不了文件归属</a>
+<a href="#section-2">竞争发生在哪一行</a>
+<a href="#section-3">同一个文件有多少种写法</a>
+<a href="#section-4">为什么释放点选在成员空闲时</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 结论</a>
 <a href="#part-3">2. 背景与问题</a>

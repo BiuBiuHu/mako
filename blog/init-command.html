@@ -1,25 +1,80 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>/init 写完 AGENTS.md，下一句话就能用上吗 · Mako 技术博客</title>
-<meta name="description" content="一个 Rust 项目的测试命令可能散落在 README 和 CI 脚本里。新会话每次都要再找一遍。可以试着输入 /init 重点整理单个测试的运行方式，让模型在仓库里找依据，再把有用的约定写下来。">
+<title>/init 写出了 AGENTS.md，为什么下一轮还可能用旧指令？ · Mako 技术博客</title>
+<meta name="description" content="给一个已有仓库补项目说明，最容易犯的错误是新建一份整洁的 AGENTS.md，然后发现模型依然照着另一份规则工作。这里至少有三个需要分别验证的结果。选对文件、写入文件、让运行中的会话重新加载它。任意两项成功都不足以证明第三项。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/init-command.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 任务协作 / Mako v0.8.0</div>
-<h1>/init 写完 AGENTS.md，下一句话就能用上吗</h1>
-<p class="lead">一个 Rust 项目的测试命令可能散落在 README 和 CI 脚本里。新会话每次都要再找一遍。可以试着输入 <code>/init 重点整理单个测试的运行方式</code>，让模型在仓库里找依据，再把有用的约定写下来。</p>
-<h2 id="how">先决定该更新哪个文件</h2>
-<p>运行时先找根目录下已经生效的指令文件。若项目选中了 <code>AGENTS.override.md</code>，就优先改进它。没有可用指令时才创建 <code>AGENTS.md</code>。模型可以查目录、读文件，最后的写入仍走普通审批。</p>
+<h1>/init 写出了 AGENTS.md，为什么下一轮还可能用旧指令？</h1>
+<p class="lead">给一个已有仓库补项目说明，最容易犯的错误是新建一份整洁的 AGENTS.md，然后发现模型依然照着另一份规则工作。这里至少有三个需要分别验证的结果。选对文件、写入文件、让运行中的会话重新加载它。任意两项成功都不足以证明第三项。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">改错文件比没有文件更难察觉</a>
+<a href="#section-2">怎样发现模型只说了“已生成”</a>
+<a href="#section-3">读一下成功提示背后的条件</a>
+<a href="#section-4">写入成功、重载失败时如何恢复</a></nav>
+<div class="essay"><h2 id="section-1">改错文件比没有文件更难察觉</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/init.rs#L5-L21"><span>crates/mako-runtime/src/agent/init.rs</span><b>L5–21 ↗</b></a><pre tabindex="0"><code><span class="hljs-comment">/// Same order as `ProjectContext::discover`: the first existing one is the file in effect.</span>
+<span class="hljs-keyword">const</span> INSTRUCTION_FILES: [&amp;<span class="hljs-type">str</span>; <span class="hljs-number">5</span>] = [
+    <span class="hljs-string">&quot;AGENTS.override.md&quot;</span>,
+    <span class="hljs-string">&quot;AGENTS.md&quot;</span>,
+    <span class="hljs-string">&quot;agent.md&quot;</span>,
+    <span class="hljs-string">&quot;AGENT.md&quot;</span>,
+    <span class="hljs-string">&quot;CLAUDE.md&quot;</span>,
+];
+
+<span class="hljs-keyword">impl</span> <span class="hljs-title class_">Agent</span> {
+    <span class="hljs-comment">/// The root instruction file to improve, or `AGENTS.md` when none exists.</span>
+    <span class="hljs-title function_ invoke__">pub</span>(<span class="hljs-keyword">crate</span>) <span class="hljs-keyword">fn</span> <span class="hljs-title function_">instruction_target</span>(&amp;<span class="hljs-keyword">self</span>) <span class="hljs-punctuation">-&gt;</span> (&amp;<span class="hljs-symbol">&#x27;static</span> <span class="hljs-type">str</span>, <span class="hljs-type">bool</span>) {
+        INSTRUCTION_FILES
+            .<span class="hljs-title function_ invoke__">iter</span>()
+            .<span class="hljs-title function_ invoke__">find</span>(|name| <span class="hljs-keyword">self</span>.tools.<span class="hljs-title function_ invoke__">root</span>().<span class="hljs-title function_ invoke__">join</span>(name).<span class="hljs-title function_ invoke__">is_file</span>())
+            .<span class="hljs-title function_ invoke__">map_or</span>((<span class="hljs-string">&quot;AGENTS.md&quot;</span>, <span class="hljs-literal">false</span>), |name| (name, <span class="hljs-literal">true</span>))
+    }</code></pre></div>
+<p>根目录按固定顺序选第一个存在的文件。已有 <code>AGENTS.override.md</code> 时，改普通 <code>AGENTS.md</code> 不会改变当前优先项。如果只有 <code>CLAUDE.md</code>，无条件创建 <code>AGENTS.md</code> 又会让原文件突然失去优先级。<code>/init</code> 因此优先改进现有生效文件，只有没有候选项时才使用默认名称。</p>
+<p>这里也留下了维护成本。生成时选择目标与项目加载时发现指令，必须保持同样的顺序。若日后只在一处加了新文件名，功能仍会顺利写盘，下一轮却读到另外一份内容。覆盖“多个文件同时存在”的回归用例比单测空目录更重要。</p>
+<h2 id="section-2">怎样发现模型只说了“已生成”</h2>
 <figure class="screen"><a href="init-command.png" target="_blank" rel="noopener" title="打开原图"><img src="init-command.png" alt="测试项目把 INIT_RELOADED_MARKER 写进一条示例命令，方便检查新指令何时生效。审批时文件还没创建。" width="588" height="238" ></a><figcaption>测试项目把 INIT_RELOADED_MARKER 写进一条示例命令，方便检查新指令何时生效。审批时文件还没创建。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="init-command.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">用一个记号证明重载发生了</h2>
-<p>验收在批准后先读磁盘确认文件内容，再发送 <code>after-init</code>。本地模型服务检查新请求的系统消息，找到了刚写入的记号，整个过程没有重启。实际使用时更值得核对的是生成的命令，尤其要确认它用的是项目当前的包管理器和测试入口。</p>
+<p>测试先用一个最小项目，让模型发现 Cargo.toml，再请求写入包含 <code>INIT_RELOADED_MARKER</code> 的说明。弹出审批时，测试先检查磁盘上还没有目标文件。批准后，逐字比对文件内容，再直接发出 <code>after-init</code>。测试服务在下一次请求的系统消息里找这个记号。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/scripts/acceptance_init.py#L88-L100"><span>scripts/acceptance_init.py</span><b>L88–100 ↗</b></a><pre tabindex="0"><code>terminal.wait(<span class="hljs-keyword">lambda</span>: <span class="hljs-string">&quot;Enter 发送&quot;</span> <span class="hljs-keyword">in</span> terminal.text)
+submit(<span class="hljs-string">&quot;/init FOCUS_TEXT&quot;</span>)
+terminal.wait(<span class="hljs-keyword">lambda</span>: <span class="hljs-string">&quot;权限审批&quot;</span> <span class="hljs-keyword">in</span> terminal.text <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;工具：write_file&quot;</span> <span class="hljs-keyword">in</span> terminal.text)
+<span class="hljs-keyword">assert</span> <span class="hljs-string">&quot;AGENTS.md&quot;</span> <span class="hljs-keyword">in</span> terminal.text
+<span class="hljs-keyword">assert</span> <span class="hljs-keyword">not</span> (workspace / <span class="hljs-string">&quot;AGENTS.md&quot;</span>).exists(), <span class="hljs-string">&quot;write before approval&quot;</span>
+terminal.snapshot(<span class="hljs-string">&quot;01-approval&quot;</span>)
+terminal.send(<span class="hljs-string">b&quot;1\r&quot;</span>)
+terminal.wait(<span class="hljs-keyword">lambda</span>: <span class="hljs-string">&quot;INIT_SUMMARY&quot;</span> <span class="hljs-keyword">in</span> terminal.text <span class="hljs-keyword">and</span> <span class="hljs-string">&quot;已重新加载项目配置&quot;</span> <span class="hljs-keyword">in</span> terminal.text)
+<span class="hljs-keyword">assert</span> (workspace / <span class="hljs-string">&quot;AGENTS.md&quot;</span>).read_text() == CONTENT
+terminal.snapshot(<span class="hljs-string">&quot;02-written&quot;</span>)
+submit(<span class="hljs-string">&quot;after-init&quot;</span>)
+terminal.wait(<span class="hljs-keyword">lambda</span>: <span class="hljs-string">&quot;COMPLETE_AFTER_INIT&quot;</span> <span class="hljs-keyword">in</span> terminal.text)
+submit(<span class="hljs-string">&quot;/project&quot;</span>)</code></pre></div>
+<p>记号要放在新文件里，第二次用户输入不能再提它。否则从请求中搜到这个词，也可能只是搜到了用户在复述，不能证明重新加载发生过。</p>
+<h2 id="section-3">读一下成功提示背后的条件</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/init.rs#L82-L94"><span>crates/mako-runtime/src/agent/init.rs</span><b>L82–94 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">if</span> <span class="hljs-keyword">self</span>.tools.<span class="hljs-title function_ invoke__">root</span>().<span class="hljs-title function_ invoke__">join</span>(target).<span class="hljs-title function_ invoke__">is_file</span>() {
+    <span class="hljs-keyword">match</span> <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">reload_project</span>() {
+        <span class="hljs-title function_ invoke__">Ok</span>(()) =&gt; result
+            .text
+            .<span class="hljs-title function_ invoke__">push_str</span>(&amp;<span class="hljs-built_in">format!</span>(<span class="hljs-string">&quot;\n\n（已重新加载项目配置，{target} 从下一轮起生效。）&quot;</span>)),
+        <span class="hljs-title function_ invoke__">Err</span>(error) =&gt; result.text.<span class="hljs-title function_ invoke__">push_str</span>(&amp;<span class="hljs-built_in">format!</span>(
+            <span class="hljs-string">&quot;\n\n（{target} 已写入，但重新加载失败：{error:#}；原项目配置保持不变，修正后执行 /reload。）&quot;</span>
+        )),
+    }
+} <span class="hljs-keyword">else</span> {
+    result
+        .text
+        .<span class="hljs-title function_ invoke__">push_str</span>(&amp;<span class="hljs-built_in">format!</span>(<span class="hljs-string">&quot;\n\n（未检测到 {target}，项目配置未变化。）&quot;</span>));</code></pre></div>
+<p>这里检查的是目标路径现在是否为一个文件。如果它之前就存在，即使本轮没有修改，仍可能进入重新加载分支。因此“已重新加载”说明加载流程成功，不能据此推断产生了新差异。若想向用户承诺本轮真的发生修改，应当再记录写入结果，或者比较执行前后的内容摘要。</p>
+<h2 id="section-4">写入成功、重载失败时如何恢复</h2>
+<p>磁盘上可能已经是新文件，内存里仍是旧配置。先看变更，再修复导致加载失败的配置，最后执行 <code>/reload</code>。重新运行整次生成反而可能覆盖还未确认的内容。验证具体命令时，还应对照仓库的 CI 和构建脚本。测试记号能证明指令进了请求，证明不了模型写下的测试命令真实可用。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/init.rs#L123">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked init_improves_the_file_already_in_effect</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/init.rs">crates/mako-runtime/src/agent/init.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/init-command/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -166,10 +221,13 @@
 <li>回归：<code>cargo test --workspace</code> 和 PTY 验收脚本全部通过。</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="todos-plan-mode.html"><small>← 上一篇</small>计划里写着“新建文件”，磁盘上该不该已经有它</a><a href="project-customization.html"><small>下一篇 →</small>一条项目约定、一项技能和一个审查助手，分别放在哪儿</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="todos-plan-mode.html"><small>← 上一篇</small>计划模式藏起写入工具后，为什么还要故意调一次它？</a><a href="project-customization.html"><small>下一篇 →</small>给代码审查助手加一条禁止规则，为什么整个任务会被拒绝？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">先决定该更新哪个文件</a><a href="#check">用一个记号证明重载发生了</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">改错文件比没有文件更难察觉</a>
+<a href="#section-2">怎样发现模型只说了“已生成”</a>
+<a href="#section-3">读一下成功提示背后的条件</a>
+<a href="#section-4">写入成功、重载失败时如何恢复</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 结论</a>
 <a href="#part-3">2. 背景与问题</a>

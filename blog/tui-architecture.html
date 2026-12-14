@@ -1,25 +1,89 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>同一个 Esc，什么时候关面板，什么时候停任务 · Mako 技术博客</title>
-<meta name="description" content="任务还在运行，你打开 /context 看了一眼占用，然后按 Esc。此时你最想关掉的是详情页。如果按键先传到正在运行的任务，一次普通的查看就会意外中断工作。">
+<title>按一次 Esc，应该关窗口、拒绝审批，还是停任务？ · Mako 技术博客</title>
+<meta name="description" content="想象一个正在等模型回答的终端。你打开帮助页，后台恰好发来一条审批，手指这时按下 Esc。帮助页想关闭，审批想拒绝，任务想取消。三个判断单独看都对，串起来却可能让一次按键产生三种副作用。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/tui-architecture.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 终端交互 / Mako v0.8.0</div>
-<h1>同一个 Esc，什么时候关面板，什么时候停任务</h1>
-<p class="lead">任务还在运行，你打开 <code>/context</code> 看了一眼占用，然后按 Esc。此时你最想关掉的是详情页。如果按键先传到正在运行的任务，一次普通的查看就会意外中断工作。</p>
-<h2 id="how">先问谁占着键盘</h2>
-<p>终端界面用当前交互状态来解释输入。详情页可以先处理关闭键，斜杠补全也能先收起。回到运行中的主视图，Esc 才会请求取消。审批面板里，同一个键表示拒绝眼前的操作。只有确定输入属于哪一层，界面才知道该向运行时发送什么。</p>
+<h1>按一次 Esc，应该关窗口、拒绝审批，还是停任务？</h1>
+<p class="lead">想象一个正在等模型回答的终端。你打开帮助页，后台恰好发来一条审批，手指这时按下 Esc。帮助页想关闭，审批想拒绝，任务想取消。三个判断单独看都对，串起来却可能让一次按键产生三种副作用。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">按键的接收者由什么决定</a>
+<a href="#section-2">真正决定优先级的是分支末尾</a>
+<a href="#section-3">窗口缩小，为什么连 Enter 的结果也要变</a>
+<a href="#section-4">如何设计能发现误操作的终端测试</a></nav>
+<div class="essay"><h2 id="section-1">按键的接收者由什么决定</h2>
+<p>终端把输入和运行时事件放在同一个事件循环里。读取到键盘事件后，它会再取一次当前快照，优先查看 <code>pending_approval</code>。这一步很重要。上次画面绘制以后，运行时状态仍然可以变化。只看上次画过哪个组件，可能把审批期间的输入送进普通编辑器。</p>
 <figure class="screen"><a href="tui-architecture.png" target="_blank" rel="noopener" title="打开原图"><img src="tui-architecture.png" alt="窄窗口验收中的任务输入区。底部快捷键与当前页面一起绘制，进入其他面板后操作提示会跟着切换。" width="878" height="154" ></a><figcaption>窄窗口验收中的任务输入区。底部快捷键与当前页面一起绘制，进入其他面板后操作提示会跟着切换。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="tui-architecture.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">复现按键问题，记下按键前的画面</h2>
-<p>“按 Esc 没反应”少了一半信息。先记录是否有弹窗、是否正在补全、当前任务有没有结束，再按一次键，看哪块区域消失。这样就能把输入路由问题和任务本身没响应取消分开查。</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>收到按键时的状态</th>
+<th>Esc</th>
+<th>Enter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>正在审批</td>
+<td>拒绝本次操作</td>
+<td>交给审批视图决定</td>
+</tr>
+<tr>
+<td>普通详情页</td>
+<td>收起页面</td>
+<td>不送入主输入框</td>
+</tr>
+<tr>
+<td>主输入框以斜杠开头</td>
+<td>清除当前命令输入</td>
+<td>走命令解析</td>
+</tr>
+<tr>
+<td>任务运行，普通输入</td>
+<td>请求取消当前任务</td>
+<td>非空文本可以作为插话</td>
+</tr>
+</tbody>
+</table></div><h2 id="section-2">真正决定优先级的是分支末尾</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-tui/src/lib.rs#L1278-L1291"><span>crates/mako-tui/src/lib.rs</span><b>L1278–1291 ↗</b></a><pre tabindex="0"><code>        Event::<span class="hljs-title function_ invoke__">Mouse</span>(mouse) =&gt; <span class="hljs-keyword">match</span> mouse.kind {
+            MouseEventKind::ScrollDown =&gt; view.approval.<span class="hljs-title function_ invoke__">scroll</span>(<span class="hljs-literal">true</span>,<span class="hljs-number">3</span>),
+            MouseEventKind::ScrollUp =&gt; view.approval.<span class="hljs-title function_ invoke__">scroll</span>(<span class="hljs-literal">false</span>,<span class="hljs-number">3</span>),
+            _=&gt;{},
+        },
+        _=&gt;{},
+    }
+    <span class="hljs-keyword">continue</span>;
+}
+<span class="hljs-keyword">if</span> view.popup.<span class="hljs-title function_ invoke__">is_some</span>() {
+    <span class="hljs-keyword">match</span> event {
+        Event::<span class="hljs-title function_ invoke__">Key</span>(key)=&gt;<span class="hljs-keyword">match</span> key.code {
+            KeyCode::Esc|KeyCode::<span class="hljs-title function_ invoke__">F</span>(<span class="hljs-number">1</span>)|KeyCode::<span class="hljs-title function_ invoke__">F</span>(<span class="hljs-number">5</span>)=&gt;{view.popup=<span class="hljs-literal">None</span>;view.confirming_undo=<span class="hljs-literal">false</span>;},
+            KeyCode::<span class="hljs-title function_ invoke__">Char</span>(<span class="hljs-string">&#x27;y&#x27;</span>|<span class="hljs-string">&#x27;Y&#x27;</span>) <span class="hljs-keyword">if</span> view.confirming_undo &amp;&amp; key.kind==KeyEventKind::Press=&gt;{</code></pre></div>
+<p>审批分支处理完鼠标、键盘或它不关心的其他事件后就 <code>continue</code>。即使某个字符不对应任何审批动作，它也不能穿过面板继续落到草稿上。这个设计减少了同时响应的可能，也意味着全局快捷键必须在需要它的每一层明确实现。</p>
+<p>审批中的 Esc 还携带当前运行和审批两个编号。主视图的取消只针对当前运行。两种操作在视觉上都可能让弹窗消失，运行时得到的含义却不同。拒绝后模型可以尝试别的方案，取消则要求当前任务停止。</p>
+<h2 id="section-3">窗口缩小，为什么连 Enter 的结果也要变</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-tui/src/approvals.rs#L40-L49"><span>crates/mako-tui/src/approvals.rs</span><b>L40–49 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">pub</span> <span class="hljs-keyword">fn</span> <span class="hljs-title function_">decision</span>(&amp;<span class="hljs-keyword">self</span>) <span class="hljs-punctuation">-&gt;</span> ApprovalDecision {
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">self</span>.blocked {
+        <span class="hljs-keyword">return</span> ApprovalDecision::Deny;
+    }
+    [
+        ApprovalDecision::AllowOnce,
+        ApprovalDecision::AllowSession,
+        ApprovalDecision::Deny,
+    ][<span class="hljs-keyword">self</span>.choice]
+}</code></pre></div>
+<p>审批面板通常默认选中仅本次允许。窗口缩小到无法展示审查信息时，<code>blocked</code> 让最终决策直接变成拒绝，即使内部选项仍指向允许。如果只隐藏允许按钮，键盘确认还有机会提交看不见的选择。这是把约束落在决策函数上而非只改界面文案的理由。</p>
+<h2 id="section-4">如何设计能发现误操作的终端测试</h2>
+<p>先在正常尺寸载入足够长的参数，确认可以滚到最后一行。再缩小同一个视图，不重新构造审批请求，检查允许选项还能否生效。先选允许再缩小，比直接在小屏幕上启动更能检验旧选择有没有泄漏。下面的测试覆盖了完整详情滚动与小屏幕决策，键盘优先级还需要在真实终端事件循环里另行验证。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-tui/src/approvals.rs#L268">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked full_details_scroll_and_small_screens_cannot_grant_unreviewable_operations</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-tui/src/lib.rs">crates/mako-tui/src/lib.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/tui-architecture/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -295,10 +359,13 @@ runtime.<span class="hljs-title function_ invoke__">shutdown</span>().<span clas
 <li><a href="credentials-model-switching.html">凭证与模型切换</a>：F2/F3 页面</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="project-customization.html"><small>← 上一篇</small>一条项目约定、一项技能和一个审查助手，分别放在哪儿</a><a href="collapsible-tools.html"><small>下一篇 →</small>一屏“思考 · 3 字”，是怎么变回两行的</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="project-customization.html"><small>← 上一篇</small>给代码审查助手加一条禁止规则，为什么整个任务会被拒绝？</a><a href="collapsible-tools.html"><small>下一篇 →</small>一屏“思考 · 3 字”，是哪个空字符串切断了输出？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">先问谁占着键盘</a><a href="#check">复现按键问题，记下按键前的画面</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">按键的接收者由什么决定</a>
+<a href="#section-2">真正决定优先级的是分支末尾</a>
+<a href="#section-3">窗口缩小，为什么连 Enter 的结果也要变</a>
+<a href="#section-4">如何设计能发现误操作的终端测试</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 一句话结论</a>
 <a href="#part-3">2. 要解决的问题</a>

@@ -13,13 +13,16 @@ const write=(f,s)=>fs.writeFileSync(f,s)
 const docs=[...files].filter(f=>/^docs\/.*\/technical-design\.md$/.test(f))
 docs.push('docs/architecture.md','docs/interaction-redesign/04-engineering/p0-quick-fixes.md')
 const sources=new Map(docs.map(f=>[f.split('/')[1].replace('.md',''),f]))
-const stories=read('tools/stories.md').trim().split(/^@ /m).slice(1).map((text,i)=>{
- const [meta,lead,h1,p1,caption,h2,p2,...other]=text.trim().split('\n')
- const [id,topic,title,src,img]=meta.split(' | ')
+const stories=JSON.parse(read('tools/catalog.json')).map(item=>{
+ const {id,src,img}=item
  const file=sources.get(id)
- if(!file||!files.has(src)||!fs.existsSync('blog/'+img)||other.length||!caption.startsWith('> ')||!p2)throw Error(meta)
+ const [title,lead,...rest]=read('tools/posts/'+id+'.md').trim().split(/\n\n+/)
+ if(!file||!files.has(src)||!fs.existsSync('blog/'+img)||!title.startsWith('# '))throw Error(id)
  const source=git('show',tag+':'+file)
- return {id,topic,title,src,img,file,source,lead,h1:h1.slice(2),h2:h2.slice(2),p1,p2,caption:caption.slice(2),keywords:source.split('\n')[0].slice(2),num:String(i+1).padStart(2,'0')}
+ const essay=rest.join('\n\n')
+ const keywords=[source.split('\n')[0].slice(2),...essay.match(/^## .+$/gm),
+   ...essay.match(/\x60[^\x60\n]{1,64}\x60/g)||[]].join(' ').replaceAll('`','')
+ return {...item,title:title.slice(2),file,lead,essay,keywords,source}
 })
 if(stories.length!==docs.length||new Set(stories.map(s=>s.id)).size!==docs.length)throw Error('Missing or duplicate stories')
 const lookup=new Map(stories.map(s=>[s.file,s.id+'.html']))
@@ -65,9 +68,71 @@ function renderDoc(s){
  }
  return {body:md.renderer.render(tokens,md.options,{}).replace(/[ \t]+$/gm,''),links:links.join('\n')}
 }
+// Extract examples and test locations from the same tagged checkout as the essays.
+const modules={runtime:'crates/mako-runtime/src',sdk:'crates/mako-sdk/src',tui:'crates/mako-tui/src'}
+const sourceLines=new Map()
+const tests=new Map()
+for(const file of files){
+ if(!file.endsWith('.rs') || !/^(apps|crates)\//.test(file))continue
+ const lines=git('show',tag+':'+file).split('\n')
+ sourceLines.set(file,lines)
+ lines.forEach((line,index)=>{
+   const name=line.match(/^\s*(?:async )?fn (\w+)\(/)?.[1]
+   if(name)tests.set(name,{file,line:index+1})
+ })
+}
+function excerpt(file,first,last){
+ file=file.replace(/^(sdk|runtime|tui)\//,(_,name)=>modules[name]+'/')
+ if(!files.has(file))throw Error('Missing source '+file)
+ const rows=sourceLines.get(file)||git('show',tag+':'+file).split('\n')
+ if(first<1||last<first||last>rows.length)throw Error(file+' range')
+ const lines=rows.slice(first-1,last)
+ const indent=Math.min(...lines.filter(l=>l.trim()).map(l=>l.match(/^ */)[0].length))
+ const raw=lines.map(l=>l.slice(indent)).join('\n')
+ const html=hl.highlight(raw,{language:file.endsWith('.py')?'python':'rust'}).value
+ return `<div class="excerpt"><a href="${base+file}#L${first}-L${last}"><span>${file}</span><b>L${first}–${last} ↗</b></a><pre tabindex="0"><code>${html}</code></pre></div>`
+}
+function verification(name){
+ const loc=tests.get(name)
+ if(!loc)throw Error('Missing test '+name)
+ return `<section class="verify"><a href="${base+loc.file}#L${loc.line}">查看测试源码 ↗</a><b>在 ${tag} 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked ${name}</code></pre></section>`
+}
+function renderEssay(s){
+ const tokens=md.parse(s.essay,{})
+ const headings=[]
+ const embeds=[]
+ for(let i=0;i<tokens.length;i++){
+   const t=tokens[i]
+   if(t.type==='heading_open'){
+     const id='section-'+(headings.length+1)
+     t.attrSet('id',id)
+     headings.push(`<a href="#${id}">${esc(tokens[i+1].content)}</a>`)
+   }
+   if(t.type!=='inline'||!t.content.startsWith('!'))continue
+   let html
+   const m=t.content.match(/^!src (\S+) (\d+)-(\d+)$/)
+   if(m)html=excerpt(m[1],+m[2],+m[3])
+   else if(t.content==='!pic')html=figure(s.img,s.caption,true)
+   else if(t.content.startsWith('!test '))html=verification(t.content.slice(6))
+   else throw Error('Unknown directive: '+t.content)
+   if(tokens[i-1].type!=='paragraph_open'||tokens[i+1].type!=='paragraph_close')throw Error(s.id)
+   embeds.push({i,html})
+ }
+ for(const {i,html} of embeds.reverse()){
+   tokens[i].type='html_block'
+   tokens[i].content=html+'\n'
+   tokens.splice(i+1,1)
+   tokens.splice(i-1,1)
+ }
+ const content=md.renderer.render(tokens,md.options,{}).replace(/[ \t]+$/gm,'')
+ if(!headings.length||!content.includes('class="excerpt"')||!content.includes('<figure'))throw Error(s.id)
+ return {content,sections:headings.join('\n')}
+}
+
 const pagelink=(s,name)=>s?'<a href="'+s.id+'.html"><small>'+name+'</small>'+esc(s.title)+'</a>':'<a href="../#blog"><small>技术博客</small>查看全部文章</a>'
 stories.forEach((s,i)=>{
  const {body,links}=renderDoc(s)
+ const {content,sections}=renderEssay(s)
  const lead=s.lead.replaceAll('`','')
  write('blog/'+s.id+'.html',`<!doctype html>
 <html lang="zh-CN"><head>
@@ -75,8 +140,8 @@ stories.forEach((s,i)=>{
 <title>${esc(s.title)} · Mako 技术博客</title>
 <meta name="description" content="${esc(lead)}">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/${s.id}.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 ${header}
 <main id="main" class="wrap reading">
@@ -84,13 +149,10 @@ ${header}
 <div class="byline"><a href="../#blog">← 技术博客</a> / ${s.topic} / Mako ${tag}</div>
 <h1>${esc(s.title)}</h1>
 <p class="lead">${md.renderInline(s.lead)}</p>
-<h2 id="how">${esc(s.h1)}</h2>
-<p>${md.renderInline(s.p1)}</p>
-${figure(s.img,s.caption,true)}
-<h2 id="check">${esc(s.h2)}</h2>
-<p>${md.renderInline(s.p2)}</p>
+<nav class="compact-toc" aria-label="正文目录">${sections}</nav>
+<div class="essay">${content}</div>
 <div class="refs">对照源码<a href="${base+s.src}">${s.src} ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 ${tag} 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="${base+s.file}">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside">${links}</nav>
@@ -98,7 +160,7 @@ ${body}</div></details>
 <nav class="pager" aria-label="继续阅读">${pagelink(stories[i-1],'← 上一篇')}${pagelink(stories[i+1],'下一篇 →')}</nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">${esc(s.h1)}</a><a href="#check">${esc(s.h2)}</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a>${sections}<a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节">${links}</nav>
 <a href="../#blog">← 全部文章</a></aside>
 </main>
@@ -107,7 +169,7 @@ ${body}</div></details>
 `)
 })
 const entries=[...featured.map(id=>stories.find(s=>s.id===id)),...stories.filter(s=>!featured.includes(s.id))]
-const card=s=>`<a class="story" data-topic="${s.topic}" data-keys="${esc(s.id+' '+s.keywords+' '+s.lead+' '+s.p1+' '+s.p2)}" href="blog/${s.id}.html">
+const card=s=>`<a class="story" data-topic="${s.topic}" data-keys="${esc(s.id+' '+s.keywords+' '+s.lead)}" href="blog/${s.id}.html">
 ${featured.includes(s.id)?'<div class="preview">'+imageTag(s.img,'','blog/')+'</div>':''}
 <span class="subject">${s.topic}</span><strong>${esc(s.title)}</strong><span class="open-arrow" aria-hidden="true">↗</span></a>`
 const section=`<!-- BLOG -->

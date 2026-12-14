@@ -1,25 +1,123 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>用 JavaScript 数一数两个文件里的 TODO · Mako 技术博客</title>
-<meta name="description" content="src/a.rs 有一处 TODO，src/b.rs 有两处。要把统计写进 summary.txt，最直接的做法是把两个文件都交给模型。可这道题真正需要的，只有两个文件名和两个数字。">
+<title>统计两份文件里的 TODO，Code Mode 何时才划算？ · Mako 技术博客</title>
+<meta name="description" content="两份 Rust 文件里分别有一处和两处 TODO。为了得到两个数字，模型需要读完两份源码吗？如果读取和计数都发生在模型请求之间，下一轮对话只需要接收统计值。麻烦在于，脚本还可能请求写文件，等人批准，或者在被拒绝后捕获异常继续运行。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/code-mode.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 工具与权限 / Mako v0.8.0</div>
-<h1>用 JavaScript 数一数两个文件里的 TODO</h1>
-<p class="lead"><code>src/a.rs</code> 有一处 TODO，<code>src/b.rs</code> 有两处。要把统计写进 <code>summary.txt</code>，最直接的做法是把两个文件都交给模型。可这道题真正需要的，只有两个文件名和两个数字。</p>
-<h2 id="how">在文件读完的地方做计算</h2>
-<p>打开 <code>/code</code> 后，测试模型提交一段 JavaScript。脚本循环调用 <code>tools.read_file</code>，按 <code>(file.text.match(/TODO/g) || []).length</code> 计数。它还向测试 MCP 服务发了一次回声请求，最后把计数写入文件。模型可以只取汇总结果，省去两段源码在对话里来回传递。</p>
-<figure class="screen"><a href="code-mode.png" target="_blank" rel="noopener" title="打开原图"><img src="code-mode.png" alt="一次 execute_code 下有四次工具调用。缩进表示它们来自同一段脚本。" width="588" height="294" ></a><figcaption>一次 execute_code 下有四次工具调用。缩进表示它们来自同一段脚本。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="code-mode.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">用磁盘上的文件检验审批</h2>
-<p>脚本在 QuickJS 里运行，读写仍由宿主工具完成。验收在写入审批框出现时检查了一次，<code>summary.txt</code> 还不存在。同意后重新打开文件，两个键的值分别为 1 和 2。这里统计的是字符串出现次数，注释和字符串常量中的 TODO 都算。</p>
+<h1>统计两份文件里的 TODO，Code Mode 何时才划算？</h1>
+<p class="lead">两份 Rust 文件里分别有一处和两处 TODO。为了得到两个数字，模型需要读完两份源码吗？如果读取和计数都发生在模型请求之间，下一轮对话只需要接收统计值。麻烦在于，脚本还可能请求写文件，等人批准，或者在被拒绝后捕获异常继续运行。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">数据在哪一步离开工作区</a>
+<a href="#section-2">做一次公平的对照，普通模式也能批量读取</a>
+<a href="#section-3">只多两个字节，为什么结果翻转了</a>
+<a href="#section-4">能用 grep，为什么还要写脚本</a>
+<a href="#section-5">同步的 JavaScript 怎样等异步审批</a>
+<a href="#section-6">审批等了 45 秒，为什么脚本没有超时</a>
+<a href="#section-7">捕获异常不能抹掉拒绝，也不会撤回已经完成的写入</a></nav>
+<div class="essay"><h2 id="section-1">数据在哪一步离开工作区</h2>
+<p>下面是验收脚本的主体。它逐个读取文件，用正则计数，还访问了一次测试 MCP 服务并写入汇总。<code>match</code> 统计的是字符串出现次数，字符串常量也算。要统计真正的注释就得换解析器。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/scripts/acceptance_code_mode.py#L22-L31"><span>scripts/acceptance_code_mode.py</span><b>L22–31 ↗</b></a><pre tabindex="0"><code>SCRIPT = <span class="hljs-string">r&quot;&quot;&quot;const counts = {};
+for (const path of [&quot;src/a.rs&quot;, &quot;src/b.rs&quot;]) {
+  const file = await tools.read_file({ path });
+  counts[path] = (file.text.match(/TODO/g) || []).length;
+}
+console.log(&quot;CODE_LOG scanned&quot;, Object.keys(counts).length, &quot;files&quot;);
+const schema = mako.describe(&quot;mcp__fake__echo&quot;).parameters;
+const echo = await tools.mcp__fake__echo({ text: &quot;hi&quot; });
+await tools.write_file({ path: &quot;summary.txt&quot;, content: JSON.stringify(counts) });
+return { counts, echo, required: schema.required };&quot;&quot;&quot;</span></code></pre></div>
+<figure class="screen"><a href="code-mode.png" target="_blank" rel="noopener" title="打开原图"><img src="code-mode.png" alt="同一段脚本的四次工具调用分别出现在终端记录里。" width="588" height="294" ></a><figcaption>同一段脚本的四次工具调用分别出现在终端记录里。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="code-mode.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="section-2">做一次公平的对照，普通模式也能批量读取</h2>
+<p>把上面的例子缩到只统计 TODO，去掉回声和写入。用 0.8.0 正式程序和本地模拟服务，分别跑三条路径。第一条让模型在<strong>同一次回复里</strong>发出两次 read_file，避免为了突出脚本优势，故意让普通模式多跑一轮。第二条让 execute_code 读完两份文件只返回计数。第三条直接用 grep 的 count 模式。</p>
+<p>每组都只有两次模型请求，第一次发任务和工具定义，第二次带上工具结果。模拟服务检查答案等于 <code>[1, 2]</code>，并统计收到的两份 HTTP 请求正文总字节数。下面是同一台机器、同一工作区的 18 次运行，单位均为字节。</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th style="text-align:right">每份文件</th>
+<th style="text-align:right">直接读取</th>
+<th style="text-align:right">Code Mode</th>
+<th style="text-align:right">grep 计数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">11,322</td>
+<td style="text-align:right">14,203</td>
+<td style="text-align:right">11,069</td>
+</tr>
+<tr>
+<td style="text-align:right">1,024</td>
+<td style="text-align:right">13,242</td>
+<td style="text-align:right">14,203</td>
+<td style="text-align:right">11,069</td>
+</tr>
+<tr>
+<td style="text-align:right">1,504</td>
+<td style="text-align:right">14,202</td>
+<td style="text-align:right">14,203</td>
+<td style="text-align:right">11,069</td>
+</tr>
+<tr>
+<td style="text-align:right">1,505</td>
+<td style="text-align:right">14,204</td>
+<td style="text-align:right">14,203</td>
+<td style="text-align:right">11,069</td>
+</tr>
+<tr>
+<td style="text-align:right">2,048</td>
+<td style="text-align:right">15,290</td>
+<td style="text-align:right">14,203</td>
+<td style="text-align:right">11,069</td>
+</tr>
+<tr>
+<td style="text-align:right">16,384</td>
+<td style="text-align:right">43,962</td>
+<td style="text-align:right">14,203</td>
+<td style="text-align:right">11,069</td>
+</tr>
+</tbody>
+</table></div><h2 id="section-3">只多两个字节，为什么结果翻转了</h2>
+<p>脚本模式的第一份请求有 6,815 字节，普通模式只有 5,339。模型还没读文件，脚本模式就多付了 1,476 字节的说明和工具定义。第二份请求里还会带回脚本。文件很小时，这些固定开销比直接带回两份源码大。</p>
+<p>样本只在文件尾部的注释中追加 ASCII 字符，不改变行数。设每份长度为 n，测得直接读取总量为 <code>11,194 + 2n</code>，脚本模式为 <code>14,203</code>。令两式相等，交点是 1,504.5。于是专门补测了 1,504 和 1,505 两组，前后恰好各差一个字节。</p>
+<p>这个交点<strong>只对这组脚本和输入成立</strong>。多一行就会增加行号和换行转义，日志和工具目录也会改变固定成本。读文件还有默认 200 行及输出长度限制，实验脚本会拒绝被截断的样本。数据没有包含响应、HTTP 头和传输压缩，不能折算成账单或延迟。</p>
+<h2 id="section-4">能用 grep，为什么还要写脚本</h2>
+<p>这六组的每个 TODO 都独占一行，所以 grep 最省。但在同一行放两个 TODO，grep 的 count 统计命中行数，脚本的全局正则统计出现次数。两者会给出 1 和 2。先定义清楚究竟要数什么，再比较开销。如果还要跨文件去重或组合多个工具结果，脚本才开始体现灵活性。</p>
+<p><a href="../tools/measure_calls.py">查看完整实验脚本</a>。把它保存为 measure_calls.py，确保 PATH 中的 mako 为 0.8.0，再运行 <code>python3 measure_calls.py</code>。脚本在临时目录创建文件，只用本地模拟模型，不读取个人项目或真实凭证。</p>
+<h2 id="section-5">同步的 JavaScript 怎样等异步审批</h2>
+<p>QuickJS 在阻塞工作线程里运行。脚本调用宿主函数时，Rust 创建一个只承载本次答复的通道，把工具名、参数和答复端发到异步执行侧，然后等待。界面还能响应，因为等待发生在脚本线程，负责审批的运行时仍能处理事件。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/code_mode.rs#L398-L406"><span>crates/mako-runtime/src/agent/code_mode.rs</span><b>L398–406 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">let</span> <span class="hljs-variable">started</span> = Instant::<span class="hljs-title function_ invoke__">now</span>();
+<span class="hljs-keyword">let</span> (reply, response) = std_mpsc::<span class="hljs-title function_ invoke__">sync_channel</span>(<span class="hljs-number">1</span>);
+<span class="hljs-keyword">let</span> <span class="hljs-variable">result</span> = <span class="hljs-keyword">if</span> sender.<span class="hljs-title function_ invoke__">blocking_send</span>((name, arguments, reply)).<span class="hljs-title function_ invoke__">is_ok</span>() {
+    response.<span class="hljs-title function_ invoke__">recv</span>().<span class="hljs-title function_ invoke__">ok</span>()
+} <span class="hljs-keyword">else</span> {
+    <span class="hljs-literal">None</span>
+};
+host_nanos.<span class="hljs-title function_ invoke__">fetch_add</span>(started.<span class="hljs-title function_ invoke__">elapsed</span>().<span class="hljs-title function_ invoke__">as_nanos</span>() <span class="hljs-keyword">as</span> <span class="hljs-type">u64</span>, Ordering::Relaxed);
+result.<span class="hljs-title function_ invoke__">unwrap_or_else</span>(|| {</code></pre></div>
+<p>这里的 <code>recv</code> 也解释了为什么“批量”没有自动变成“并发”。单个桥接调用要等宿主给出结果才返回。把多条操作放进一段 JavaScript，主要减少的是模型来回决定下一步的次数。需要彼此独立地执行多个任务时，应另看<a href="agent-team.html">团队模式的并发边界</a>。</p>
+<h2 id="section-6">审批等了 45 秒，为什么脚本没有超时</h2>
+<p>运行时记录进入宿主和收到答复之间的耗时，把累计等待从经过的时间中扣掉，再与 30 秒的限制比较。假设墙上时钟走了 48 秒，其中 45 秒在等人，计入这项检查的约为 3 秒。它近似约束脚本自身运行时间，不能等同于操作系统报告的精确 CPU 时间。工具调用总数另有 50 次上限。</p>
+<h2 id="section-7">捕获异常不能抹掉拒绝，也不会撤回已经完成的写入</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/code_mode.rs#L290-L298"><span>crates/mako-runtime/src/agent/code_mode.rs</span><b>L290–298 ↗</b></a><pre tabindex="0"><code>} <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">blocked_by_plan_mode</span>(name) {
+    json!({<span class="hljs-string">&quot;ok&quot;</span>:<span class="hljs-literal">false</span>,<span class="hljs-string">&quot;denied&quot;</span>:<span class="hljs-literal">true</span>,<span class="hljs-string">&quot;error&quot;</span>:<span class="hljs-string">&quot;计划模式只允许只读工具；请先用 present_plan 提交计划，等待用户 /approve。&quot;</span>})
+} <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> !names.<span class="hljs-title function_ invoke__">contains</span>(name) {
+    json!({<span class="hljs-string">&quot;ok&quot;</span>:<span class="hljs-literal">false</span>,<span class="hljs-string">&quot;error&quot;</span>:<span class="hljs-built_in">format!</span>(<span class="hljs-string">&quot;未知或当前不可用的工具：{name}；用 mako.listTools() 查看可用工具&quot;</span>)})
+} <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> *denied &amp;&amp; <span class="hljs-keyword">self</span>.tools.<span class="hljs-title function_ invoke__">required_permission</span>(name).<span class="hljs-title function_ invoke__">is_some</span>() {
+    json!({<span class="hljs-string">&quot;ok&quot;</span>:<span class="hljs-literal">false</span>,<span class="hljs-string">&quot;denied&quot;</span>:<span class="hljs-literal">true</span>,<span class="hljs-string">&quot;error&quot;</span>:<span class="hljs-string">&quot;本脚本中用户已拒绝过操作，后续需要权限的调用一律拒绝；请结束脚本并向用户说明，不要绕过。&quot;</span>})
+} <span class="hljs-keyword">else</span> {
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">call</span> = ToolCall {
+        id: id.<span class="hljs-title function_ invoke__">to_owned</span>(),</code></pre></div>
+<p>同一脚本中出现拒绝后，后续需要权限的操作在宿主侧被拦住。JavaScript 即使 catch 了异常，Rust 持有的拒绝状态仍在。反过来，第一份文件已经写完、第二份被拒绝时，第一份也不会自动还原。要处理多文件变更，可以先集中读取和校验，再开始写入，给部分成功留下可核对的清单。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/code_mode.rs#L412">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked each_write_in_a_script_is_approved_and_a_denial_stops_later_writes</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/code_mode.rs">crates/mako-runtime/src/agent/code_mode.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/code-mode/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -649,10 +747,16 @@ work/qa-venv/bin/python scripts/acceptance_code_mode.py --binary target/release/
 <li>后续可选：脚本内并发调用只读工具；把 Code Mode 写入用户配置；子代理支持；升级 MSRV 后跟进新版 <code>rquickjs</code>。</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="mcp.html"><small>← 上一篇</small>项目带了一份 .mcp.json，打开目录会启动什么</a><a href="context-usage.html"><small>下一篇 →</small>/context 显示 7017，为什么分项加不起来</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="mcp.html"><small>← 上一篇</small>MCP 第一次握手失败，什么时候该换协议，什么时候该停？</a><a href="context-usage.html"><small>下一篇 →</small>/context 的总量是 7,017，五项相加却只有 4,106</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">在文件读完的地方做计算</a><a href="#check">用磁盘上的文件检验审批</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">数据在哪一步离开工作区</a>
+<a href="#section-2">做一次公平的对照，普通模式也能批量读取</a>
+<a href="#section-3">只多两个字节，为什么结果翻转了</a>
+<a href="#section-4">能用 grep，为什么还要写脚本</a>
+<a href="#section-5">同步的 JavaScript 怎样等异步审批</a>
+<a href="#section-6">审批等了 45 秒，为什么脚本没有超时</a>
+<a href="#section-7">捕获异常不能抹掉拒绝，也不会撤回已经完成的写入</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 结论</a>
 <a href="#part-3">2. 背景与问题</a>

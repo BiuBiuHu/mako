@@ -1,25 +1,80 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>两张截图发出去，为什么会话文件只有几 KB · Mako 技术博客</title>
-<meta name="description" content="在图片输入验收里，我们拖入一张带空格文件名的 my shot.png，又从剪贴板粘贴了一张图。输入栏已经列出了两个附件。按下 Enter 后，怎样确认模型拿到的是两张图，而非两个文件名？">
+<title>三张图片，会话文件只有 3,761 字节。恢复时模型还能看见什么？ · Mako 技术博客</title>
+<meta name="description" content="图片验收先拖入 my shot.png，再从剪贴板粘贴一张图。测试服务收到两个图像部分，把它们解码后和原文件逐字节比较。随后模型又通过 view_image 读了第三张图。结束后磁盘上有三份图片，而会话 JSON 只有 3,761 字节。要解释这个结果，需要分别看文件、消息和请求。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/image-input.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 上下文 / Mako v0.8.0</div>
-<h1>两张截图发出去，为什么会话文件只有几 KB</h1>
-<p class="lead">在图片输入验收里，我们拖入一张带空格文件名的 <code>my shot.png</code>，又从剪贴板粘贴了一张图。输入栏已经列出了两个附件。按下 Enter 后，怎样确认模型拿到的是两张图，而非两个文件名？</p>
-<h2 id="how">分别检查请求和磁盘</h2>
-<p>本地测试服务收到一段文本和两个 <code>image_url</code> 部分。把图片数据解码后，逐字节与原文件比对，两张都一致。随后测试还让模型用 <code>view_image</code> 查看另一张图片。整个流程结束时，三张图片保存在 <code>.mako/images</code>，会话文件只有 3,761 字节。</p>
-<figure class="screen"><a href="image-input.png" target="_blank" rel="noopener" title="打开原图"><img src="image-input.png" alt="发送前可以核对两张附件的名称。输入为空时，按 Backspace 可以移除最后一张。" width="958" height="154" ></a><figcaption>发送前可以核对两张附件的名称。输入为空时，按 Backspace 可以移除最后一张。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="image-input.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">恢复会话时，引用还得能找到原图</h2>
-<p>下一次打开会话，Mako 根据引用重新加载图片并构造请求。备份时只抄走会话 JSON，会漏掉图像本身。换成纯文本模型后，验收还检查了两处，输入栏会拒绝添加图片，提供给模型的工具列表里也没有 <code>view_image</code>。</p>
+<h1>三张图片，会话文件只有 3,761 字节。恢复时模型还能看见什么？</h1>
+<p class="lead">图片验收先拖入 my shot.png，再从剪贴板粘贴一张图。测试服务收到两个图像部分，把它们解码后和原文件逐字节比较。随后模型又通过 view_image 读了第三张图。结束后磁盘上有三份图片，而会话 JSON 只有 3,761 字节。要解释这个结果，需要分别看文件、消息和请求。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">一份图片有三种表示</a>
+<a href="#section-2">以内容命名，为什么读回还得验一次</a>
+<a href="#section-3">为什么工具读到的图会变成一条用户消息</a>
+<a href="#section-4">恢复出来的历史与本次发出的请求不同</a></nav>
+<div class="essay"><figure class="screen"><a href="image-input.png" target="_blank" rel="noopener" title="打开原图"><img src="image-input.png" alt="发送前可以核对两张附件的名称。输入为空时，按 Backspace 可以移除最后一张。" width="958" height="154" ></a><figcaption>发送前可以核对两张附件的名称。输入为空时，按 Backspace 可以移除最后一张。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="image-input.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="section-1">一份图片有三种表示</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>所在位置</th>
+<th>保存内容</th>
+<th>要解决的问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>正在运行的进程</td>
+<td>可以共享的图片字节</td>
+<td>多处使用不必反复读盘</td>
+</tr>
+<tr>
+<td>会话和图片目录</td>
+<td>引用、哈希、媒体类型及单独文件</td>
+<td>写检查点时避免反复序列化大块数据</td>
+</tr>
+<tr>
+<td>发给视觉模型的请求</td>
+<td>文本与带数据的 image_url 部分</td>
+<td>接收方不需要访问本机路径</td>
+</tr>
+</tbody>
+</table></div><p>对于 3 MiB 的原图，Base64 编码本身就约 4 MiB。如果把它直接保存在每次完整重写的会话 JSON 里，后续十次保存光这张图就要反复写约 40 MiB。分离存储能减少本地反复写入，却不会免掉模型请求里重新发送图片的成本。</p>
+<h2 id="section-2">以内容命名，为什么读回还得验一次</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/src/image.rs#L151-L160"><span>crates/mako-sdk/src/image.rs</span><b>L151–160 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">let</span> <span class="hljs-variable">data</span> = <span class="hljs-keyword">self</span>.data.<span class="hljs-title function_ invoke__">get</span>().<span class="hljs-title function_ invoke__">context</span>(<span class="hljs-string">&quot;图片数据不在内存中&quot;</span>)?.<span class="hljs-title function_ invoke__">clone</span>();
+std::fs::<span class="hljs-title function_ invoke__">create_dir_all</span>(dir).<span class="hljs-title function_ invoke__">context</span>(<span class="hljs-string">&quot;无法创建图片目录&quot;</span>)?;
+<span class="hljs-keyword">let</span> <span class="hljs-variable">path</span> = dir.<span class="hljs-title function_ invoke__">join</span>(<span class="hljs-built_in">format!</span>(<span class="hljs-string">&quot;{}.{}&quot;</span>, <span class="hljs-keyword">self</span>.sha256, <span class="hljs-title function_ invoke__">extension</span>(&amp;<span class="hljs-keyword">self</span>.media_type)));
+<span class="hljs-keyword">if</span> !path.<span class="hljs-title function_ invoke__">is_file</span>() {
+    <span class="hljs-keyword">let</span> <span class="hljs-keyword">mut </span><span class="hljs-variable">temp</span> = tempfile::NamedTempFile::<span class="hljs-title function_ invoke__">new_in</span>(dir)?;
+    std::io::Write::<span class="hljs-title function_ invoke__">write_all</span>(&amp;<span class="hljs-keyword">mut</span> temp, &amp;data)?;
+    temp.<span class="hljs-title function_ invoke__">persist</span>(&amp;path).<span class="hljs-title function_ invoke__">context</span>(<span class="hljs-string">&quot;无法保存图片&quot;</span>)?;
+}
+<span class="hljs-keyword">self</span>.path = <span class="hljs-title function_ invoke__">Some</span>(path);
+<span class="hljs-title function_ invoke__">Ok</span>(())</code></pre></div>
+<p>两张同名截图可能内容不同，同一张图也可能有多个名字。持久化时用内容摘要和格式扩展名选路径。若路径已经存在就复用，避免为同一份内容再创建一份文件。但文件名本身证明不了里面的字节仍然正确。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/src/image.rs#L168-L177"><span>crates/mako-sdk/src/image.rs</span><b>L168–177 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">let</span> <span class="hljs-variable">path</span> = <span class="hljs-keyword">self</span>.path.<span class="hljs-title function_ invoke__">as_ref</span>().<span class="hljs-title function_ invoke__">context</span>(<span class="hljs-string">&quot;图片数据不可用&quot;</span>)?;
+<span class="hljs-keyword">let</span> <span class="hljs-variable">file</span> = std::fs::File::<span class="hljs-title function_ invoke__">open</span>(path).<span class="hljs-title function_ invoke__">context</span>(<span class="hljs-string">&quot;图片文件不存在&quot;</span>)?;
+<span class="hljs-keyword">let</span> <span class="hljs-keyword">mut </span><span class="hljs-variable">bytes</span> = <span class="hljs-type">Vec</span>::<span class="hljs-title function_ invoke__">new</span>();
+file.<span class="hljs-title function_ invoke__">take</span>(MAX_IMAGE_BYTES <span class="hljs-keyword">as</span> <span class="hljs-type">u64</span> + <span class="hljs-number">1</span>)
+    .<span class="hljs-title function_ invoke__">read_to_end</span>(&amp;<span class="hljs-keyword">mut</span> bytes)?;
+ensure!(bytes.<span class="hljs-title function_ invoke__">len</span>() &lt;= MAX_IMAGE_BYTES, <span class="hljs-string">&quot;图片文件过大&quot;</span>);
+<span class="hljs-keyword">if</span> <span class="hljs-title function_ invoke__">hex</span>(&amp;Sha256::<span class="hljs-title function_ invoke__">digest</span>(&amp;bytes)) != <span class="hljs-keyword">self</span>.sha256 {
+    bail!(<span class="hljs-string">&quot;图片文件内容已变化&quot;</span>);
+}
+<span class="hljs-title function_ invoke__">Ok</span>(<span class="hljs-keyword">self</span>.data.<span class="hljs-title function_ invoke__">get_or_init</span>(|| bytes.<span class="hljs-title function_ invoke__">into</span>()).<span class="hljs-title function_ invoke__">clone</span>())</code></pre></div>
+<p>从磁盘冷读时，只读上限再加一个字节。刚好等于上限的合法文件和超过上限的文件因此可以区分。哈希校验发生在实际读回时。若内存已经有缓存，当前进程可以继续使用已有字节，所以验证“图片被换过能否发现”要先从持久化记录重新加载。</p>
+<h2 id="section-3">为什么工具读到的图会变成一条用户消息</h2>
+<p>Mako 先给这一批工具逐个补齐文本结果，再把 <code>view_image</code> 读到的图片放到后续 user 消息。这既符合图像输入的消息形态，也避免把带图的 user 插进尚未配对完成的工具批次。查看原始会话时，多出来的这条记录可能由工具结果转换而来。</p>
+<h2 id="section-4">恢复出来的历史与本次发出的请求不同</h2>
+<p>单张上限 5 MiB，单条消息最多 8 张，一次请求最多保留最近 20 张图片。假设三轮各附 8 张，记录里有 24 个引用，较早的 4 张会在构造请求时退化为文字占位。缺图和纯文本模型也有占位路径。历史里仍能看到文件名，不能据此推断模型收到了像素。需要复查早期截图时，重新附上并确认模型支持视觉输入。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/src/image.rs#L430">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked persists_by_content_and_detects_changed_files</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-sdk/src/image.rs">crates/mako-sdk/src/image.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/image-input/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -246,10 +301,13 @@
 <li>旧版本 Mako 打开含图片的新会话时，会把 <code>mako_images</code> 当作未知字段原样发给 API，可能被拒绝；请用新版本恢复这类会话。</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="context-compaction.html"><small>← 上一篇</small>一份旧日志占满对话后，Mako 先删掉什么</a><a href="mid-run-steering.html"><small>下一篇 →</small>任务跑到一半，补一句“也看看 README”来得及吗</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="context-compaction.html"><small>← 上一篇</small>压缩对话最难的一刀，为什么不能切在工具结果前</a><a href="mid-run-steering.html"><small>下一篇 →</small>插话刚入队，任务却结束了。这条消息归谁？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">分别检查请求和磁盘</a><a href="#check">恢复会话时，引用还得能找到原图</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">一份图片有三种表示</a>
+<a href="#section-2">以内容命名，为什么读回还得验一次</a>
+<a href="#section-3">为什么工具读到的图会变成一条用户消息</a>
+<a href="#section-4">恢复出来的历史与本次发出的请求不同</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 结论</a>
 <a href="#part-3">2. 背景与问题</a>

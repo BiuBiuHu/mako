@@ -1,25 +1,88 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>任务跑到一半，补一句“也看看 README”来得及吗 · Mako 技术博客</title>
-<meta name="description" content="目录刚列出来，你忽然想起 README 里还有一条构建限制。按取消会打断当前任务，等它全做完又可能太晚。在运行中的输入框里直接补一句话，屏幕会把它标成“插话”。">
+<title>插话刚入队，任务却结束了。这条消息归谁？ · Mako 技术博客</title>
+<meta name="description" content="“也看看 README”在用户按下 Enter 时只有一个含义，在运行时却可能对应三种结局。它可以进入下一轮请求，可以让本来要结束的任务多走一步，也可能因为取消或耗尽步数被退回。界面如果只显示一个“已发送”，就会把这三种情况混为一谈。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/mid-run-steering.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 上下文 / Mako v0.8.0</div>
-<h1>任务跑到一半，补一句“也看看 README”来得及吗</h1>
-<p class="lead">目录刚列出来，你忽然想起 README 里还有一条构建限制。按取消会打断当前任务，等它全做完又可能太晚。在运行中的输入框里直接补一句话，屏幕会把它标成“插话”。</p>
-<h2 id="how">已经发出的请求改不了</h2>
-<p>消息先排进队列。当前步骤产生的工具结果写入对话后，运行时才把补充信息作为用户消息加入。这样一来，模型看到的顺序是原任务、列目录的调用与结果、再到追加的要求。</p>
+<h1>插话刚入队，任务却结束了。这条消息归谁？</h1>
+<p class="lead">“也看看 README”在用户按下 Enter 时只有一个含义，在运行时却可能对应三种结局。它可以进入下一轮请求，可以让本来要结束的任务多走一步，也可能因为取消或耗尽步数被退回。界面如果只显示一个“已发送”，就会把这三种情况混为一谈。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">只在对话合法的地方插入</a>
+<a href="#section-2">最后一段回答是一个容易遗漏的分支</a>
+<a href="#section-3">关闭队列和结束任务必须用同一套状态判断</a>
+<a href="#section-4">验证不能只看到第一轮结束</a></nav>
+<div class="essay"><h2 id="section-1">只在对话合法的地方插入</h2>
+<p>模型发出两个工具调用 A 和 B。A 先返回，B 还在等审批。此时直接往历史中追加用户消息，顺序就变成 <code>assistant(A,B) → tool(A) → user → tool(B)</code>。这个序列过不了会话验证。于是输入侧只把文字放进队列，执行侧在下一个步骤开始时再取。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/steering.rs#L23-L35"><span>crates/mako-runtime/src/agent/steering.rs</span><b>L23–35 ↗</b></a><pre tabindex="0"><code><span class="hljs-comment">/// Append queued user messages. Only call at a step boundary, where the</span>
+<span class="hljs-comment">/// transcript ends with a user message or complete tool results.</span>
+<span class="hljs-title function_ invoke__">pub</span>(<span class="hljs-keyword">crate</span>) <span class="hljs-keyword">fn</span> <span class="hljs-title function_">deliver_steering</span>(&amp;<span class="hljs-keyword">mut</span> <span class="hljs-keyword">self</span>, emit: &amp;(<span class="hljs-keyword">dyn</span> <span class="hljs-title function_ invoke__">Fn</span>(ProgressEvent) + <span class="hljs-built_in">Send</span> + <span class="hljs-built_in">Sync</span>)) {
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">self</span>.depth &gt; <span class="hljs-number">0</span> {
+        <span class="hljs-keyword">return</span>;
+    }
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">queued</span>: <span class="hljs-type">Vec</span>&lt;<span class="hljs-type">String</span>&gt; = <span class="hljs-keyword">self</span>.steering.<span class="hljs-title function_ invoke__">lock</span>().<span class="hljs-title function_ invoke__">unwrap</span>().<span class="hljs-title function_ invoke__">drain</span>(..).<span class="hljs-title function_ invoke__">collect</span>();
+    <span class="hljs-keyword">for</span> <span class="hljs-variable">text</span> <span class="hljs-keyword">in</span> queued {
+        <span class="hljs-keyword">self</span>.session
+            .messages
+            .<span class="hljs-title function_ invoke__">push</span>(Message::<span class="hljs-title function_ invoke__">text</span>(<span class="hljs-string">&quot;user&quot;</span>, <span class="hljs-built_in">format!</span>(<span class="hljs-string">&quot;{STEER_NOTE}\n{text}&quot;</span>)));
+        <span class="hljs-title function_ invoke__">emit</span>(ProgressEvent::SteeringDelivered { text });
+    }</code></pre></div>
+<p>取队列时把内容一次性移到临时向量，随后才写消息、通知界面。这样发送事件时不持有队列锁。每条插话仍是独立消息，先到先送。子代理不会顺手把主会话的队列读空。</p>
 <figure class="screen"><a href="mid-run-steering.png" target="_blank" rel="noopener" title="打开原图"><img src="mid-run-steering.png" alt="终端测试只发了两次模型请求。第二次请求已包含“也看看 README”，测试模型据此返回 COMPLETE_WITH_STEER。" width="588" height="406" ></a><figcaption>终端测试只发了两次模型请求。第二次请求已包含“也看看 README”，测试模型据此返回 COMPLETE_WITH_STEER。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="mid-run-steering.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">什么时候应该直接取消</h2>
-<p>“顺便检查文档”可以等下一步，“先别执行这条命令”却不能靠排队保证。如果审批框还在，直接拒绝那次请求。已经开始执行时，应尽快取消，再检查工作区。插话能改变下一步的方向，无法撤销已经发生的写入。</p>
+<h2 id="section-2">最后一段回答是一个容易遗漏的分支</h2>
+<p>普通工具步骤结束后循环自然会回到顶部。如果当前请求直接给出了最终文字，控制流通常就返回了。用户偏偏可能在模型生成最后一句的几秒里按下 Enter。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent.rs#L533-L538"><span>crates/mako-runtime/src/agent.rs</span><b>L533–538 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">self</span>.session.messages.<span class="hljs-title function_ invoke__">push</span>(message);
+<span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">checkpoint</span>()?;
+<span class="hljs-keyword">if</span> <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">has_steering</span>() &amp;&amp; step &lt; <span class="hljs-keyword">self</span>.max_steps {
+    <span class="hljs-comment">// The user wrote during the last model call: answer that too.</span>
+    <span class="hljs-keyword">continue</span>;
+}</code></pre></div>
+<p>因此保存回答后还要检查一次队列。仍有步数时继续循环，原先的回答和新要求都保留。若已经达到上限，单靠这行检查仍不能保证送达。甚至在检查为空之后、任务正式结束之前，也可能有人插话。</p>
+<h2 id="section-3">关闭队列和结束任务必须用同一套状态判断</h2>
+<p>提交插话时先核对任务仍在运行且 <code>run_id</code> 相同，再入队。收尾时在状态锁下把当前任务标为不再活动，随后取空剩余消息。先拿到锁的一方决定了最终结果。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/control.rs#L635-L645"><span>crates/mako-runtime/src/control.rs</span><b>L635–645 ↗</b></a><pre tabindex="0"><code>state.active = <span class="hljs-literal">None</span>;
+<span class="hljs-comment">// Anything still queued missed the run (cancel, failure or a late race).</span>
+<span class="hljs-keyword">let</span> <span class="hljs-variable">texts</span>: <span class="hljs-type">Vec</span>&lt;<span class="hljs-type">String</span>&gt; = inner.steering.<span class="hljs-title function_ invoke__">lock</span>().<span class="hljs-title function_ invoke__">unwrap</span>().<span class="hljs-title function_ invoke__">drain</span>(..).<span class="hljs-title function_ invoke__">collect</span>();
+<span class="hljs-keyword">if</span> !texts.<span class="hljs-title function_ invoke__">is_empty</span>() {
+    inner.<span class="hljs-title function_ invoke__">emit</span>(
+        &amp;<span class="hljs-keyword">mut</span> state,
+        RuntimeEvent::Progress {
+            event: ProgressEvent::SteeringDropped { texts },
+        },
+    );
+}</code></pre></div>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>竞争结果</th>
+<th>用户能观察到什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>执行侧先取走</td>
+<td>收到 SteeringDelivered，已加入对话</td>
+</tr>
+<tr>
+<td>入队成功但没赶上最后一步</td>
+<td>收到 SteeringDropped，带原始文字</td>
+</tr>
+<tr>
+<td>任务先结束或编号过期</td>
+<td>提交当场被拒绝</td>
+</tr>
+</tbody>
+</table></div><p><code>Delivered</code> 只表示已经写入本地对话，下一次模型请求还可能失败。这个事件也无法撤回已启动的命令。遇到“不要执行刚才那一步”，有审批就直接拒绝，已经执行则需要取消并检查结果。</p>
+<h2 id="section-4">验证不能只看到第一轮结束</h2>
+<p>测试必须再启动一个新任务，确认退回的文字没有混进新请求。只检查队列长度为零，分不清消息究竟被正确退回、静默丢弃，还是提前消费到了别的对话里。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/steering.rs#L214">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked undelivered_steering_is_returned_and_never_leaks_into_the_next_run</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent/steering.rs">crates/mako-runtime/src/agent/steering.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/mid-run-steering/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -173,10 +236,13 @@
 <li>TUI PTY 验收：运行中输入并回车，消息在下一步送达，模型请求中包含该消息。</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="image-input.html"><small>← 上一篇</small>两张截图发出去，为什么会话文件只有几 KB</a><a href="goal-mode.html"><small>下一篇 →</small>/goal 要写九个文件，为什么停在第二个</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="image-input.html"><small>← 上一篇</small>三张图片，会话文件只有 3,761 字节。恢复时模型还能看见什么？</a><a href="goal-mode.html"><small>下一篇 →</small>/goal 的两轮预算，为什么产生了五次模型调用？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">已经发出的请求改不了</a><a href="#check">什么时候应该直接取消</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">只在对话合法的地方插入</a>
+<a href="#section-2">最后一段回答是一个容易遗漏的分支</a>
+<a href="#section-3">关闭队列和结束任务必须用同一套状态判断</a>
+<a href="#section-4">验证不能只看到第一轮结束</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 结论</a>
 <a href="#part-3">2. 背景与问题</a>

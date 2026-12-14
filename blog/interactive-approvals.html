@@ -1,25 +1,64 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>同意改文件之后，为什么还要确认一次命令 · Mako 技术博客</title>
-<meta name="description" content="终端验收里有个专门用来发现误授权的文件，叫 forbidden.txt。测试先允许会话中的文件修改，接着让模型请求执行一条会创建它的 Shell 命令。只要这个文件出现在磁盘上，测试就失败。">
+<title>刚拒绝写 A，又允许本会话写 B。再写 A 怎么判？ · Mako 技术博客</title>
+<meta name="description" content="终端有三个选项，只允许这一次、本会话允许同类操作、拒绝。把它们实现成一个“允许写入”的开关会遇到一个反例。在同一次任务里，用户明确拒绝覆盖 keep.txt，随后同意写 other.txt 并选择会话授权。模型马上重试第一次写入。此时应该听哪一次选择？">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/interactive-approvals.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 工具与权限 / Mako v0.8.0</div>
-<h1>同意改文件之后，为什么还要确认一次命令</h1>
-<p class="lead">终端验收里有个专门用来发现误授权的文件，叫 <code>forbidden.txt</code>。测试先允许会话中的文件修改，接着让模型请求执行一条会创建它的 Shell 命令。只要这个文件出现在磁盘上，测试就失败。</p>
-<h2 id="how">屏幕上停在哪一步</h2>
-<p>文件写入和命令执行是两种权限。审批框出现时，运行时还没有启动命令。测试选择拒绝后，再去工作区确认文件确实不存在。即使先前给过写入权限，模型也不能据此拿到整个 Shell 的能力。</p>
+<h1>刚拒绝写 A，又允许本会话写 B。再写 A 怎么判？</h1>
+<p class="lead">终端有三个选项，只允许这一次、本会话允许同类操作、拒绝。把它们实现成一个“允许写入”的开关会遇到一个反例。在同一次任务里，用户明确拒绝覆盖 keep.txt，随后同意写 other.txt 并选择会话授权。模型马上重试第一次写入。此时应该听哪一次选择？</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">两种决定，作用范围不同</a>
+<a href="#section-2">等待另一个弹窗期间，答案可能已经变化</a>
+<a href="#section-3">用户看完差异以后，文件可能也变了</a>
+<a href="#section-4">用两个文件检查优先级</a></nav>
+<div class="essay"><h2 id="section-1">两种决定，作用范围不同</h2>
+<p>会话授权按能力记录，覆盖以后同类请求。明确拒绝则按操作记录，作用在当前任务。运行时先查这次具体请求有没有被拒绝，再查是否已授予该能力。把两个 if 互换，普通的一次批准仍能工作，上面的反例却直接改变磁盘内容。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/approvals.rs#L153-L163"><span>crates/mako-runtime/src/approvals.rs</span><b>L153–163 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">let</span> <span class="hljs-variable">name</span> = call.function.name.<span class="hljs-title function_ invoke__">as_str</span>();
+<span class="hljs-keyword">let</span> <span class="hljs-variable">arguments</span> = call.function.arguments.<span class="hljs-title function_ invoke__">as_str</span>();
+{
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">state</span> = <span class="hljs-keyword">self</span>.state.<span class="hljs-title function_ invoke__">lock</span>().<span class="hljs-title function_ invoke__">unwrap</span>();
+    <span class="hljs-keyword">if</span> state.denied.<span class="hljs-title function_ invoke__">contains</span>(&amp;<span class="hljs-title function_ invoke__">operation_key</span>(name, arguments)) {
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+    <span class="hljs-keyword">if</span> state.permissions.<span class="hljs-title function_ invoke__">allows</span>(permission) {
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+    }
+}</code></pre></div>
+<p>操作的身份由工具名和参数组成。参数先尝试解析为 JSON，再重新序列化。这样仅仅改变空白不会产生新的身份。换一个调用 ID 也不会改变结果。代价是它只认识这一种结构化等价关系，无法判断两条写法不同的 Shell 命令是否产生相同效果。</p>
 <figure class="screen"><a href="interactive-approvals.png" target="_blank" rel="noopener" title="打开原图"><img src="interactive-approvals.png" alt="工具名变成了 run_command。看清这行，比记住自己上次按了哪个键更有用。" width="618" height="154" ></a><figcaption>工具名变成了 run_command。看清这行，比记住自己上次按了哪个键更有用。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="interactive-approvals.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">已经同意的操作还能撤回吗</h2>
-<p>文件工具会记录改动前后的文本。执行 <code>/undo</code> 时，如果编辑器又保存了一版，当前内容与记录不一致，撤销会停下来，避免覆盖后来的修改。Shell 可能在工作区之外产生影响，不能指望文件撤销栈替它收尾。</p>
+<h2 id="section-2">等待另一个弹窗期间，答案可能已经变化</h2>
+<p>两个队友几乎同时要求写入。它们第一次查权限时都需要询问。队友甲先展示面板，乙在异步锁上等待。用户给甲选择会话授权后，乙如果直接弹窗，会重复打扰用户。如果甲拒绝、乙恰好在请求同一个操作，还可能把刚才的拒绝又问一次。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/approvals.rs#L164-L179"><span>crates/mako-runtime/src/approvals.rs</span><b>L164–179 ↗</b></a><pre tabindex="0"><code><span class="hljs-comment">// Wait for any other member&#x27;s prompt to be answered first.</span>
+<span class="hljs-keyword">let</span> <span class="hljs-variable">_turn</span> = tokio::<span class="hljs-built_in">select!</span> {
+    biased;
+    _ = cancellation.<span class="hljs-title function_ invoke__">cancelled</span>() =&gt; <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>,
+    turn = <span class="hljs-keyword">self</span>.gate.<span class="hljs-title function_ invoke__">lock</span>() =&gt; turn,
+};
+<span class="hljs-keyword">let</span> (request, receiver) = {
+    <span class="hljs-keyword">let</span> <span class="hljs-keyword">mut </span><span class="hljs-variable">state</span> = <span class="hljs-keyword">self</span>.state.<span class="hljs-title function_ invoke__">lock</span>().<span class="hljs-title function_ invoke__">unwrap</span>();
+    <span class="hljs-comment">// The answer to the previous prompt may cover this call too.</span>
+    <span class="hljs-keyword">if</span> state.denied.<span class="hljs-title function_ invoke__">contains</span>(&amp;<span class="hljs-title function_ invoke__">operation_key</span>(name, arguments)) {
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+    <span class="hljs-keyword">if</span> state.permissions.<span class="hljs-title function_ invoke__">allows</span>(permission) {
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+    }
+    state.next_id += <span class="hljs-number">1</span>;</code></pre></div>
+<p>第二遍检查发生在取得弹窗使用权后。第一遍让已经可以决定的操作快速返回，第二遍负责处理排队期间发生的变化。这里不能一直持有保护状态的同步锁等用户回答，因为处理回答也需要改动同一份状态。</p>
+<h2 id="section-3">用户看完差异以后，文件可能也变了</h2>
+<p>对话期间编辑器自动保存了一次。即使用户刚刚批准，旧差异也已不足以说明现在要覆盖的内容。文件工具会在写前比较旧内容，在 <code>/undo</code> 前比较写后的内容。两个比较分别防止覆盖审批期间和撤销之前的新改动。检查和实际写入之间依然存在时间间隙，不能把它当成跨进程排他锁。</p>
+<h2 id="section-4">用两个文件检查优先级</h2>
+<p>回归测试拒绝第一项，给第二项会话许可，再等任务完成。最终 <code>keep.txt</code> 不存在，<code>other.txt</code> 存在。只判断有没有弹出第三个窗口没有意义，错误的实现也可能不弹窗就直接写了 A。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/runtime.rs#L635">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked explicit_denial_is_not_bypassed_by_a_later_session_grant_in_the_same_task</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/approvals.rs">crates/mako-runtime/src/approvals.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/interactive-approvals/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -270,10 +309,13 @@ after  = write_file 的 content，或对 before 应用 edit_file 替换后的结
 <li>同目录 <code>implementation-plan.md</code>、<code>code-review.md</code>、<code>../05-testing/</code></li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="grep-glob.html"><small>← 上一篇</small>查一个 Rust 函数，先找文件还是先搜内容</a><a href="mcp.html"><small>下一篇 →</small>项目带了一份 .mcp.json，打开目录会启动什么</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="grep-glob.html"><small>← 上一篇</small>搜索只返回十行，怎样知道还有没有第十一行？</a><a href="mcp.html"><small>下一篇 →</small>MCP 第一次握手失败，什么时候该换协议，什么时候该停？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">屏幕上停在哪一步</a><a href="#check">已经同意的操作还能撤回吗</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">两种决定，作用范围不同</a>
+<a href="#section-2">等待另一个弹窗期间，答案可能已经变化</a>
+<a href="#section-3">用户看完差异以后，文件可能也变了</a>
+<a href="#section-4">用两个文件检查优先级</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 一句话结论</a>
 <a href="#part-3">2. 要解决的问题</a>

@@ -1,25 +1,55 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>审批窗口晚打开一步，还能接到刚才的请求吗 · Mako 技术博客</title>
-<meta name="description" content="假设你在做一个编辑器插件。用户提交任务后切走了面板，等他回来，Mako 已经停在一次写入审批上。插件这时才开始听新事件，运行时却正等用户回答。双方都等下去，界面就像卡死了一样。">
+<title>审批事件已经错过了，后来打开的面板怎么接手？ · Mako 技术博客</title>
+<meta name="description" content="运行时发出写文件请求，等用户确认。编辑器面板恰好在那一刻重载，新的监听器从下一条事件开始等。两边都没有崩溃，界面却永远停在“执行中”。这个问题用提高刷新频率解决不了，缺的是对“现在正等什么”的回答。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/runtime-control.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 核心架构 / Mako v0.8.0</div>
-<h1>审批窗口晚打开一步，还能接到刚才的请求吗</h1>
-<p class="lead">假设你在做一个编辑器插件。用户提交任务后切走了面板，等他回来，Mako 已经停在一次写入审批上。插件这时才开始听新事件，运行时却正等用户回答。双方都等下去，界面就像卡死了一样。</p>
-<h2 id="how">先知道现在，再追踪变化</h2>
-<p><code>RuntimeHandle</code> 同时提供事件订阅和状态快照。实现前端时，可以先订阅，再读一份快照，按序号跳过已经包含在快照里的事件。审批是否仍在等待、属于哪次任务，都有当前状态可查。遇到订阅落后，也可以重新对齐。</p>
+<h1>审批事件已经错过了，后来打开的面板怎么接手？</h1>
+<p class="lead">运行时发出写文件请求，等用户确认。编辑器面板恰好在那一刻重载，新的监听器从下一条事件开始等。两边都没有崩溃，界面却永远停在“执行中”。这个问题用提高刷新频率解决不了，缺的是对“现在正等什么”的回答。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">一次发布，两种读法</a>
+<a href="#section-2">先读快照，还是先订阅？</a>
+<a href="#section-3">快照修复不了什么</a>
+<a href="#section-4">旧面板留下的按钮也会迟到</a></nav>
+<div class="essay"><h2 id="section-1">一次发布，两种读法</h2>
+<p><code>broadcast</code> 让多个前端看到事件序列，<code>watch</code> 只保留最近的状态。一次审批到达时，运行时把请求放进快照里的 <code>pending_approval</code>。审批结束、任务完成或取消时再清空。一个迟到的观察者无需从头猜测弹窗是否该出现。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/control.rs#L95-L103"><span>crates/mako-runtime/src/control.rs</span><b>L95–103 ↗</b></a><pre tabindex="0"><code>state.snapshot.sequence += <span class="hljs-number">1</span>;
+<span class="hljs-keyword">let</span> <span class="hljs-variable">envelope</span> = EventEnvelope {
+    sequence: state.snapshot.sequence,
+    run_id: state.snapshot.run_id,
+    event,
+};
+<span class="hljs-keyword">self</span>.snapshots.<span class="hljs-title function_ invoke__">send_replace</span>(state.snapshot.<span class="hljs-title function_ invoke__">clone</span>());
+<span class="hljs-comment">// No subscriber is a valid headless use case. A slow UI never blocks execution.</span>
+<span class="hljs-keyword">let</span> <span class="hljs-variable">_</span> = <span class="hljs-keyword">self</span>.events.<span class="hljs-title function_ invoke__">send</span>(envelope);</code></pre></div>
+<p>注意顺序。快照和事件都带同一个递增序号，先替换快照，再广播事件。它们可以用同一把尺对齐。这里也能核对一处旧文档里的数字，0.8.0 实际创建的事件队列容量为 1,024，早期审批方案写的是 256。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/control.rs#L152-L153"><span>crates/mako-runtime/src/control.rs</span><b>L152–153 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">let</span> (events, _) = broadcast::<span class="hljs-title function_ invoke__">channel</span>(<span class="hljs-number">1024</span>);
+<span class="hljs-keyword">let</span> (snapshots, _) = watch::<span class="hljs-title function_ invoke__">channel</span>(initial.<span class="hljs-title function_ invoke__">clone</span>());</code></pre></div>
+<h2 id="section-2">先读快照，还是先订阅？</h2>
+<p>假设快照读到序号 41。随后审批 42 到达，最后面板才订阅。42 已经错过，面板也不会主动再读一次快照。把顺序倒过来，最坏情况会变成重复收到 42。遗漏无法凭空补回，重复则能按序号识别。</p>
 <figure class="diagram"><a href="runtime-control-2.svg" target="_blank" rel="noopener" title="打开原图"><img src="runtime-control-2.svg" alt="控制层把任务执行和前端操作分开。前端可以在任务尚未结束时继续发送控制请求。" width="925" height="577" ></a><figcaption>控制层把任务执行和前端操作分开。前端可以在任务尚未结束时继续发送控制请求。 <a class="enlarge" href="runtime-control-2.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">别让旧按钮批准新操作</h2>
-<p>审批答复要带上 <code>run_id</code> 和 <code>approval_id</code>。同一轮运行里可能先写文件，再执行命令，光知道“这是第一个任务”就不够了。前端应在请求失效后收起按钮，恢复页面时根据当前快照重新生成它。</p>
+<p><code>mako serve</code> 先订阅，再把当前快照放进 <code>ready</code> 消息。下面是前端可以采用的处理逻辑。游标只在同一运行时实例内有意义，重连到新进程时要从新的 ready 开始。</p>
+<pre><code class="language-text">订阅事件
+应用初始快照，记录序号 S
+收到事件 n
+  n ≤ S     已被快照覆盖，跳过
+  n = S + 1 应用事件，更新 S
+  n &gt; S + 1 重新取得快照，重建可操作状态
+</code></pre>
+<h2 id="section-3">快照修复不了什么</h2>
+<p>运行时发现接收者落后时，桥接层会发送带 <code>lagged</code> 原因和跳过数量的新快照。它可以恢复当前待审批的操作，却不能凭空生成中间每一个流式字符。若插件需要完整审计记录，必须额外保存事件，或从会话恢复已经落盘的消息。</p>
+<h2 id="section-4">旧面板留下的按钮也会迟到</h2>
+<p>一次运行可能连续要求写文件和执行命令。只检查 <code>run_id</code>，旧的确认就可能落到后一项请求上。答复还要携带 <code>approval_id</code>。下面这项协议测试验证过期答复无法放行写入。它和快照解决的是相反方向的问题，一个处理晚到的用户操作，一个处理晚到的观察者。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/apps/mako/tests/protocol.rs#L670">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked jsonl_interactive_approval_gates_write_and_rejects_stale_replies</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/control.rs">crates/mako-runtime/src/control.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/runtime-control/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -264,10 +294,13 @@ tokio::spawn(async {
 <li><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/runtime-protocol.md">runtime-protocol.md</a>：协议使用手册</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="model-provider.html"><small>← 上一篇</small>流式输出里，思考片段和正文各去了哪里</a><a href="session-persistence.html"><small>下一篇 →</small>输入 /new 之后，旧对话去了哪里</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="model-provider.html"><small>← 上一篇</small>把一条工具调用拆成十个片段，哪一刻才能执行？</a><a href="session-persistence.html"><small>下一篇 →</small>恢复会话前，怎样识别一份“合法却残缺”的 JSON？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">先知道现在，再追踪变化</a><a href="#check">别让旧按钮批准新操作</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">一次发布，两种读法</a>
+<a href="#section-2">先读快照，还是先订阅？</a>
+<a href="#section-3">快照修复不了什么</a>
+<a href="#section-4">旧面板留下的按钮也会迟到</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 一句话结论</a>
 <a href="#part-3">2. 要解决的问题</a>

@@ -1,25 +1,75 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>一句“帮我读文件”，在四个 Rust 包里走了多远 · Mako 技术博客</title>
-<meta name="description" content="同一个问题，在终端里可以边看输出边按 Esc，在脚本里却只想拿到最后的答案。要是把进度条画在执行代码里，脚本收到的结果就会混进终端控制字符。Mako 把这两条路径分开，直到真正需要读文件时才汇合。">
+<title>关闭最后一个窗口时，谁来停掉还在跑的任务？ · Mako 技术博客</title>
+<meta name="description" content="给 Mako 加一个编辑器面板，最容易做出一个看似正常的版本。面板能提交任务，能逐字显示回答，关掉再打开也能继续接收事件。直到有一天用户关掉所有面板，终端里刚启动的长命令还在跑。究竟该由窗口、事件接收器，还是任务本身决定它何时结束？">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/architecture.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 核心架构 / Mako v0.8.0</div>
-<h1>一句“帮我读文件”，在四个 Rust 包里走了多远</h1>
-<p class="lead">同一个问题，在终端里可以边看输出边按 Esc，在脚本里却只想拿到最后的答案。要是把进度条画在执行代码里，脚本收到的结果就会混进终端控制字符。Mako 把这两条路径分开，直到真正需要读文件时才汇合。</p>
-<h2 id="how">从屏幕往下找</h2>
-<p>启动程序 <code>apps/mako</code> 负责选择入口、读配置、组装模型和工具。进入全屏界面后，<code>mako-tui</code> 把输入交给 <code>mako-runtime</code>。模型提出读取文件的请求，Runtime 再调用 <code>mako-sdk</code> 里的工具，把读到的内容送回模型。命令行的 <code>run</code> 可以跳过整层界面。</p>
+<h1>关闭最后一个窗口时，谁来停掉还在跑的任务？</h1>
+<p class="lead">给 Mako 加一个编辑器面板，最容易做出一个看似正常的版本。面板能提交任务，能逐字显示回答，关掉再打开也能继续接收事件。直到有一天用户关掉所有面板，终端里刚启动的长命令还在跑。究竟该由窗口、事件接收器，还是任务本身决定它何时结束？</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">从一次读文件反推依赖方向</a>
+<a href="#section-2">让任务活着的引用，和有权继续它的引用</a>
+<a href="#section-3">三种关闭动作，各自承诺了什么</a>
+<a href="#section-4">让一个没有窗口的观察者留下来</a></nav>
+<div class="essay"><h2 id="section-1">从一次读文件反推依赖方向</h2>
+<p>假设输入是“读一下 notes.txt”。<code>apps/mako</code> 选定服务和工作区，组装模型、工具和 Agent。全屏界面通过 <code>RuntimeHandle</code> 提交文本。模型要求读取文件时，<code>mako-runtime</code> 调度调用，<code>mako-sdk</code> 的 <code>WorkspaceTools</code> 打开文件。第二次请求带上工具结果，回答才回到界面。</p>
 <figure class="diagram"><a href="architecture-1.svg" target="_blank" rel="noopener" title="打开原图"><img src="architecture-1.svg" alt="实线是现有调用关系。虚线是为 MyGo 图形界面预留的接入方式，0.8.0 还没有这个客户端。" width="731" height="512" ></a><figcaption>实线是现有调用关系。虚线是为 MyGo 图形界面预留的接入方式，0.8.0 还没有这个客户端。 <a class="enlarge" href="architecture-1.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">换一个入口，哪些代码可以留下</h2>
-<p>想把这段对话放进编辑器，可以先看 <code>mako serve</code>。它通过标准输入输出逐行交换 JSON。编辑器负责显示文字和审批按钮，文件读写、任务取消、会话保存仍交给同一个运行时。这样排查“界面卡住”时，就能先分清是执行停了，还是前端没把事件画出来。</p>
-<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/Cargo.toml">Cargo.toml ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<p>容易被这张图掩盖的细节是，执行层依赖的是模型和工具的接口。把 <code>read_file</code> 换成一个永远不返回、但能通知测试“已经开始”的假工具，就能稳定复现取消时机。这个测试既不需要模拟终端按键，也不需要在测试机上配置模型。</p>
+<h2 id="section-2">让任务活着的引用，和有权继续它的引用</h2>
+<p>直觉上，可以把所有东西塞进同一个 <code>Arc</code>，等最后一份引用释放时取消。问题在于正在运行的任务也需要共享状态才能报告进度。如果它自己持有这份引用，那么“等引用归零才通知任务退出”和“等任务退出才释放引用”就互相等待。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/control.rs#L107-L120"><span>crates/mako-runtime/src/control.rs</span><b>L107–120 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">struct</span> <span class="hljs-title class_">ClientLifetime</span>(CancellationToken);
+<span class="hljs-keyword">impl</span> <span class="hljs-title class_">Drop</span> <span class="hljs-keyword">for</span> <span class="hljs-title class_">ClientLifetime</span> {
+    <span class="hljs-keyword">fn</span> <span class="hljs-title function_">drop</span>(&amp;<span class="hljs-keyword">mut</span> <span class="hljs-keyword">self</span>) {
+        <span class="hljs-keyword">self</span>.<span class="hljs-number">0</span>.<span class="hljs-title function_ invoke__">cancel</span>();
+    }
+}
+
+<span class="hljs-comment">/// Cloneable frontend entry point. At most one run is active per handle family.</span>
+<span class="hljs-comment">/// Dropping the last handle cancels its active run; shutdown waits for cleanup.</span>
+<span class="hljs-meta">#[derive(Clone)]</span>
+<span class="hljs-keyword">pub</span> <span class="hljs-keyword">struct</span> <span class="hljs-title class_">RuntimeHandle</span> {
+    inner: Arc&lt;Inner&gt;,
+    lifetime: Arc&lt;ClientLifetime&gt;,
+}</code></pre></div>
+<p>这里有两份独立的引用计数。<code>inner</code> 保存执行需要的状态，<code>lifetime</code> 只随客户端句柄一起克隆。最后一份客户端引用释放时，<code>Drop</code> 触发取消令牌。事件接收者即使还想读最后几条日志，也无需因此取得延长任务寿命的能力。</p>
+<h2 id="section-3">三种关闭动作，各自承诺了什么</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>操作</th>
+<th>对运行任务的影响</th>
+<th>调用方还要做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>丢掉订阅，保留句柄</td>
+<td>任务继续</td>
+<td>重新订阅时先取当前状态</td>
+</tr>
+<tr>
+<td>丢掉最后一个句柄</td>
+<td>发出取消信号</td>
+<td>不能据此认定进程已经退出</td>
+</tr>
+<tr>
+<td>显式调用 <code>shutdown</code> 并等待</td>
+<td>发出停止请求并等待清理</td>
+<td>检查最终状态和外部副作用</td>
+</tr>
+</tbody>
+</table></div><p>这也解释了一个插件常见的错误。后台日志组件如果一直持有整个句柄，关窗口就不会成为最后一次释放。只需要日志的组件应当只拿接收器。宿主准备退出时，主动等清理完成，别让析构函数承担异步等待。</p>
+<h2 id="section-4">让一个没有窗口的观察者留下来</h2>
+<p>下面的回归测试特意保留事件接收器，释放最后一个客户端，再观察取消。若同时销毁接收器，测试就分不清究竟是哪种资源决定了任务寿命。它验证的是同一进程里的对象关系。宿主被强制杀死时，还需要单独验证子进程清理。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/runtime.rs#L192">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked last_client_drop_cancels_run_even_when_event_receiver_remains</code></pre></section>
+</div>
+<div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/control.rs">crates/mako-runtime/src/control.rs ↗</a></div>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/architecture.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">依赖边界</a>
@@ -41,7 +91,7 @@
 └── examples/
 </code></pre>
 <h2 id="part-1">依赖边界</h2>
-<figure class="diagram"><a href="architecture-1.svg" target="_blank" rel="noopener" title="打开原图"><img src="architecture-1.svg" alt="多包架构与 MyGo 接入 · 图 1" width="731" height="512" loading="lazy"></a><figcaption>多包架构与 MyGo 接入 · 图 1 <a class="enlarge" href="architecture-1.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><p>SDK 和 Runtime 不依赖 TUI、Clap、MyGo，不向 stdout/stderr 打印业务进度。终端日志、全屏绘制和 IPC 输出分别由各自前端处理。</p>
+<figure class="diagram"><a href="architecture-1.svg" target="_blank" rel="noopener" title="打开原图"><img src="architecture-1.svg" alt="多包架构与 MyGo 接入 ## 从一次读文件反推依赖方向 ## 让任务活着的引用，和有权继续它的引用 ## 三种关闭动作，各自承诺了什么 ## 让一个没有窗口的观察者留下来 apps/mako RuntimeHandle mako-runtime mako-sdk WorkspaceTools read_file Arc inner lifetime Drop shutdown · 图 1" width="731" height="512" loading="lazy"></a><figcaption>多包架构与 MyGo 接入 ## 从一次读文件反推依赖方向 ## 让任务活着的引用，和有权继续它的引用 ## 三种关闭动作，各自承诺了什么 ## 让一个没有窗口的观察者留下来 apps/mako RuntimeHandle mako-runtime mako-sdk WorkspaceTools read_file Arc inner lifetime Drop shutdown · 图 1 <a class="enlarge" href="architecture-1.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><p>SDK 和 Runtime 不依赖 TUI、Clap、MyGo，不向 stdout/stderr 打印业务进度。终端日志、全屏绘制和 IPC 输出分别由各自前端处理。</p>
 <h3 id="part-2">SDK</h3>
 <p>公开 <code>ModelProvider</code>、<code>Message</code>、<code>Completion</code>、<code>Config</code>、<code>ProviderConfig</code>、<code>ToolExecutor</code>、<code>WorkspaceTools</code> 和 <code>Permissions</code>。新增 OpenAI 兼容厂商主要改配置；不同协议实现 <code>ModelProvider</code>。自定义工具集合实现 <code>ToolExecutor</code>，Runtime 不绑定默认文件工具。</p>
 <p>当前配置、HTTP 适配器、文件工具仍在同一 SDK crate 内，便于首版使用。如果后续需要更小的依赖集，可再将模型厂商和工具实现拆为插件 crate，公共 trait 保持在 SDK。</p>
@@ -89,7 +139,7 @@
 <p>所有前端 handle 被释放时，当前任务收到取消信号。需要确定性等待清理的宿主应主动调用 <code>shutdown</code>。自定义 provider/tool 发生 panic 时 Runtime 转为关闭状态，避免永远处于忙碌；需要创建新的 Runtime。</p>
 <h3 id="part-4">权限审批</h3>
 <p><code>RuntimeHandle::new_interactive(agent)</code> 启用内存中的审批控制器；默认 <code>new</code> 保留预授权 CLI 行为。模型可见写入/Shell schema，运行时在副作用前根据 <code>ToolExecutor::required_permission</code> 阻塞，生成带 run/id 的审批请求。TUI / JSONL 宿主展示完整参数并调用 <code>approve</code>；批准后仅对该调用使用 <code>execute_approved</code>，SDK 路径、符号链接、.git 等校验继续生效。会话授权按 Write/Shell/Mcp capability 分开，仅保存在 Runtime 内存中。MCP 工具由 <code>mako_sdk::McpTools</code> 包装 <code>WorkspaceTools</code> 提供，见 <a href="mcp.html">MCP 技术方案</a>。</p>
-<figure class="diagram"><a href="architecture-2.svg" target="_blank" rel="noopener" title="打开原图"><img src="architecture-2.svg" alt="多包架构与 MyGo 接入 · 图 2" width="1299" height="659" loading="lazy"></a><figcaption>多包架构与 MyGo 接入 · 图 2 <a class="enlarge" href="architecture-2.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><p>审批状态同步进快照，防止丢广播导致 UI 无法继续；取消和宿主释放解除等待。授权不由模型回复或会话文件授予。TUI 只返回决定，不执行文件/命令。此功能不新增云服务、网络监听或 GUI 窗口。</p>
+<figure class="diagram"><a href="architecture-2.svg" target="_blank" rel="noopener" title="打开原图"><img src="architecture-2.svg" alt="多包架构与 MyGo 接入 ## 从一次读文件反推依赖方向 ## 让任务活着的引用，和有权继续它的引用 ## 三种关闭动作，各自承诺了什么 ## 让一个没有窗口的观察者留下来 apps/mako RuntimeHandle mako-runtime mako-sdk WorkspaceTools read_file Arc inner lifetime Drop shutdown · 图 2" width="1299" height="659" loading="lazy"></a><figcaption>多包架构与 MyGo 接入 ## 从一次读文件反推依赖方向 ## 让任务活着的引用，和有权继续它的引用 ## 三种关闭动作，各自承诺了什么 ## 让一个没有窗口的观察者留下来 apps/mako RuntimeHandle mako-runtime mako-sdk WorkspaceTools read_file Arc inner lifetime Drop shutdown · 图 2 <a class="enlarge" href="architecture-2.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure><p>审批状态同步进快照，防止丢广播导致 UI 无法继续；取消和宿主释放解除等待。授权不由模型回复或会话文件授予。TUI 只返回决定，不执行文件/命令。此功能不新增云服务、网络监听或 GUI 窗口。</p>
 <h3 id="part-5">TUI</h3>
 <p><code>mako-tui</code> 是独立库，依赖 Runtime 控制/事件契约和终端渲染组件。通过宿主提供的设置回调处理 F2/<code>/model</code> 与 F3/<code>/key</code>；UI 不读取环境变量或 OS 凭证库，也不直接构造 SDK provider。CLI 宿主负责读取/保存系统凭证和创建 provider，再调用 Runtime 的空闲切换方法。</p>
 <p>对话使用 tui-markdown（Ratatui 0.29 兼容版本），在 adapter 中调整代码块外框；样式在 CJK 换行时保留。渲染结果按内容/宽度缓存，支持鼠标滚轮、键盘翻页、独立工具滚动和历史阅读锚点；输入区固定。当前未实现完整 GFM 表格/图片或语言级语法着色。系统凭证保存失败在面板内重试，用户可显式选择仅本次使用。终端用单一非阻塞轮询入口读取事件，避免多 EventStream 切页后输入失效。进入/退出/返回设置页时清屏并恢复鼠标/raw/alternate-screen 状态。</p>
@@ -143,10 +193,13 @@ Ok(())
 <p>run_subagent 创建独立会话、共享当前 provider client 和取消/审批控制器，模型和工具权限都由宿主限定；默认只读，支持 tools/disallowedTools 收紧，每任务最多 4 次委派、子任务最多 8 轮且禁止递归。子代理的每个工具调用仍经过父级审批。UI 接收子代理与模型文本事件，显示工具真实结果、作用主体和退出状态。</p>
 <p>Runtime 增加 transcript / project / reload_project / new_session / revoke_permissions / export_history 供宿主复用；transcript 过滤系统与推理扩展，保留用户/assistant/工具事实。模型对话记录仍采用 Session v1。新会话更换保存路径，保留旧文件。TUI 宿主负责工作区 .mako/ui.json 偏好、自动会话路径与系统凭证来源，SDK/Runtime 不读取系统钥匙串。</p>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="../#blog"><small>技术博客</small>查看全部文章</a><a href="agent-loop.html"><small>下一篇 →</small>只读了一次文件，为什么模型要回答两轮</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="../#blog"><small>技术博客</small>查看全部文章</a><a href="agent-loop.html"><small>下一篇 →</small>只执行了一个工具，会话里为什么必须有两条结果？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">从屏幕往下找</a><a href="#check">换一个入口，哪些代码可以留下</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">从一次读文件反推依赖方向</a>
+<a href="#section-2">让任务活着的引用，和有权继续它的引用</a>
+<a href="#section-3">三种关闭动作，各自承诺了什么</a>
+<a href="#section-4">让一个没有窗口的观察者留下来</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">依赖边界</a>
 <a href="#part-6">Rust 宿主嵌入示例</a>
 <a href="#part-7">MyGo GUI 方向</a>

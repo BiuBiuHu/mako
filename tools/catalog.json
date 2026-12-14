@@ -1,0 +1,177 @@
+[
+  {
+    "id": "architecture",
+    "topic": "核心架构",
+    "src": "crates/mako-runtime/src/control.rs",
+    "img": "architecture-1.svg",
+    "caption": "实线是现有调用关系。虚线是为 MyGo 图形界面预留的接入方式，0.8.0 还没有这个客户端。"
+  },
+  {
+    "id": "agent-loop",
+    "topic": "核心架构",
+    "src": "crates/mako-runtime/src/agent.rs",
+    "img": "agent-loop.png",
+    "caption": "两个思考块之间只有一次 read_file。下方的 NOTE_BODY 来自测试文件。"
+  },
+  {
+    "id": "model-provider",
+    "topic": "核心架构",
+    "src": "crates/mako-sdk/src/provider/streaming.rs",
+    "img": "model-provider-2.svg",
+    "caption": "顺着两条箭头看，同一段模型输出分别用于绘制界面和构造后续请求。"
+  },
+  {
+    "id": "runtime-control",
+    "topic": "核心架构",
+    "src": "crates/mako-runtime/src/control.rs",
+    "img": "runtime-control-2.svg",
+    "caption": "控制层把任务执行和前端操作分开。前端可以在任务尚未结束时继续发送控制请求。"
+  },
+  {
+    "id": "session-persistence",
+    "topic": "核心架构",
+    "src": "crates/mako-runtime/src/session.rs",
+    "img": "session-persistence.png",
+    "caption": "新会话在对话区显示一行提示。验收随后直接输入 next-draft，中间没有按 Esc。"
+  },
+  {
+    "id": "workspace-tools",
+    "topic": "工具与权限",
+    "src": "crates/mako-sdk/src/tools.rs",
+    "img": "workspace-tools-1.svg",
+    "caption": "Shell 的退出状态和输出管道的结束分开等待。命令正常退出时，后台进程有两秒时间释放管道。"
+  },
+  {
+    "id": "grep-glob",
+    "topic": "工具与权限",
+    "src": "crates/mako-sdk/src/tools/finder.rs",
+    "img": "grep-glob.png",
+    "caption": "另一项计划模式测试里，模型先列 Rust 文件，再用正则找以 _marker 结尾的函数。"
+  },
+  {
+    "id": "interactive-approvals",
+    "topic": "工具与权限",
+    "src": "crates/mako-runtime/src/approvals.rs",
+    "img": "interactive-approvals.png",
+    "caption": "工具名变成了 run_command。看清这行，比记住自己上次按了哪个键更有用。"
+  },
+  {
+    "id": "mcp",
+    "topic": "工具与权限",
+    "src": "crates/mako-sdk/src/mcp/mod.rs",
+    "img": "mcp.png",
+    "caption": "模型申请的是项目服务的 mcp__proj__echo。工具名里可以直接读出请求将发给谁。"
+  },
+  {
+    "id": "code-mode",
+    "topic": "工具与权限",
+    "src": "crates/mako-runtime/src/agent/code_mode.rs",
+    "img": "code-mode.png",
+    "caption": "同一段脚本的四次工具调用分别出现在终端记录里。"
+  },
+  {
+    "id": "context-usage",
+    "topic": "上下文",
+    "src": "crates/mako-runtime/src/agent/usage.rs",
+    "img": "context-usage.png",
+    "caption": "模拟服务给出 7,000。下面的分项独立估算，最大的一条工具结果是读取 big.txt，约占 2,006 token。"
+  },
+  {
+    "id": "context-compaction",
+    "topic": "上下文",
+    "src": "crates/mako-runtime/src/agent/compaction.rs",
+    "img": "context-compaction.svg",
+    "caption": "自动压缩会在裁剪后重新估算。只有仍达到阈值时，才尝试让模型总结较早的对话。"
+  },
+  {
+    "id": "image-input",
+    "topic": "上下文",
+    "src": "crates/mako-sdk/src/image.rs",
+    "img": "image-input.png",
+    "caption": "发送前可以核对两张附件的名称。输入为空时，按 Backspace 可以移除最后一张。"
+  },
+  {
+    "id": "mid-run-steering",
+    "topic": "上下文",
+    "src": "crates/mako-runtime/src/agent/steering.rs",
+    "img": "mid-run-steering.png",
+    "caption": "终端测试只发了两次模型请求。第二次请求已包含“也看看 README”，测试模型据此返回 COMPLETE_WITH_STEER。"
+  },
+  {
+    "id": "goal-mode",
+    "topic": "任务协作",
+    "src": "crates/mako-runtime/src/agent/goal.rs",
+    "img": "goal-mode.png",
+    "caption": "“自动继续第 2/2 轮”是目标预算。回答标题里的“5 轮”统计的是模型交互，两者计算的单位不同。"
+  },
+  {
+    "id": "agent-team",
+    "topic": "任务协作",
+    "src": "crates/mako-runtime/src/agent/team.rs",
+    "img": "agent-team.png",
+    "caption": "`/team status` 显示两项任务都已完成，backend 和 frontend 已回到空闲状态。"
+  },
+  {
+    "id": "todos-plan-mode",
+    "topic": "任务协作",
+    "src": "crates/mako-runtime/src/agent/planning.rs",
+    "img": "todos-plan-mode.png",
+    "caption": "列表里保留了被拒绝的写入记录。再往下看，模型给出的两步计划仍在等待确认。"
+  },
+  {
+    "id": "init-command",
+    "topic": "任务协作",
+    "src": "crates/mako-runtime/src/agent/init.rs",
+    "img": "init-command.png",
+    "caption": "测试项目把 INIT_RELOADED_MARKER 写进一条示例命令，方便检查新指令何时生效。审批时文件还没创建。"
+  },
+  {
+    "id": "project-customization",
+    "topic": "任务协作",
+    "src": "crates/mako-sdk/src/project.rs",
+    "img": "project-customization.png",
+    "caption": "在配置了 reviewer 的测试项目里，执行 /agent reviewer inspect source 后，子代理读取 example.txt 并返回审查结果。"
+  },
+  {
+    "id": "tui-architecture",
+    "topic": "终端交互",
+    "src": "crates/mako-tui/src/lib.rs",
+    "img": "tui-architecture.png",
+    "caption": "窄窗口验收中的任务输入区。底部快捷键与当前页面一起绘制，进入其他面板后操作提示会跟着切换。"
+  },
+  {
+    "id": "collapsible-tools",
+    "topic": "终端交互",
+    "src": "crates/mako-tui/src/conversation.rs",
+    "img": "collapsible-tools.png",
+    "caption": "仿 Qwen 的测试流被归并成 395 字和 1.8k 字两段，中间的 read_file 清晰可见。"
+  },
+  {
+    "id": "credentials-model-switching",
+    "topic": "终端交互",
+    "src": "apps/mako/src/secrets.rs",
+    "img": "credentials-model-switching.png",
+    "caption": "F2 打开模型选择器。验收使用两个测试配置，切换后保留通用对话和工具结果，清除旧模型专用字段。"
+  },
+  {
+    "id": "interaction-redesign",
+    "topic": "终端交互",
+    "src": "crates/mako-runtime/tests/interaction.rs",
+    "img": "interaction-redesign.svg",
+    "caption": "继续指令让运行时重新使用会话中已有的工具结果。"
+  },
+  {
+    "id": "cli-distribution",
+    "topic": "发布与测试",
+    "src": "apps/mako/src/update.rs",
+    "img": "cli-distribution-1.svg",
+    "caption": "从源码到正式版，签名、归档和 Apple 公证发生在创建发布草稿之前。"
+  },
+  {
+    "id": "real-model-smoke",
+    "topic": "发布与测试",
+    "src": "scripts/smoke_real_model.py",
+    "img": "real-model-smoke.svg",
+    "caption": "图中展示 edit 场景的判定顺序。文件是否正确是硬条件，工具选择单独记录。"
+  }
+]

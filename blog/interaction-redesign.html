@@ -1,25 +1,88 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>任务暂停后按一次 Enter，为什么不用把需求再发一遍 · Mako 技术博客</title>
-<meta name="description" content="原先的重试会造一条“继续上次任务”的新消息，再把上一条输入拼进去。连续试两次，提示词就套了两层。更麻烦的是，如果上次输入恰好是批准命令，重发它也很难表达用户真正想继续的工作。">
+<title>/retry 不重发上条输入，怎么知道从哪里继续？ · Mako 技术博客</title>
+<meta name="description" content="用户最初只发了一句“整理项目”。任务做完一次工具调用就碰到步数上限。这时按 Enter，最省事的实现是把“请继续整理项目”再作为新消息发送。第一次看起来没事，连续暂停两次，历史里却多出了两条从未由用户输入的要求。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/interaction-redesign.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 终端交互 / Mako v0.8.0</div>
-<h1>任务暂停后按一次 Enter，为什么不用把需求再发一遍</h1>
-<p class="lead">原先的重试会造一条“继续上次任务”的新消息，再把上一条输入拼进去。连续试两次，提示词就套了两层。更麻烦的是，如果上次输入恰好是批准命令，重发它也很难表达用户真正想继续的工作。</p>
-<h2 id="how">从最后一条有效记录开始</h2>
-<p>达到步数上限时，主任务把会话停在完整的工具结果后面。暂停提示只显示在界面上。输入框为空时按 Enter，或者执行 <code>/retry</code>，运行时先检查消息末尾。如果还有待处理的用户消息或工具结果，就直接接着请求模型。</p>
-<figure class="diagram"><a href="interaction-redesign.svg" target="_blank" rel="noopener" title="打开原图"><img src="interaction-redesign.svg" alt="继续任务的请求只携带控制指令。上一轮的结果已经存在，无需再造一条用户发言。" width="775" height="525" ></a><figcaption>继续任务的请求只携带控制指令。上一轮的结果已经存在，无需再造一条用户发言。 <a class="enlarge" href="interaction-redesign.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">两个容易混淆的停顿</h2>
-<p>已经正常结束的任务不能再这样续跑，需要提出新要求。另一种停顿来自网络。发布验收把读取空闲超时设为 1 秒，让一条持续有数据的流运行超过 2 秒，确认它可以正常结束。只看总耗时，无法判断连接是否真的中断。</p>
+<h1>/retry 不重发上条输入，怎么知道从哪里继续？</h1>
+<p class="lead">用户最初只发了一句“整理项目”。任务做完一次工具调用就碰到步数上限。这时按 Enter，最省事的实现是把“请继续整理项目”再作为新消息发送。第一次看起来没事，连续暂停两次，历史里却多出了两条从未由用户输入的要求。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">先区分重放输入和恢复执行</a>
+<a href="#section-2">从末尾一条消息推断还有没有工作</a>
+<a href="#section-3">最值得检查的断言在第二次请求里</a>
+<a href="#section-4">能继续不等于能回滚</a></nav>
+<div class="essay"><h2 id="section-1">先区分重放输入和恢复执行</h2>
+<p>原始输入可能是普通需求，也可能是 <code>/approve</code> 这样的控制命令。再次解析上条文本，含义取决于此时所处的模式。即使最终没有重复操作，复制的用户消息也会进入历史、导出和下一次压缩摘要。把继续动作表示为单独的命令，就无需猜测上条文本是不是还适用。</p>
+<figure class="diagram"><a href="interaction-redesign.svg" target="_blank" rel="noopener" title="打开原图"><img src="interaction-redesign.svg" alt="继续指令让运行时重新使用会话中已有的工具结果。" width="775" height="525" ></a><figcaption>继续指令让运行时重新使用会话中已有的工具结果。 <a class="enlarge" href="interaction-redesign.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h2 id="section-2">从末尾一条消息推断还有没有工作</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent.rs#L446-L456"><span>crates/mako-runtime/src/agent.rs</span><b>L446–456 ↗</b></a><pre tabindex="0"><code><span class="hljs-keyword">let</span> <span class="hljs-variable">last</span> = <span class="hljs-keyword">self</span>.session.messages.<span class="hljs-title function_ invoke__">last</span>().<span class="hljs-title function_ invoke__">map</span>(|m| m.role.<span class="hljs-title function_ invoke__">as_str</span>());
+ensure!(
+    matches!(last, <span class="hljs-title function_ invoke__">Some</span>(<span class="hljs-string">&quot;user&quot;</span> | <span class="hljs-string">&quot;tool&quot;</span>)),
+    <span class="hljs-string">&quot;没有可继续的任务：上一轮已经完成。请直接输入新的要求。&quot;</span>
+);
+<span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">refresh_system</span>()?;
+<span class="hljs-keyword">self</span>.delegations = <span class="hljs-number">0</span>;
+<span class="hljs-keyword">let</span> <span class="hljs-variable">definitions</span> = <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">tool_definitions</span>();
+<span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">team_begin_run</span>(cancellation);
+<span class="hljs-keyword">let</span> <span class="hljs-variable">result</span> = <span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">model_loop</span>(&amp;definitions, cancellation, emit).<span class="hljs-keyword">await</span>;
+<span class="hljs-keyword">self</span>.<span class="hljs-title function_ invoke__">team_end_run</span>().<span class="hljs-keyword">await</span>;</code></pre></div>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>最后一条记录</th>
+<th>可能发生了什么</th>
+<th>继续入口的处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>user</td>
+<td>需求已经保存，模型还没有交付回答</td>
+<td>可以重新进入模型循环</td>
+</tr>
+<tr>
+<td>tool</td>
+<td>一批工具结果已经齐全，等待模型消费</td>
+<td>从已有结果往后走</td>
+</tr>
+<tr>
+<td>assistant</td>
+<td>已有最终答复</td>
+<td>拒绝自动继续，等待新要求</td>
+</tr>
+<tr>
+<td>system</td>
+<td>会话刚建立</td>
+<td>没有可继续的内容</td>
+</tr>
+</tbody>
+</table></div><p>这套判断很短，依靠的前提却分布在别处。取消时必须给声明过的工具补齐结果，保存时必须验证配对，界面上的暂停提示不能写成 assistant 消息。任何一个条件失效，只看末尾角色就会作出错误判断。</p>
+<h2 id="section-3">最值得检查的断言在第二次请求里</h2>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/interaction.rs#L95-L107"><span>crates/mako-runtime/tests/interaction.rs</span><b>L95–107 ↗</b></a><pre tabindex="0"><code><span class="hljs-built_in">assert_eq!</span>(
+    agent.session.messages.<span class="hljs-title function_ invoke__">last</span>().<span class="hljs-title function_ invoke__">unwrap</span>().role,
+    <span class="hljs-string">&quot;tool&quot;</span>,
+    <span class="hljs-string">&quot;the pause notice must not enter the transcript&quot;</span>
+);
+<span class="hljs-keyword">let</span> <span class="hljs-variable">done</span> = agent
+    .<span class="hljs-title function_ invoke__">continue_with_control</span>(&amp;<span class="hljs-built_in">Default</span>::<span class="hljs-title function_ invoke__">default</span>(), &amp;|_| {})
+    .<span class="hljs-keyword">await</span>
+    .<span class="hljs-title function_ invoke__">unwrap</span>();
+<span class="hljs-built_in">assert!</span>(!done.paused);
+<span class="hljs-built_in">assert_eq!</span>(done.text, <span class="hljs-string">&quot;全部完成&quot;</span>);
+<span class="hljs-keyword">let</span> <span class="hljs-variable">sent</span> = seen.<span class="hljs-title function_ invoke__">lock</span>().<span class="hljs-title function_ invoke__">unwrap</span>();
+<span class="hljs-built_in">assert_eq!</span>(<span class="hljs-title function_ invoke__">users</span>(sent.<span class="hljs-title function_ invoke__">last</span>().<span class="hljs-title function_ invoke__">unwrap</span>()), <span class="hljs-built_in">vec!</span>[<span class="hljs-string">&quot;整理项目&quot;</span>.<span class="hljs-title function_ invoke__">to_owned</span>()]);</code></pre></div>
+<p>第一条断言确认暂停时会话停在工具结果上。最后再检查第二次发给模型的消息，用户输入仍然只有最初那一句。仅比较屏幕上的历史不够，界面可以隐藏合成提示，而模型仍可能收到它。测试把检查点放在模拟服务实际看到的输入上。</p>
+<h2 id="section-4">能继续不等于能回滚</h2>
+<p>假设一条命令完成了写入，但返回结果前被取消。恢复机制能保留已知记录，无法单凭消息推导外部进程做完了多少。模型也可能根据失败信息主动再发起类似调用。处理发布、迁移这类重复执行成本较高的任务时，应先读取实际版本或目标状态，再决定缺哪一步。这段实现能保证的，是继续执行时不会替用户多说一句话。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/interaction.rs#L81">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked step_limit_pauses_and_continue_resumes_without_a_new_user_message</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/interaction.rs">crates/mako-runtime/tests/interaction.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/interaction-redesign/04-engineering/p0-quick-fixes.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">1. $ 开头的消息不再是技能调用</a>
@@ -82,10 +145,13 @@
 <li>PTY 验收：approvals（已按新默认项更新断言）、steering、planning、init、context、workbench、launch 通过。<code>acceptance_tui.py</code> 在云端容器中因没有系统凭证库（Secret Service）在保存 Key 一步失败，与本次改动无关，需要在有凭证库的机器上复验。</li>
 </ul>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="credentials-model-switching.html"><small>← 上一篇</small>换模型之后，Mako 从哪里找 API Key</a><a href="cli-distribution.html"><small>下一篇 →</small>从 0.8.0 退回 0.7.0，再升上来一次</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="credentials-model-switching.html"><small>← 上一篇</small>模型切换失败后，下一条消息到底发给谁？</a><a href="cli-distribution.html"><small>下一篇 →</small>为什么连新程序的 --version 都要等到验签之后再跑</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">从最后一条有效记录开始</a><a href="#check">两个容易混淆的停顿</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">先区分重放输入和恢复执行</a>
+<a href="#section-2">从末尾一条消息推断还有没有工作</a>
+<a href="#section-3">最值得检查的断言在第二次请求里</a>
+<a href="#section-4">能继续不等于能回滚</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">1. $ 开头的消息不再是技能调用</a>
 <a href="#part-2">2. 轮数上限改为“暂停”，默认 30 → 100</a>
 <a href="#part-3">3. /retry 改为“从当前状态继续”</a>

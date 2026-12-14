@@ -1,25 +1,84 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>只读了一次文件，为什么模型要回答两轮 · Mako 技术博客</title>
-<meta name="description" content="在一项终端测试里，工作区只有一份要查的 notes.txt。测试模型先要求读文件，随后答出了里面的 NOTE_BODY。从用户的角度只问了一次，运行记录里却能看到两段思考，中间夹着一次读取。">
+<title>只执行了一个工具，会话里为什么必须有两条结果？ · Mako 技术博客</title>
+<meta name="description" content="一项取消测试让模型一次发出两条调用。第一条叫 wait，开始后一直等。第二条的名字已经写明了测试意图，must_not_run。最后工具执行记录里只有 wait，磁盘上却有两条工具结果。删掉第二条，下次恢复就会失败。">
 <link rel="canonical" href="https://biubiuhu.github.io/mako/blog/agent-loop.html">
-<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css">
-<script defer src="../blog.js"></script></head>
+<link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.8.0"><link rel="stylesheet" href="../blog.css?v=2">
+<script defer src="../blog.js?v=2"></script></head>
 <body class="reader"><a class="skip" href="#main">跳到正文</a>
 <header class="topbar"><div class="nav wrap"><a class="brand" href="../#" aria-label="Mako 首页"><img src="../mark.svg" width="34" height="34" alt="">mako<span class="word-dot">.</span></a><nav aria-label="主导航"><a href="../#features">功能</a><a href="../#workflow">工作方式</a><a href="../#start">安装</a><a class="blog-link" href="../#blog">博客</a><a class="log-link" href="../changelog.html">更新日志</a><a class="nav-cta" href="../#download">获取 Mako <span class="keycap">⌘</span></a></nav></div></header>
 <main id="main" class="wrap reading">
 <article class="post">
 <div class="byline"><a href="../#blog">← 技术博客</a> / 核心架构 / Mako v0.8.0</div>
-<h1>只读了一次文件，为什么模型要回答两轮</h1>
-<p class="lead">在一项终端测试里，工作区只有一份要查的 <code>notes.txt</code>。测试模型先要求读文件，随后答出了里面的 <code>NOTE_BODY</code>。从用户的角度只问了一次，运行记录里却能看到两段思考，中间夹着一次读取。</p>
-<h2 id="how">第一次请求还没有文件内容</h2>
-<p><code>Agent::model_loop</code> 发出第一轮请求时，模型知道有哪些工具可以调用。它给出文件名和调用编号，运行时执行 <code>read_file</code>，把结果和编号一起写进对话。发出第二轮请求时，文件里的文字才出现在模型能读到的消息里。</p>
+<h1>只执行了一个工具，会话里为什么必须有两条结果？</h1>
+<p class="lead">一项取消测试让模型一次发出两条调用。第一条叫 <code>wait</code>，开始后一直等。第二条的名字已经写明了测试意图，<code>must_not_run</code>。最后工具执行记录里只有 <code>wait</code>，磁盘上却有两条工具结果。删掉第二条，下次恢复就会失败。</p>
+<nav class="compact-toc" aria-label="正文目录"><a href="#section-1">先把“轮”和“工具”分开数</a>
+<a href="#section-2">一次取消，要同时满足两套约束</a>
+<a href="#section-3">测试里最重要的是最后两个断言</a>
+<a href="#section-4">为什么恢复成功仍要看一眼文件</a></nav>
+<div class="essay"><h2 id="section-1">先把“轮”和“工具”分开数</h2>
+<p>一次模型请求可以返回零个、一个或多个调用。普通问答可能一轮结束。读文件通常要两轮，第一轮拿到读取要求，第二轮才把文件内容交给模型。下图是读取 <code>notes.txt</code> 的验收记录。中间只有一个工具调用，两边却各有一次模型输出。</p>
 <figure class="screen"><a href="agent-loop.png" target="_blank" rel="noopener" title="打开原图"><img src="agent-loop.png" alt="两个思考块之间只有一次 read_file。下方的 NOTE_BODY 来自测试文件。" width="588" height="294" ></a><figcaption>两个思考块之间只有一次 read_file。下方的 NOTE_BODY 来自测试文件。 <span>终端验收节选 · 本地模拟服务</span> <a class="enlarge" href="agent-loop.png" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
-<h2 id="check">如果一次要读两个文件</h2>
-<p>每个调用都有自己的编号。即使中途取消，运行时也要给未完成的调用补上结果，防止下次继续时只剩一半记录。排查“为什么多跑了一轮”时，沿着会话里的调用编号找结果，比数屏幕上有几段文字更可靠。</p>
+<p>真正难处理的是同一条 assistant 消息声明了多个调用。从那一刻起，后面的对话就多了一条约束。每个编号都得有一条匹配的结果，接下来才能轮到新的用户消息或模型回答。</p>
+<h2 id="section-2">一次取消，要同时满足两套约束</h2>
+<p>把测试中的时间线摊开。外部执行记录回答“动过哪些东西”，会话记录回答“上一条消息里提出的每个请求有了什么结局”。两者的长度可以不同。</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>时刻</th>
+<th>外部工具</th>
+<th>要保存的消息</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模型返回</td>
+<td>尚未执行</td>
+<td>assistant 声明 first 和 second</td>
+</tr>
+<tr>
+<td>first 开始</td>
+<td>wait 已进入</td>
+<td>仍有两个编号待配对</td>
+</tr>
+<tr>
+<td>用户取消</td>
+<td>停止等待，不启动第二项</td>
+<td>为 first 和 second 分别补取消结果</td>
+</tr>
+<tr>
+<td>重新打开</td>
+<td>无需重跑两项来补记录</td>
+<td>system、user、assistant、tool、tool 共五条</td>
+</tr>
+</tbody>
+</table></div><p>如果在检测到取消时直接跳出循环，两个编号都可能悬空。如果让循环无条件跑完，第二个工具又会在用户按下取消之后执行。Mako 让结果记录继续走完，同时跳过后续实际调用。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent.rs#L707-L715"><span>crates/mako-runtime/src/agent.rs</span><b>L707–715 ↗</b></a><pre tabindex="0"><code>    <span class="hljs-keyword">self</span>.session
+        .messages
+        .<span class="hljs-title function_ invoke__">push</span>(Message::<span class="hljs-title function_ invoke__">tool</span>(&amp;call.id, serde_json::<span class="hljs-title function_ invoke__">to_string</span>(&amp;result)?));
+    <span class="hljs-title function_ invoke__">emit</span>(ProgressEvent::ToolFinished {
+        call_id,
+        name,
+        result,
+    });
+}</code></pre></div>
+<h2 id="section-3">测试里最重要的是最后两个断言</h2>
+<p>先等待工具的启动信号，再发取消。这里若改成睡眠十毫秒，慢机器可能在第一项开始前就取消，测试覆盖的就变成了另一个分支。</p>
+<div class="excerpt"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/runtime.rs#L181-L188"><span>crates/mako-runtime/tests/runtime.rs</span><b>L181–188 ↗</b></a><pre tabindex="0"><code><span class="hljs-built_in">assert!</span>(runtime.<span class="hljs-title function_ invoke__">cancel</span>(id));
+<span class="hljs-built_in">assert_eq!</span>(<span class="hljs-title function_ invoke__">finished</span>(&amp;runtime).<span class="hljs-keyword">await</span>.status, RuntimeStatus::Cancelled);
+<span class="hljs-keyword">let</span> <span class="hljs-variable">session</span> = Session::<span class="hljs-title function_ invoke__">load</span>(&amp;path, <span class="hljs-string">&quot;test&quot;</span>, <span class="hljs-string">&quot;test&quot;</span>, &amp;root).<span class="hljs-title function_ invoke__">unwrap</span>();
+<span class="hljs-built_in">assert_eq!</span>(session.messages.<span class="hljs-title function_ invoke__">len</span>(), <span class="hljs-number">5</span>);
+<span class="hljs-built_in">assert_eq!</span>(session.messages[<span class="hljs-number">3</span>].tool_call_id.<span class="hljs-title function_ invoke__">as_deref</span>(), <span class="hljs-title function_ invoke__">Some</span>(<span class="hljs-string">&quot;first&quot;</span>));
+<span class="hljs-built_in">assert_eq!</span>(session.messages[<span class="hljs-number">4</span>].tool_call_id.<span class="hljs-title function_ invoke__">as_deref</span>(), <span class="hljs-title function_ invoke__">Some</span>(<span class="hljs-string">&quot;second&quot;</span>));
+<span class="hljs-built_in">assert_eq!</span>(*executed.<span class="hljs-title function_ invoke__">lock</span>().<span class="hljs-title function_ invoke__">unwrap</span>(), <span class="hljs-built_in">vec!</span>[<span class="hljs-string">&quot;wait&quot;</span>]);
+runtime.<span class="hljs-title function_ invoke__">shutdown</span>().<span class="hljs-keyword">await</span>;</code></pre></div>
+<p>检查 <code>second</code> 的编号能发现记录缺失，检查 <code>executed</code> 只有 <code>wait</code> 才能发现误执行。只验证状态栏出现“已取消”，这两类错误都可能漏掉。</p>
+<h2 id="section-4">为什么恢复成功仍要看一眼文件</h2>
+<p>工具已经把字节写到磁盘、却没来得及返回时，取消结果无法还原准确的写入进度。会话配对只保证下一轮输入合法。遇到外部副作用，恢复前先比对工作区现状，再决定要不要补做。这也是 <code>/retry</code> 无法承诺任意命令只执行一次的原因。</p>
+<section class="verify"><a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/tests/runtime.rs#L151">查看测试源码 ↗</a><b>在 v0.8.0 仓库中复现</b><pre tabindex="0"><code>cargo test --workspace --locked cancellation_completes_pending_tool_pairing_and_saves_a_resumable_session</code></pre></section>
+</div>
 <div class="refs">对照源码<a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/crates/mako-runtime/src/agent.rs">crates/mako-runtime/src/agent.rs ↗</a></div>
-<details id="design"><summary>阅读完整技术方案</summary>
+<details id="design"><summary>查阅原始技术方案</summary>
 <div class="original">
 <p class="archive">以下保留 v0.8.0 仓库中的方案原文。文内版本记录、限制和后续计划以撰写时为准。 <a href="https://github.com/BiuBiuHu/mako/blob/v0.8.0/docs/agent-loop/04-engineering/technical-design.md">在 GitHub 阅读 ↗</a></p>
 <nav aria-label="方案目录" class="inside"><a href="#part-1">0. 版本历史</a>
@@ -326,10 +385,13 @@
 </ol>
 <p>相关方案：<a href="model-provider.html">模型接入与流式</a> · <a href="workspace-tools.html">工作区工具</a> · <a href="interactive-approvals.html">交互审批</a> · <a href="runtime-control.html">Runtime 控制与事件</a> · <a href="context-compaction.html">上下文压缩</a></p>
 </div></details>
-<nav class="pager" aria-label="继续阅读"><a href="architecture.html"><small>← 上一篇</small>一句“帮我读文件”，在四个 Rust 包里走了多远</a><a href="model-provider.html"><small>下一篇 →</small>流式输出里，思考片段和正文各去了哪里</a></nav>
+<nav class="pager" aria-label="继续阅读"><a href="architecture.html"><small>← 上一篇</small>关闭最后一个窗口时，谁来停掉还在跑的任务？</a><a href="model-provider.html"><small>下一篇 →</small>把一条工具调用拆成十个片段，哪一刻才能执行？</a></nav>
 </article>
 <aside class="toc"><b>本篇目录</b>
-<a href="#main">开篇</a><a href="#how">第一次请求还没有文件内容</a><a href="#check">如果一次要读两个文件</a><a href="#design">完整技术方案</a>
+<a href="#main">开篇</a><a href="#section-1">先把“轮”和“工具”分开数</a>
+<a href="#section-2">一次取消，要同时满足两套约束</a>
+<a href="#section-3">测试里最重要的是最后两个断言</a>
+<a href="#section-4">为什么恢复成功仍要看一眼文件</a><a href="#design">原始技术方案</a>
 <nav aria-label="技术方案章节"><a href="#part-1">0. 版本历史</a>
 <a href="#part-2">1. 一句话结论</a>
 <a href="#part-3">2. 要解决的问题</a>
