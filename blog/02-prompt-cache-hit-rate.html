@@ -1,0 +1,192 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>给 Agent 加“缓存命中率”时，发现流式请求从来没拿到过 usage · Mako 技术博客</title><meta name="description" content="需求是“在状态栏显示提示词缓存命中率”。听上去只是读一个字段、除一下、显示出来。"><link rel="canonical" href="https://biubiuhu.github.io/mako/blog/02-prompt-cache-hit-rate.html"><link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.9.0"><link rel="stylesheet" href="../blog.css?v=2"></head><body class="reader"><header class="topbar"><div class="nav wrap"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></div></header><main id="main" class="wrap reading"><article class="post"><div class="byline"><a href="../#blog">← 技术博客</a> / 问题复盘 / Mako v0.9.0 · 2026-12-14</div><h1>给 Agent 加“缓存命中率”时，发现流式请求从来没拿到过 usage</h1><nav class="compact-toc" aria-label="正文目录"><a href="#part-5">1. 起点：一个看似简单的需求</a><a href="#part-31">2. 为什么 Coding Agent 特别在乎缓存</a><a href="#part-94">3. 排查：为什么拿不到数字</a><a href="#part-97">3.1 流式模式默认不返回 usage</a><a href="#part-127">3.2 usage 出现的位置也不统一</a><a href="#part-171">3.3 字段名五花八门</a><a href="#part-235">4. 方案：三层各管一件事</a><a href="#part-242">4.1 流式请求默认带 `include_usage`</a><a href="#part-293">4.2 字段归一放在 SDK，返回 `Option`</a><a href="#part-334">4.3 状态栏看“上次”，`/context` 看“累计”</a><a href="#part-352">4.4 复用已有事件通路</a><a href="#part-358">4.5 什么时候清零</a><a href="#part-378">5. 顺带发现的问题（这次没改）</a><a href="#part-392">6. 验证</a><a href="#part-417">7. 可以带走的经验</a></nav><div class="essay"><blockquote>
+<p>对应修复：<a href="https://github.com/BiuBiuHu/mako/pull/36">PR #36</a>（2026-12-14）
+技术方案：<a href="https://github.com/BiuBiuHu/mako/blob/v0.9.0/docs/cache-hit-rate/04-engineering/technical-design.md">cache-hit-rate</a>
+关键词：前缀缓存、<code>stream_options.include_usage</code>、字段归一、“未知”不等于 0%、token 加权</p>
+</blockquote>
+<h2 id="part-5">1. 起点：一个看似简单的需求</h2>
+<p>需求是“在状态栏显示提示词缓存命中率”。听上去只是读一个字段、除一下、显示出来。</p>
+<p>做下去才发现三件事：</p>
+<ol>
+<li>各家厂商的字段名都不一样；</li>
+<li>很多模型根本不报告这个字段，不能当成 0%；</li>
+<li><strong>Mako 默认的流式模式下，一直就没拿到过 usage</strong>。这才是这次最大的收获。</li>
+</ol>
+<h2 id="part-31">2. 为什么 Coding Agent 特别在乎缓存</h2>
+<p>Coding Agent 的请求有一个很鲜明的特点：<strong>每一轮都把整段对话重新发一遍</strong>。</p>
+<pre><code>第 N 轮请求 = system 提示 + 工具定义 + 前 N-1 轮的所有消息 + 新内容
+</code></pre>
+<p>输入 token 越来越大，但绝大部分和上一轮<strong>逐字相同</strong>。各家厂商都提供前缀缓存：这次请求的开头和最近某次请求逐 token 相同，这段前缀就不用重新计算，价格通常只有正常输入的 10%～20%，首 token 也更快。</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>厂商</th>
+<th>缓存方式</th>
+<th>命中价格（相对正常输入）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DeepSeek</td>
+<td>自动（硬盘缓存）</td>
+<td>约 1/10</td>
+</tr>
+<tr>
+<td>阿里云百炼（Qwen）</td>
+<td>隐式自动；显式需加 <code>cache_control</code></td>
+<td>隐式约 20%，显式约 10%</td>
+</tr>
+<tr>
+<td>智谱 GLM、Kimi</td>
+<td>自动</td>
+<td>见官方定价</td>
+</tr>
+</tbody>
+</table></div><p>所以命中率几乎直接决定费用和速度。命中率突然掉到 0%，通常意味着“前缀被改了”。没有这个指标，这类问题完全看不见。</p>
+<h2 id="part-94">3. 排查：为什么拿不到数字</h2>
+<h3 id="part-97">3.1 流式模式默认不返回 usage</h3>
+<p>OpenAI 兼容协议规定：流式请求只有写了</p>
+<pre><code class="language-json"><span class="hljs-attr">&quot;stream_options&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;include_usage&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">}</span>
+</code></pre>
+<p>才会在最后多发一个带 usage 的 chunk。Mako 默认 <code>streaming = true</code>，但之前从没发这个参数，所以流式模式下 <code>Completion.usage</code> <strong>一直是 <code>null</code></strong>。</p>
+<p>这个问题的影响远超“缓存命中率”：</p>
+<ul>
+<li>状态栏的上下文占用只能用“字节 ÷ 3”估算，用不上厂商真实的 <code>prompt_tokens</code>；</li>
+<li><code>/goal --tokens</code> 预算<strong>永远不会触发</strong>（前一天的全面评审里已经记下了这个问题，这次顺带修好）。</li>
+</ul>
+<blockquote>
+<p>经验一：一个“永远是 null”的字段，不会报错，只会让依赖它的功能悄悄失效。加新功能时顺着数据往上游追一追，常能发现这种沉默的 bug。</p>
+</blockquote>
+<h3 id="part-127">3.2 usage 出现的位置也不统一</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>厂商</th>
+<th>usage 在哪</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DeepSeek</td>
+<td>挂在带 <code>finish_reason</code> 的最后一个内容 chunk 上</td>
+</tr>
+<tr>
+<td>DashScope（Qwen）、Kimi</td>
+<td>单独发一个 <code>&quot;choices&quot;: []</code> 的尾块</td>
+</tr>
+<tr>
+<td>旧版 Moonshot</td>
+<td>放在 <code>choices[0].usage</code> 里</td>
+</tr>
+</tbody>
+</table></div><p>而且开了 <code>include_usage</code> 后，<strong>每一个</strong>普通块都会带 <code>&quot;usage&quot;: null</code>。所以累加器只能记“最后一个非 null 的 usage”。</p>
+<h3 id="part-171">3.3 字段名五花八门</h3>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>来源</th>
+<th>命中字段</th>
+<th>总输入</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DeepSeek</td>
+<td><code>prompt_cache_hit_tokens</code></td>
+<td><code>prompt_tokens</code>，没有时用 <code>hit + prompt_cache_miss_tokens</code></td>
+</tr>
+<tr>
+<td>百炼、智谱、Kimi</td>
+<td><code>prompt_tokens_details.cached_tokens</code></td>
+<td><code>prompt_tokens</code></td>
+</tr>
+<tr>
+<td>旧版 Kimi</td>
+<td>顶层 <code>cached_tokens</code></td>
+<td><code>prompt_tokens</code></td>
+</tr>
+<tr>
+<td>Anthropic 风格网关</td>
+<td><code>cache_read_input_tokens</code></td>
+<td><code>input_tokens + cache_read + cache_creation</code>（<code>input_tokens</code> 不含缓存部分）</td>
+</tr>
+</tbody>
+</table></div><h2 id="part-235">4. 方案：三层各管一件事</h2>
+<pre><code>mako-sdk     PromptCache::from_usage(&amp;Value) -&gt; Option&lt;PromptCache&gt;   把厂商 JSON 解释成数字
+mako-runtime CacheStats { last, requests, 累计 }                       在会话范围内累计
+mako-tui     cache_label() / cache_text()                              只负责显示
+</code></pre>
+<p>依赖方向保持单向（TUI → Runtime → SDK）。</p>
+<h3 id="part-242">4.1 流式请求默认带 <code>include_usage</code></h3>
+<p><code>crates/mako-sdk/src/provider/streaming.rs</code>：</p>
+<pre><code class="language-rust"><span class="hljs-keyword">if</span> body.<span class="hljs-title function_ invoke__">get</span>(<span class="hljs-string">&quot;stream_options&quot;</span>).<span class="hljs-title function_ invoke__">is_none</span>() {
+    body[<span class="hljs-string">&quot;stream_options&quot;</span>] = json!({<span class="hljs-string">&quot;include_usage&quot;</span>: <span class="hljs-literal">true</span>});
+}
+</code></pre>
+<p>先判断“是否已存在”，是因为 <code>extra_body</code> 已经合并进来了。如果某个兼容服务不认这个参数，用户写一行 <code>extra_body.stream_options = { include_usage = false }</code> 就能关掉。</p>
+<p>考虑过的其他方案：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>不发，只在非流式时显示</td>
+<td>默认是流式，等于功能默认不可用</td>
+</tr>
+<tr>
+<td>按厂商白名单发</td>
+<td>要维护列表，自定义兼容服务拿不到</td>
+</tr>
+<tr>
+<td>出错时去掉参数重试</td>
+<td>复杂，不兼容的服务每次多一次往返</td>
+</tr>
+</tbody>
+</table></div><h3 id="part-293">4.2 字段归一放在 SDK，返回 <code>Option</code></h3>
+<p><code>PromptCache::from_usage</code> 是纯函数，容易单测。几个刻意的细节：</p>
+<ul>
+<li>命中字段一个都没有 → <code>None</code>（<strong>未知</strong>，不是 0%）；</li>
+<li>总输入为 0 → <code>None</code>，避免除零；</li>
+<li>字段类型不是整数（比如字符串 <code>&quot;10&quot;</code>）→ 视为没有，不猜测；</li>
+<li><code>cached_tokens</code> 截断到不超过 <code>prompt_tokens</code>，避免出现 &gt;100%；</li>
+<li><code>hit_percent()</code> 向下取整，所以显示 100% 一定表示全部命中。</li>
+</ul>
+<p>为什么不把 <code>Completion.usage: Value</code> 换成强类型结构体？它被 <code>RunResult.usage</code>、<code>run --json</code>、<code>/goal</code> 等多处使用，改动面大，还会丢掉 <code>reasoning_tokens</code> 这类其他字段。保留原始 <code>Value</code>、按需解析，改动最小。</p>
+<blockquote>
+<p>经验二：“没有数据”和“数据是 0”是两种状态。用 <code>Option</code> 表达出来，否则不报告缓存字段的模型会永远显示 <code>缓存 0%</code>，让用户以为缓存坏了。</p>
+</blockquote>
+<h3 id="part-334">4.3 状态栏看“上次”，<code>/context</code> 看“累计”</h3>
+<ul>
+<li>状态栏显示<strong>上次请求</strong>的命中率。累计值变化太慢，长会话里一次缓存失效几乎看不出来，失去报警作用。</li>
+<li><code>/context</code> 里再显示会话累计，并且<strong>按 token 加权</strong>：一个 100 token 的小请求 0% 命中，不该和一个 50k token 的大请求 95% 命中平分秋色。按 token 加权的结果就是“实际省下的输入比例”，直接对应账单。</li>
+</ul>
+<p><code>CacheStats.last</code> 每次都会被覆盖，<strong>包括覆盖成 <code>None</code></strong>。这样最近一次没报告时，状态栏标签会消失，而不是一直挂着一个过时的数字。</p>
+<h3 id="part-352">4.4 复用已有事件通路</h3>
+<p>缓存统计直接挂在已有的 <code>ContextUsage</code> 上，所以<strong>不需要新事件、新快照字段或新命令</strong>，<code>serve</code> 协议客户端自动拿到 <code>usage.cache</code>。</p>
+<h3 id="part-358">4.5 什么时候清零</h3>
+<ul>
+<li><code>/new</code>、<code>/resume</code>：清零，新对话不继承旧对话的命中率；</li>
+<li>上下文压缩：<strong>不</strong>清零。压缩让下一次前缀变了，命中率会明显下降，这恰恰是用户该看到的；</li>
+<li>子代理、队友：各自独立统计，不汇总到主代理，因为它们是另一条缓存前缀。</li>
+</ul>
+<h2 id="part-378">5. 顺带发现的问题（这次没改）</h2>
+<p>有了命中率这个视角，立刻发现了一个“前缀杀手”：<strong>待办清单写在 system 提示里</strong>。每次 <code>update_todos</code> 之后都会调用 <code>refresh_system()</code> 重写第 0 条消息。前缀缓存要求从第一个 token 起逐字相同，所以每次更新待办后的下一次请求几乎整段无法命中。</p>
+<p>可能的改法是 system 提示保持不变，把最新清单作为对话末尾的一条消息。方案里建议先用新指标量化收益，再单独改。</p>
+<blockquote>
+<p>经验三：可观测性不只是给用户看的，它会立刻帮你发现别的问题。</p>
+</blockquote>
+<h2 id="part-392">6. 验证</h2>
+<ul>
+<li>单测：字段解析 5 个、流式尾块 1 个、Runtime 累计与重置 1 个、TUI 2 个；协议测试断言真实 HTTP 请求体里带 <code>include_usage</code>。</li>
+<li>PTY 验收 <code>scripts/acceptance_cache_hit_rate.py</code>：本机 SSE 假服务器<strong>和真实厂商一样，只有请求带 <code>include_usage</code> 才返回 usage</strong>，依次发 DeepSeek 格式、百炼 <code>choices: []</code> 尾块格式、无缓存字段三种。新二进制状态栏出现 <code>缓存 67%</code>，<code>/context</code> 显示 <code>2048/3019（67%）</code> 与累计 <code>2048/5019（40%）</code>。</li>
+<li>对照：用改动前的二进制跑同一脚本，第 2 步失败，状态栏只有估算的 <code>上下文 2%</code>。</li>
+<li>没有在真实厂商 API 上跑过（云端无 Key）。</li>
+</ul>
+<h2 id="part-417">7. 可以带走的经验</h2>
+<ol>
+<li>想读某个字段之前，先确认它真的会来。流式协议里很多东西默认是关的。</li>
+<li>多厂商差异收敛在一个纯函数里，上层只看统一结构。</li>
+<li>用 <code>Option</code> 区分“未知”和“0”。</li>
+<li>报警类指标显示“最近一次”，统计类指标显示“加权累计”。</li>
+<li>新指标上线后第一件事，是用它去审视现有设计。</li>
+</ol>
+</div><div class="refs"><a href="https://github.com/BiuBiuHu/mako/blob/v0.9.0/docs/articles/02-prompt-cache-hit-rate.md">对照文章源码 ↗</a></div><nav class="pager"><a href="../#blog">← 全部文章</a><a href="03-mouse-wheel-scroll.html">下一篇 →</a></nav></article><aside class="toc"><b>本篇目录</b><a href="#part-5">1. 起点：一个看似简单的需求</a><a href="#part-31">2. 为什么 Coding Agent 特别在乎缓存</a><a href="#part-94">3. 排查：为什么拿不到数字</a><a href="#part-97">3.1 流式模式默认不返回 usage</a><a href="#part-127">3.2 usage 出现的位置也不统一</a><a href="#part-171">3.3 字段名五花八门</a><a href="#part-235">4. 方案：三层各管一件事</a><a href="#part-242">4.1 流式请求默认带 `include_usage`</a><a href="#part-293">4.2 字段归一放在 SDK，返回 `Option`</a><a href="#part-334">4.3 状态栏看“上次”，`/context` 看“累计”</a><a href="#part-352">4.4 复用已有事件通路</a><a href="#part-358">4.5 什么时候清零</a><a href="#part-378">5. 顺带发现的问题（这次没改）</a><a href="#part-392">6. 验证</a><a href="#part-417">7. 可以带走的经验</a><a href="../#blog">← 全部文章</a></aside></main></body></html>

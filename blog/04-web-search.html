@@ -1,0 +1,219 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>给编码 Agent 加联网：难的不是发 HTTP 请求 · Mako 技术博客</title><meta name="description" content="模型的训练数据有截止时间。编码 Agent 最常卡住的几类问题偏偏都依赖“新”信息："><link rel="canonical" href="https://biubiuhu.github.io/mako/blog/04-web-search.html"><link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.9.0"><link rel="stylesheet" href="../blog.css?v=2"></head><body class="reader"><header class="topbar"><div class="nav wrap"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></div></header><main id="main" class="wrap reading"><article class="post"><div class="byline"><a href="../#blog">← 技术博客</a> / 问题复盘 / Mako v0.9.0 · 2026-12-14</div><h1>给编码 Agent 加联网：难的不是发 HTTP 请求</h1><nav class="compact-toc" aria-label="正文目录"><a href="#part-5">1. 为什么要联网</a><a href="#part-56">2. 两个工具</a><a href="#part-71">3. 接入方式：装饰器 `WebTools&lt;T&gt;`</a><a href="#part-128">4. 权限：新增 `web`，复用已有审批</a><a href="#part-175">计划模式的例外</a><a href="#part-185">5. SSRF：只检查主机名是不够的</a><a href="#part-270">6. 上下文成本：清洗 + 分页</a><a href="#part-273">6.1 HTML → Markdown</a><a href="#part-348">6.2 分页而不是让模型总结</a><a href="#part-357">6.3 中文编码</a><a href="#part-363">7. 三家搜索 API：把差异压进两个纯函数</a><a href="#part-439">8. 验证</a><a href="#part-469">9. 留下的限制</a><a href="#part-494">10. 可以带走的经验</a></nav><div class="essay"><blockquote>
+<p>对应功能：<a href="https://github.com/BiuBiuHu/mako/pull/38">PR #38</a>（2026-12-14）
+技术方案：<a href="https://github.com/BiuBiuHu/mako/blob/v0.9.0/docs/web-search/04-engineering/technical-design.md">web-search</a>，使用手册：<a href="https://github.com/BiuBiuHu/mako/blob/v0.9.0/docs/web-search.md">web-search.md</a>
+关键词：<code>web_search</code>、<code>web_fetch</code>、装饰器、权限、SSRF、DNS 重绑定、HTML → Markdown、分页缓存</p>
+</blockquote>
+<h2 id="part-5">1. 为什么要联网</h2>
+<p>模型的训练数据有截止时间。编码 Agent 最常卡住的几类问题偏偏都依赖“新”信息：</p>
+<ul>
+<li>依赖升级了大版本，API 改名了；</li>
+<li>一条从没见过的报错；</li>
+<li>用户贴了一个文档链接，说“按这个来”。</li>
+</ul>
+<p>在这之前，Mako 的模型只能用 <code>run_command</code> 拼 <code>curl</code>：需要 Shell 权限（权限过大），拿到的是原始 HTML（几万字节的 <code>&lt;script&gt;</code> 浪费上下文），也没有搜索能力。</p>
+<p>实现“发一个 HTTP 请求”只要几行代码。真正的难点是这四个：</p>
+<ol>
+<li><strong>安全</strong>：模型可能被网页里的提示注入诱导去访问 <code>http://169.254.169.254/</code>（云服务器元数据）或内网后台，再把结果带出去。</li>
+<li><strong>上下文成本</strong>：网页 HTML 里正文往往不到 10%。</li>
+<li><strong>国内可用性</strong>：国外搜索 API 不一定稳定，中文站还有 GBK 编码。</li>
+<li><strong>多家搜索 API 格式各不相同</strong>。</li>
+</ol>
+<h2 id="part-56">2. 两个工具</h2>
+<ul>
+<li><strong><code>web_fetch</code></strong>：下载 http(s) 网页，去掉导航、脚本、表单等页面框架，用 <code>htmd</code> 转成 Markdown，按字符分页返回；同一 URL 15 分钟内翻页不重复下载。</li>
+<li><strong><code>web_search</code></strong>：调用用户配置的搜索 API（博查、Tavily、Brave），统一成 <code>title / url / snippet / published</code>。没配 Key 时这个工具不出现。</li>
+</ul>
+<h2 id="part-71">3. 接入方式：装饰器 <code>WebTools&lt;T&gt;</code></h2>
+<pre><code>WebTools&lt;McpTools&gt;
+  ├─ web_fetch / web_search → 自己处理
+  └─ 其它工具 → McpTools ─┬─ WorkspaceTools（文件、Shell、grep/glob）
+                          └─ McpHub（mcp__* 工具）
+</code></pre>
+<p><code>WebTools</code> 实现 <code>ToolExecutor</code> 的全部方法：联网工具自己处理，其余全部转发给内层。在 <code>apps/mako/src/main.rs</code> 的 <code>build_agent()</code> 里一行接入：</p>
+<pre><code class="language-rust">WebTools::<span class="hljs-title function_ invoke__">new</span>(McpTools::<span class="hljs-title function_ invoke__">new</span>(workspace, hub), config.web.<span class="hljs-title function_ invoke__">clone</span>())
+</code></pre>
+<p>为什么不塞进现有结构：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>塞进 <code>WorkspaceTools</code></td>
+<td>语义是“工作区内的操作”；而且多处用 <code>Self { root, permissions }</code> 临时克隆，加一个带 HTTP 客户端和缓存的字段要改很多地方</td>
+</tr>
+<tr>
+<td>塞进 <code>McpTools</code></td>
+<td>名不副实；不用 MCP 的宿主就拿不到联网</td>
+</tr>
+<tr>
+<td><strong>装饰器（选用）</strong></td>
+<td>零侵入，任何执行器都能套；测试里可以直接 <code>WebTools&lt;WorkspaceTools&gt;</code></td>
+</tr>
+</tbody>
+</table></div><p>装饰器的代价要记住：trait 以后加了带默认实现的方法，<strong>编译器不会提醒你转发</strong>，内层的实现会被默认实现悄悄遮住。</p>
+<blockquote>
+<p>经验一：给一个已有系统加能力时，优先找“包一层”的位置，而不是往已有结构里塞字段。但要记得装饰器的转发义务。</p>
+</blockquote>
+<h2 id="part-128">4. 权限：新增 <code>web</code>，复用已有审批</h2>
+<p>联网会把搜索词和 URL 发给第三方，可能带出代码片段或内部域名；被提示注入时还可能成为数据外带通道。这是“对外可见”的操作，应该让用户看见。</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>复用 <code>shell</code> 权限</td>
+<td>授予联网 = 授予任意命令执行</td>
+</tr>
+<tr>
+<td>免审批（像 <code>read_file</code>）</td>
+<td>对外发送内容却不让用户知道</td>
+</tr>
+<tr>
+<td><strong>独立的 <code>PermissionKind::Web</code>（选用）</strong></td>
+<td>交互模式逐次审批（可“本次会话允许”），非交互模式需要 <code>--allow-web</code></td>
+</tr>
+</tbody>
+</table></div><p><code>required_permission()</code> 对联网工具返回 <code>Some(PermissionKind::Web)</code>，Agent 就会走已有的 <code>Approvals::request()</code>。<strong>没有写一行新的审批代码</strong>。<code>Permissions.web</code> 带 <code>#[serde(default)]</code>，旧会话和旧协议 JSON 仍能解析。</p>
+<h3 id="part-175">计划模式的例外</h3>
+<p>计划模式禁止所有需要权限的工具，唯独放行 <code>web</code>：</p>
+<pre><code class="language-rust"><span class="hljs-title function_ invoke__">required_permission</span>(name).<span class="hljs-title function_ invoke__">is_some_and</span>(|p| p != Web)
+</code></pre>
+<p>计划模式的原则是“不产生副作用”，联网读取对工作区没有副作用，而且做方案时查文档最有价值。仍然逐次审批，不会悄悄联网。MCP 不放行，因为 MCP 工具可能有副作用（建 issue、写数据库），Mako 无法区分。</p>
+<h2 id="part-185">5. SSRF：只检查主机名是不够的</h2>
+<p><code>crates/mako-sdk/src/web/fetch.rs</code> 的流程：</p>
+<ol>
+<li><code>parse_url()</code>：只收 http/https，拒绝带用户名密码的 URL。</li>
+<li><code>check_host()</code>：IP 字面量直接检查；域名用 DNS 解析，<strong>任何一个</strong>地址落在内网范围就拒绝（攻击者可以让一个域名同时解析到公网和内网）。</li>
+<li><code>client_for()</code>：关闭自动重定向；用 <code>resolve_to_addrs(host, 已检查的地址)</code> 把 IP <strong>钉住</strong>，reqwest 不会再做第二次 DNS 查询。</li>
+<li><code>fetch()</code>：最多 5 次重定向，<strong>每一跳</strong>都重新执行 2、3 步。</li>
+<li><code>read_capped()</code>：流式读，超过 5 MiB 停止并标记截断。</li>
+</ol>
+<p>三种绕过和对应的防线：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>绕过方式</th>
+<th>防线</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>域名解析到 <code>127.0.0.1</code></td>
+<td>检查解析结果，而不是字符串</td>
+</tr>
+<tr>
+<td>DNS 重绑定：第一次返回公网，第二次返回内网</td>
+<td>钉住检查过的 IP</td>
+</tr>
+<tr>
+<td>公网页面 302 到内网</td>
+<td>关闭自动重定向，逐跳检查</td>
+</tr>
+</tbody>
+</table></div><p>内网范围覆盖本机、私有网段、<code>169.254</code>（云元数据）、CGNAT、IPv6 ULA，以及 IPv4 映射的 IPv6 地址。</p>
+<p>一个务实的例外：本地 DNS 解析失败但设置了代理时，不做本地检查，交给代理（企业内网常见本地 DNS 不解析外网域名，否则完全不可用）。这一点写进了已知限制。<code>allow_private_hosts = true</code> 可以关掉整个检查。</p>
+<blockquote>
+<p>经验二：安全检查要放在“真正发生连接的那个地址”上，而不是用户给的字符串上。检查和使用之间的任何间隙（第二次 DNS、重定向）都是漏洞。</p>
+</blockquote>
+<h2 id="part-270">6. 上下文成本：清洗 + 分页</h2>
+<h3 id="part-273">6.1 HTML → Markdown</h3>
+<p>选了 <code>htmd</code> 0.7（turndown.js 的 Rust 移植）：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>html2text</code></td>
+<td>输出纯文本，丢掉标题层级、代码块、链接</td>
+</tr>
+<tr>
+<td><code>html2md</code></td>
+<td>维护不活跃</td>
+</tr>
+<tr>
+<td>自己写</td>
+<td>表格、嵌套列表、<code>&lt;pre&gt;</code> 边界情况太多</td>
+</tr>
+<tr>
+<td><strong><code>htmd</code>（选用）</strong></td>
+<td>通过 turndown 全部测试；支持自定义元素处理器；<code>rust-version = 1.85</code> 与 Mako 的 MSRV 一致</td>
+</tr>
+</tbody>
+</table></div><p>三类定制：</p>
+<ul>
+<li><code>head script style noscript svg iframe form nav footer aside …</code> 整段丢弃；</li>
+<li><code>img</code> 只保留 alt 文字（模型看不到图片，图片链接纯属浪费）；</li>
+<li><code>a</code> 的相对链接用<strong>最终 URL</strong>补全成绝对地址，模型可以直接把链接再交给 <code>web_fetch</code>。</li>
+</ul>
+<p>没有做 Readability 式的正文提取：对文档站误判率不低，简单的标签黑名单已经去掉大部分噪声，剩下的交给分页。</p>
+<h3 id="part-348">6.2 分页而不是让模型总结</h3>
+<p>默认返回 20,000 字符，带 <code>truncated</code> 和 <code>next_start_char</code>，模型自己决定要不要往下读。按<strong>字符</strong>而不是字节切，避免切断中文。缓存放内存，最多 16 页、15 分钟过期，不落盘。</p>
+<p>为什么不像有的 Agent 那样用小模型先总结网页：Mako 只有一个模型配置，再调一次等于费用翻倍。</p>
+<h3 id="part-357">6.3 中文编码</h3>
+<p>国内不少老文档站仍是 GBK/GB2312。reqwest 的 <code>charset</code> 特性只看响应头，很多站只在 <code>&lt;meta&gt;</code> 里声明，所以自己做了“响应头 → 前 4 KB 的 meta → UTF-8”三级判断，用的是 reqwest 本来就依赖的 <code>encoding_rs</code>。</p>
+<h2 id="part-363">7. 三家搜索 API：把差异压进两个纯函数</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th></th>
+<th>博查</th>
+<th>Tavily</th>
+<th>Brave</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>请求</td>
+<td><code>POST</code> + <code>Bearer</code></td>
+<td><code>POST</code> + <code>Bearer</code></td>
+<td><code>GET</code> + <code>X-Subscription-Token</code></td>
+</tr>
+<tr>
+<td>结果位置</td>
+<td><code>data.webPages.value[]</code></td>
+<td><code>results[]</code></td>
+<td><code>web.results[]</code>（带 <code>&lt;strong&gt;</code> 高亮）</td>
+</tr>
+<tr>
+<td>错误</td>
+<td>HTTP 200 + <code>code != 200</code></td>
+<td>HTTP 状态码</td>
+<td>HTTP 状态码</td>
+</tr>
+</tbody>
+</table></div><p><code>search.rs</code> 里 <code>build()</code> 返回一个 <code>Request</code> 枚举（<strong>数据</strong>，不是已发出的请求），<code>parse()</code> 把三种响应统一成同一结构。网络部分只有一个 <code>search()</code>。这样请求体和解析都能直接单测，不需要网络。</p>
+<p>Key 管理：只从环境变量读（<code>BOCHA_API_KEY</code> / <code>TAVILY_API_KEY</code> / <code>BRAVE_SEARCH_API_KEY</code>），只放在 HTTP 头里，<code>SearchBackend</code> 手写 <code>Debug</code> 不打印 Key；自定义 <code>endpoint</code> 必须 https（本机地址除外），否则 Key 会明文传输。</p>
+<blockquote>
+<p>经验三：把“每家不一样”的部分写成“数据进、数据出”的纯函数，IO 只留一个出口。</p>
+</blockquote>
+<h2 id="part-439">8. 验证</h2>
+<ul>
+<li>单测覆盖 URL 和内网判定、HTML 清洗、GBK 解码、三家 API 的请求和响应。</li>
+<li><code>crates/mako-sdk/tests/web.rs</code> 用本地 HTTP 服务测重定向、分页缓存（翻页只发 2 个请求）、默认配置下请求根本到不了本机服务、Key 只出现在请求头。</li>
+<li><code>crates/mako-runtime/tests/web.rs</code>：审批类型是 <code>Web</code>、审批前不发请求、会话授权后不再询问、拒绝后不发请求、计划模式下可用。</li>
+<li>PTY 验收 <code>scripts/acceptance_web.py</code>：一个本地服务同时扮演模型、博查 API 和 GBK 文档页，走完整个审批流程；<code>--real-url https://pypi.org/project/requests/</code> 用真实网页验证了 DNS、TLS 和 HTTPS 代理路径，转换后 55,560 字符。</li>
+<li>真实搜索 API 没有测过（需要付费 Key）。</li>
+</ul>
+<h2 id="part-469">9. 留下的限制</h2>
+<ul>
+<li>JavaScript 渲染的页面只能拿到空壳；需要登录的页面读不到。</li>
+<li>只处理文本类内容，PDF、图片直接报错。</li>
+<li>走代理且本地 DNS 不可用时，内网检查交给代理。</li>
+<li><code>htmd</code> 对 <code>&lt;pre&gt;</code> 内不含 <code>&lt;code&gt;</code> 的代码块输出为普通文本。</li>
+</ul>
+<h2 id="part-494">10. 可以带走的经验</h2>
+<ol>
+<li>“能联网”是五行代码，“安全地、省上下文地联网”才是工作量所在。</li>
+<li>新能力用装饰器接入，复用已有的权限和审批。</li>
+<li>SSRF 防护的关键是“检查的地址 = 连接的地址”，并且每一跳都检查。</li>
+<li>给模型的内容先清洗再分页，让模型自己决定读多少。</li>
+<li>多厂商适配写成纯函数，测试不依赖网络。</li>
+</ol>
+</div><div class="refs"><a href="https://github.com/BiuBiuHu/mako/blob/v0.9.0/docs/articles/04-web-search.md">对照文章源码 ↗</a></div><nav class="pager"><a href="../#blog">← 全部文章</a><a href="05-model-output-limits.html">下一篇 →</a></nav></article><aside class="toc"><b>本篇目录</b><a href="#part-5">1. 为什么要联网</a><a href="#part-56">2. 两个工具</a><a href="#part-71">3. 接入方式：装饰器 `WebTools&lt;T&gt;`</a><a href="#part-128">4. 权限：新增 `web`，复用已有审批</a><a href="#part-175">计划模式的例外</a><a href="#part-185">5. SSRF：只检查主机名是不够的</a><a href="#part-270">6. 上下文成本：清洗 + 分页</a><a href="#part-273">6.1 HTML → Markdown</a><a href="#part-348">6.2 分页而不是让模型总结</a><a href="#part-357">6.3 中文编码</a><a href="#part-363">7. 三家搜索 API：把差异压进两个纯函数</a><a href="#part-439">8. 验证</a><a href="#part-469">9. 留下的限制</a><a href="#part-494">10. 可以带走的经验</a><a href="../#blog">← 全部文章</a></aside></main></body></html>

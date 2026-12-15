@@ -1,0 +1,151 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>模型 ID 没过时，过时的是模型周围的“元数据”：从 deepseek-flash 的 `2k/128k` 说起 · Mako 技术博客</title><meta name="description" content="用 `deepseek/deepseek-flash` 跑 Mako，状态栏显示 `2k/128k`。但 DeepSeek 官方文档写的是 **1M 上下文、384K 最大输出**（[模型与价格](https://api-docs.deepseek.com/quick_start/pricing)，"><link rel="canonical" href="https://biubiuhu.github.io/mako/blog/01-model-context-window.html"><link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.9.0"><link rel="stylesheet" href="../blog.css?v=2"></head><body class="reader"><header class="topbar"><div class="nav wrap"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></div></header><main id="main" class="wrap reading"><article class="post"><div class="byline"><a href="../#blog">← 技术博客</a> / 问题复盘 / Mako v0.9.0 · 2026-12-14</div><h1>模型 ID 没过时，过时的是模型周围的“元数据”：从 deepseek-flash 的 `2k/128k` 说起</h1><nav class="compact-toc" aria-label="正文目录"><a href="#part-5">1. 现象</a><a href="#part-29">2. 先排除最显眼的嫌疑：模型 ID</a><a href="#part-93">3. 根因：一个全局常量冒充了“模型属性”</a><a href="#part-123">4. 方案：预算跟着模型走</a><a href="#part-126">4.1 四级来源，按优先级回退</a><a href="#part-142">4.2 为什么是内置表，而不是问厂商</a><a href="#part-148">4.3 为什么只对官方 endpoint 查表</a><a href="#part-159">4.4 一个藏得很深的连带问题：字节上限</a><a href="#part-216">4.5 `usize` 改成 `Option&lt;usize&gt;`：区分“没写”和“写了 128000”</a><a href="#part-242">4.6 模型名：为什么是一整行固定文本 + 字符串替换</a><a href="#part-255">4.7 图片</a><a href="#part-261">5. 验证</a><a href="#part-281">6. 留下的限制</a><a href="#part-301">7. 可以带走的经验</a></nav><div class="essay"><blockquote>
+<p>对应修复：<a href="https://github.com/BiuBiuHu/mako/pull/35">PR #35</a>（2026-12-14）
+技术方案：<a href="https://github.com/BiuBiuHu/mako/blob/v0.9.0/docs/model-context-window/04-engineering/technical-design.md">model-context-window</a>
+关键词：滚动别名、上下文窗口、自动压缩阈值、<code>Option</code> 区分“没写”和“写了”、系统提示词</p>
+</blockquote>
+<h2 id="part-5">1. 现象</h2>
+<p>用 <code>deepseek/deepseek-flash</code> 跑 Mako，状态栏显示 <code>2k/128k</code>。但 DeepSeek 官方文档写的是 <strong>1M 上下文、384K 最大输出</strong>（<a href="https://api-docs.deepseek.com/quick_start/pricing">模型与价格</a>，2026-12-14 核对）。</p>
+<p>同时冒出来两个看起来不相关的问题：</p>
+<ul>
+<li><code>deepseek-flash</code> 官方支持图片输入，Mako 却把图片替换成文字占位，也不提供 <code>view_image</code> 工具。</li>
+<li>问模型“你是什么模型”，它只能回答“系统没有告诉我”。</li>
+</ul>
+<p>第一反应往往是：<strong>是不是模型 ID 太旧了？</strong></p>
+<h2 id="part-29">2. 先排除最显眼的嫌疑：模型 ID</h2>
+<p>DeepSeek 用的是<strong>滚动别名</strong>。<code>deepseek-flash</code> 从 2026-12-14 起指向 DeepSeek-V4.1-Flash-1214，官方<a href="https://api-docs.deepseek.com/updates">更新日志</a>明确说“直接使用 deepseek-flash 即可访问最新模型”。</p>
+<p>也就是说，请求已经打到最新模型了，ID 一个字都不用改。真正“没跟上”的，是 Mako 里<strong>围绕模型的元数据</strong>：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>元数据</th>
+<th>修复前</th>
+<th>实际</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>上下文窗口</td>
+<td>所有模型统一 128k</td>
+<td>DeepSeek、通义、智谱、Kimi、MiniMax 当前模型大多 1M，<code>glm-4.7</code> 是 200k</td>
+</tr>
+<tr>
+<td>是否支持图片</td>
+<td><code>VISION_MODELS</code> 里没有 <code>deepseek-flash</code></td>
+<td>官方支持（<code>deepseek-v4-pro</code> 不支持）</td>
+</tr>
+<tr>
+<td>模型名</td>
+<td>系统提示词只写 <code>You are Mako, a coding agent</code></td>
+<td>模型不知道自己是谁</td>
+</tr>
+</tbody>
+</table></div><blockquote>
+<p>经验一：遇到“模型表现不对”，先区分是<strong>请求发错了</strong>（ID、参数）还是<strong>本地对模型的认知错了</strong>（窗口、能力、提示词）。滚动别名让前者几乎不会出错，后者却需要人维护。</p>
+</blockquote>
+<h2 id="part-93">3. 根因：一个全局常量冒充了“模型属性”</h2>
+<p>修复前，128k 是全局配置 <code>max_context_tokens</code> 的默认值。它同时决定两件事：</p>
+<pre><code>max_context_tokens (128k)
+  ├─ 自动压缩阈值：80% ≈ 102k token 就开始把旧对话变成摘要
+  └─ 状态栏 / /context 的分母
+</code></pre>
+<p>对 1M 窗口的模型，这意味着：</p>
+<ol>
+<li><strong>过早压缩</strong>：还剩九成空间时就开始丢细节。</li>
+<li><strong>显示错误</strong>：用户以为窗口很小。</li>
+<li><strong>全局配置无法兼顾</strong>：把它改成 1000000，切到 <code>glm-4.7</code>（200k）时就会发出超长请求直接报错。</li>
+</ol>
+<p>窗口大小本来是<strong>模型的属性</strong>，却被做成了<strong>全局的配置</strong>。这才是根因。</p>
+<h2 id="part-123">4. 方案：预算跟着模型走</h2>
+<h3 id="part-126">4.1 四级来源，按优先级回退</h3>
+<pre><code>Agent::context_budget()
+  = 全局 max_context_tokens（用户显式写了才有）
+  ?? provider.context_window()
+       = providers.X.context_window（单个厂商显式声明）
+       ?? 内置官方窗口表 CONTEXT_WINDOWS（仅官方 endpoint）
+  ?? DEFAULT_MAX_CONTEXT_TOKENS = 128k（兜底）
+</code></pre>
+<p>对应代码（<code>crates/mako-runtime/src/agent.rs</code>）：</p>
+<pre><code class="language-rust"><span class="hljs-title function_ invoke__">pub</span>(<span class="hljs-keyword">crate</span>) <span class="hljs-keyword">fn</span> <span class="hljs-title function_">context_budget</span>(&amp;<span class="hljs-keyword">self</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">usize</span> {
+    <span class="hljs-keyword">self</span>.max_context_tokens
+        .<span class="hljs-title function_ invoke__">or_else</span>(|| <span class="hljs-keyword">self</span>.provider.<span class="hljs-title function_ invoke__">context_window</span>())
+        .<span class="hljs-title function_ invoke__">unwrap_or</span>(mako_sdk::config::DEFAULT_MAX_CONTEXT_TOKENS)
+}
+</code></pre>
+<p>它<strong>每次使用时现算、不缓存</strong>。所以 <code>/model</code> 切换模型后，不需要任何额外的“同步”代码，下一次 <code>context_usage()</code> 就是新模型的窗口。</p>
+<blockquote>
+<p>经验二：能现算的派生值就不要缓存。缓存意味着要在每个修改点记得更新它。</p>
+</blockquote>
+<h3 id="part-142">4.2 为什么是内置表，而不是问厂商</h3>
+<p>OpenAI 兼容接口的 <code>/models</code> 只返回模型 ID，各家都不返回窗口大小；就算将来返回，也会让启动多一次网络请求、离线时退化。内置表的代价是要随厂商更新，这和 Mako 已有的 <code>QWEN_MODELS</code> 等模型目录是同一种维护方式。兜底有两层：用户可以写 <code>context_window</code>；表里没有的模型退回 128k，最坏情况只是压缩得早，不会让请求失败。</p>
+<h3 id="part-148">4.3 为什么只对官方 endpoint 查表</h3>
+<p>同一个模型 ID 在第三方网关上可能被限制成更小的窗口。如果无条件按 ID 查表，用户经网关调用 <code>deepseek-flash</code> 时可能把 900k 的请求发过去然后报错。所以 <code>ProviderConfig::context_window()</code> 先看 <code>official_model_choices()</code> 是否非空（这个函数本来就按 host 判断是不是官方地址）。</p>
+<blockquote>
+<p>经验三：同一个名字在不同地方可能代表不同的东西。查表前先确认“这张表在这里成立”。</p>
+</blockquote>
+<h3 id="part-159">4.4 一个藏得很深的连带问题：字节上限</h3>
+<p>只改 token 预算还不够。Mako 还有一道 <code>max_context_bytes</code>（以前固定 2,000,000）作为最后的硬上限。token 估算是 <code>字节 ÷ 3</code>，1M 预算的压缩阈值 800k token ≈ 2.4MB，<strong>比 2MB 还大</strong>。不处理的话，对话会在压缩之前先撞上字节上限，大窗口等于没开。</p>
+<p>规则改成和 token 预算一样分“显式”和“自动”：</p>
+<ul>
+<li>配置里写了 <code>max_context_bytes</code>：按写的值，用户明确要的限制不被覆盖；</li>
+<li>没写：取 <code>max(2,000,000, 预算 × 4)</code>。4 比估算用的 3 多留余量，又仍是有限值。</li>
+</ul>
+<p>放弃的两个方案很值得对比：</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>为什么不选</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>默认值直接调到 4MB</td>
+<td>128k 的模型也失去保护，下次出更大的窗口还要再改</td>
+</tr>
+<tr>
+<td>无条件取 <code>max(配置值, 预算 × 4)</code></td>
+<td>用户显式写的小上限被悄悄放大，违背配置的意义</td>
+</tr>
+</tbody>
+</table></div><p>测试 <code>large_window_is_not_cut_off_by_the_default_byte_guard</code> 在旧逻辑下会失败，这正是这个连带问题的证据。</p>
+<h3 id="part-216">4.5 <code>usize</code> 改成 <code>Option&lt;usize&gt;</code>：区分“没写”和“写了 128000”</h3>
+<p>旧代码里 <code>max_context_tokens: usize</code>，默认 128000。这样就分不清用户是<strong>没写</strong>还是<strong>明确写了 128000</strong>。改成 <code>Option&lt;usize&gt;</code> 之后：</p>
+<ul>
+<li><code>None</code> 表示“跟随模型”；</li>
+<li>序列化时 <code>None</code> 被省略，TUI 保存配置不会把默认值写回文件，避免“一保存就锁死成 128k”。</li>
+</ul>
+<p>全局 <code>max_context_tokens</code> 被放在<strong>最高优先级</strong>，因为写了它的人表达的是“我只想用这么多”（控制费用、测试脚本需要小预算触发压缩）。代价是照着旧版示例写过 <code>max_context_tokens = 128000</code> 的用户升级后仍是 128k，需要删掉这一行；示例文件已改为注释掉并说明。</p>
+<blockquote>
+<p>经验四：配置项的默认值一旦被“物化”成一个具体数字，就丢失了“用户没表态”这个信息。用 <code>Option</code> 把它保留下来。</p>
+</blockquote>
+<h3 id="part-242">4.6 模型名：为什么是一整行固定文本 + 字符串替换</h3>
+<p>系统提示词有好几个派生路径：<code>refresh_system</code>、<code>enable_approvals</code>、<code>/new</code>、子代理和队友都从 <code>base_system</code> 派生。如果把模型名放在某条路径里动态拼接，就要改所有路径。现在的做法是在 <code>Agent::new</code> 里把下面这一行写进 <code>base_system</code>：</p>
+<pre><code class="language-rust"><span class="hljs-title function_ invoke__">pub</span>(<span class="hljs-keyword">crate</span>) <span class="hljs-keyword">fn</span> <span class="hljs-title function_">model_line</span>(provider: &amp;<span class="hljs-type">str</span>, model: &amp;<span class="hljs-type">str</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">String</span> {
+    <span class="hljs-built_in">format!</span>(
+        <span class="hljs-string">&quot;Underlying model: {provider}/{model}, called through the {provider} API. When asked which model you are, say so.&quot;</span>
+    )
+}
+</code></pre>
+<p>切换模型时，对 <code>messages[0]</code> 和 <code>base_system</code> 各做一次<strong>整行</strong>替换。用整行而不是只替换模型 ID，是为了不误伤项目指令里恰好出现的同名字符串。</p>
+<p>放弃的方案是“每轮请求前临时插入一条 system 消息”：它会破坏厂商的前缀缓存（每轮开头多了变化的内容），还会让会话文件和实际请求不一致。</p>
+<h3 id="part-255">4.7 图片</h3>
+<p>只把 <code>deepseek-flash</code> 加进 <code>VISION_MODELS</code>。其他厂商的多模态模型这次没有核对其 OpenAI 兼容接口的图片格式，不贸然加入，用户可以用 <code>vision_models</code> 自行开启。</p>
+<h2 id="part-261">5. 验证</h2>
+<ul>
+<li><code>crates/mako-runtime/tests/model_context.rs</code> 4 个测试：1M 窗口 → 压缩阈值 800k；切到未知模型退回 128k；切到 200k 模型随之变化；显式预算切换后仍生效；2.2MB 对话在 1M 预算下能发出；切换后系统提示词只剩新模型的一行。</li>
+<li><code>config.rs</code> 测试：官方表查找、第三方网关返回 <code>None</code>、<code>deepseek-flash</code> 支持图片而 <code>deepseek-v4-pro</code> 不支持。</li>
+<li>没有用真实 DeepSeek Key 冒烟（云端会话没有 Key）。</li>
+</ul>
+<h2 id="part-281">6. 留下的限制</h2>
+<ul>
+<li>内置表会过时。<code>kimi-k3.1-pro-highspeed</code> 官方没写窗口，按 128k 处理。</li>
+<li>预算变大后压缩触发更晚，长对话单次请求更贵、首字更慢。想控制成本就用全局 <code>max_context_tokens</code> 压低。</li>
+<li>模型看到的是别名 <code>deepseek-flash</code>，不知道具体版本号 <code>V4.1-Flash-1214</code>。</li>
+</ul>
+<h2 id="part-301">7. 可以带走的经验</h2>
+<ol>
+<li>先分清“请求错了”还是“本地认知错了”。滚动别名下，ID 通常没问题。</li>
+<li>模型属性（窗口、能力）不该做成全局配置。</li>
+<li>修一个上限时，顺着数据流检查<strong>所有</strong>相关上限，字节上限就是这样被发现的。</li>
+<li>用 <code>Option</code> 区分“没写”和“写了默认值”。</li>
+<li>能现算的值不缓存；提示词里需要替换的内容做成可精确匹配的整行。</li>
+</ol>
+</div><div class="refs"><a href="https://github.com/BiuBiuHu/mako/blob/v0.9.0/docs/articles/01-model-context-window.md">对照文章源码 ↗</a></div><nav class="pager"><a href="../#blog">← 全部文章</a><a href="02-prompt-cache-hit-rate.html">下一篇 →</a></nav></article><aside class="toc"><b>本篇目录</b><a href="#part-5">1. 现象</a><a href="#part-29">2. 先排除最显眼的嫌疑：模型 ID</a><a href="#part-93">3. 根因：一个全局常量冒充了“模型属性”</a><a href="#part-123">4. 方案：预算跟着模型走</a><a href="#part-126">4.1 四级来源，按优先级回退</a><a href="#part-142">4.2 为什么是内置表，而不是问厂商</a><a href="#part-148">4.3 为什么只对官方 endpoint 查表</a><a href="#part-159">4.4 一个藏得很深的连带问题：字节上限</a><a href="#part-216">4.5 `usize` 改成 `Option&lt;usize&gt;`：区分“没写”和“写了 128000”</a><a href="#part-242">4.6 模型名：为什么是一整行固定文本 + 字符串替换</a><a href="#part-255">4.7 图片</a><a href="#part-261">5. 验证</a><a href="#part-281">6. 留下的限制</a><a href="#part-301">7. 可以带走的经验</a><a href="../#blog">← 全部文章</a></aside></main></body></html>

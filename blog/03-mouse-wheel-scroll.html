@@ -1,0 +1,154 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>滚轮为什么会“滑出历史记录”：鼠标捕获、备用屏幕与 DECSET 1007 · Mako 技术博客</title><meta name="description" content="用户反馈：“窗口滑动，会把终端历史的记录也滑出来。”滚轮本该滚动 Mako 的对话，却冒出了别的“历史”。"><link rel="canonical" href="https://biubiuhu.github.io/mako/blog/03-mouse-wheel-scroll.html"><link rel="icon" href="../mark.svg"><link rel="stylesheet" href="../style.css?v=0.9.0"><link rel="stylesheet" href="../blog.css?v=2"></head><body class="reader"><header class="topbar"><div class="nav wrap"><a class="brand" href="../">mako<span class="word-dot">.</span></a><a href="../#blog">技术博客</a><a href="../changelog.html">更新日志</a></div></header><main id="main" class="wrap reading"><article class="post"><div class="byline"><a href="../#blog">← 技术博客</a> / 问题复盘 / Mako v0.9.0 · 2026-12-14</div><h1>滚轮为什么会“滑出历史记录”：鼠标捕获、备用屏幕与 DECSET 1007</h1><nav class="compact-toc" aria-label="正文目录"><a href="#part-5">1. 现象</a><a href="#part-29">2. 背景：终端里滚轮的三种去向</a><a href="#part-73">3. 排查</a><a href="#part-110">4. 根因</a><a href="#part-116">5. 方案：选择模式下主动开启 1007，并改变 ↑/↓ 的含义</a><a href="#part-120">5.1 唯一的切换入口</a><a href="#part-152">5.2 ↑/↓ 的新分支</a><a href="#part-159">5.3 退出时恢复终端</a><a href="#part-170">6. 考虑过但放弃的方案</a><a href="#part-230">7. 验证</a><a href="#part-276">8. 留下的限制</a><a href="#part-291">9. 可以带走的经验</a></nav><div class="essay"><blockquote>
+<p>对应修复：<a href="https://github.com/BiuBiuHu/mako/pull/37">PR #37</a>（2026-12-14）
+技术方案：<a href="https://github.com/BiuBiuHu/mako/blob/v0.9.0/docs/mouse-wheel-scroll/04-engineering/technical-design.md">mouse-wheel-scroll</a>
+关键词：TUI、alternate screen、mouse capture、alternate scroll、输入历史</p>
+</blockquote>
+<h2 id="part-5">1. 现象</h2>
+<p>用户反馈：“窗口滑动，会把终端历史的记录也滑出来。”滚轮本该滚动 Mako 的对话，却冒出了别的“历史”。</p>
+<p>这句话其实有两种可能的含义：</p>
+<ul>
+<li>A：滚出了<strong>启动 Mako 之前</strong>的 shell 输出（终端自己的回滚缓冲区）；</li>
+<li>B：输入框里冒出了<strong>之前发过的指令</strong>（Mako 的输入历史）。</li>
+</ul>
+<p>两者的成因完全不同。排查的第一步，就是搞清楚终端里的滚轮到底归谁。</p>
+<h2 id="part-29">2. 背景：终端里滚轮的三种去向</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>终端状态</th>
+<th>滚轮去向</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>程序开启了鼠标上报（<code>ESC[?1000h</code> 等，crossterm 的 <code>EnableMouseCapture</code>）</td>
+<td>终端把滚轮编码成鼠标事件（如 SGR <code>ESC[&lt;64;x;yM</code>）发给程序，<strong>自己不滚动</strong></td>
+</tr>
+<tr>
+<td>未开启鼠标上报，在<strong>主屏幕</strong></td>
+<td>终端滚动自己的回滚缓冲区，露出之前的命令行输出</td>
+</tr>
+<tr>
+<td>未开启鼠标上报，在<strong>备用屏幕</strong></td>
+<td>备用屏幕没有回滚缓冲区。支持 alternate scroll（DECSET 1007）的终端把滚轮翻译成 ↑/↓ 发给程序；不支持的什么也不做，少数实现会滚动主屏幕的历史</td>
+</tr>
+</tbody>
+</table></div><p>还有一条关键约束：<strong>鼠标捕获和终端原生拖选是互斥的</strong>。开着捕获时，拖动也被编码成鼠标事件交给程序，终端就选不中文字。所以 Mako 提供了 F6“选择模式”，临时释放鼠标捕获来复制文字。</p>
+<h2 id="part-73">3. 排查</h2>
+<p>Mako 本身已经在备用屏幕上运行，并且开了鼠标捕获。正常模式下滚轮由 Mako 自己处理、滚动对话区，这条路没问题。</p>
+<p>问题出在 F6 选择模式。修复前它只做了 <code>DisableMouseCapture</code>，状态栏还写着“此时滚轮交给终端”：</p>
+<ol>
+<li>进入选择模式后，滚轮由终端处理。我们在备用屏幕上，常见终端（xterm、GNOME Terminal/VTE、Windows Terminal、VS Code 的 xterm.js）会把滚轮翻译成 ↑/↓。</li>
+<li>Mako 收到 ↑/↓，按普通按键交给输入框 <code>Editor::key</code>。输入框是单行时，↑/↓ 的含义是<strong>翻输入历史</strong>。</li>
+<li>于是滚一下滚轮，输入框里就冒出之前发过的指令。对话区一动不动。</li>
+</ol>
+<p>这就是含义 B。</p>
+<p>含义 A（露出启动前的 shell 输出）来自终端自身：部分 Windows 环境（较老的 Win10 ConPTY、某些 IDE 内置终端）没有把鼠标事件转发给程序，或没有真正隔离备用屏幕。这时程序<strong>收不到任何事件</strong>，只能在文档里说明。</p>
+<blockquote>
+<p>经验一：用户描述的是“看到的结果”，同一个描述背后可能是两个完全不同的机制。先把可能的机制列出来，再逐个确认哪些是程序能修的。</p>
+</blockquote>
+<h2 id="part-110">4. 根因</h2>
+<p>“释放鼠标”这一步本身没错，错在没有想到释放之后滚轮会<strong>变成方向键</strong>，而方向键在 Mako 里另有含义。两个各自合理的设计（选择模式释放鼠标、单行输入框 ↑ 翻历史）组合在一起，就出了问题。</p>
+<h2 id="part-116">5. 方案：选择模式下主动开启 1007，并改变 ↑/↓ 的含义</h2>
+<pre><code>正常模式：EnableMouseCapture
+  滚轮 → Event::Mouse(ScrollUp) → view.scroll_by(...)
+
+F6 → set_select_mode(true)：DisableMouseCapture + ESC[?1007h
+  滚轮 → 终端翻译成 ↑ → Event::Key(Up)
+       → select_mode 为真 → view.scroll_by(up, 3, ...)   （不再进入输入历史）
+
+再按 F6 → set_select_mode(false)：ESC[?1007l + EnableMouseCapture
+</code></pre>
+<h3 id="part-120">5.1 唯一的切换入口</h3>
+<p><code>crates/mako-tui/src/lib.rs</code>：</p>
+<pre><code class="language-rust"><span class="hljs-keyword">const</span> ALTERNATE_SCROLL_ON: &amp;<span class="hljs-type">str</span> = <span class="hljs-string">&quot;\x1b[?1007h&quot;</span>;
+<span class="hljs-keyword">const</span> ALTERNATE_SCROLL_OFF: &amp;<span class="hljs-type">str</span> = <span class="hljs-string">&quot;\x1b[?1007l&quot;</span>;
+
+<span class="hljs-keyword">fn</span> <span class="hljs-title function_">set_select_mode</span>(view: &amp;<span class="hljs-keyword">mut</span> View, on: <span class="hljs-type">bool</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;()&gt; {
+    view.select_mode = on;
+    <span class="hljs-keyword">if</span> on {
+        execute!(io::<span class="hljs-title function_ invoke__">stdout</span>(), DisableMouseCapture,
+                 crossterm::style::<span class="hljs-title function_ invoke__">Print</span>(ALTERNATE_SCROLL_ON))?;
+    } <span class="hljs-keyword">else</span> {
+        execute!(io::<span class="hljs-title function_ invoke__">stdout</span>(), crossterm::style::<span class="hljs-title function_ invoke__">Print</span>(ALTERNATE_SCROLL_OFF),
+                 EnableMouseCapture)?;
+    }
+    <span class="hljs-title function_ invoke__">Ok</span>(())
+}
+</code></pre>
+<p>几个细节：</p>
+<ul>
+<li>crossterm 0.28 没有 1007 对应的 <code>Command</code>，所以用 <code>Print</code> 原样写转义序列。</li>
+<li>进入时先关捕获再开 1007，退出时先关 1007 再开捕获，避免出现“两者都关”的窗口期。</li>
+<li>所有改 <code>select_mode</code> 的地方都走这个函数，保证 <code>view.select_mode</code> 和终端的实际模式一致。从 F2/F3 设置页返回时原来直接写 <code>view.select_mode = false</code>，现在也改成调用它。</li>
+</ul>
+<blockquote>
+<p>经验二：程序内的一个布尔量如果对应着外部（终端）的一个状态，就只给它留一个修改入口，在入口里同时改两边。</p>
+</blockquote>
+<h3 id="part-152">5.2 ↑/↓ 的新分支</h3>
+<pre><code class="language-rust">KeyCode::Up | KeyCode::Down <span class="hljs-keyword">if</span> view.select_mode =&gt;
+    view.<span class="hljs-title function_ invoke__">scroll_by</span>(key.code == KeyCode::Up, <span class="hljs-number">3</span>, view.tools_focused),
+</code></pre>
+<p>这个分支写在落到 <code>view.editor.key(key)</code> 的默认分支之前。步长 3 和鼠标滚轮分支一致，手感相同。</p>
+<h3 id="part-159">5.3 退出时恢复终端</h3>
+<p><code>Restore::drop</code> 补发 <code>ESC[?1007l</code>，不把 alternate scroll 留给用户的 shell。<code>Drop</code> 在 panic 和错误路径上也会执行。</p>
+<blockquote>
+<p>经验三：TUI 打开的每一个终端模式，都要在退出路径上关掉。用 <code>Drop</code> 守卫比在每个 return 前手动清理可靠。</p>
+</blockquote>
+<h2 id="part-170">6. 考虑过但放弃的方案</h2>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+<th>方案</th>
+<th>为什么放弃</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>选择模式下保持鼠标捕获，自己实现拖选高亮 + OSC 52 复制</td>
+<td>要自己处理选区、高亮、宽字符和换行；OSC 52 在不少终端（尤其 Windows 公司环境）被禁用</td>
+</tr>
+<tr>
+<td>取消选择模式，提示按住 Shift 拖选</td>
+<td>Shift 绕过捕获是多数终端的约定，但不是全部（部分 IDE 终端、Windows conhost）</td>
+</tr>
+<tr>
+<td>只开 1007，不改 ↑/↓</td>
+<td>这正是 bug 本身：1007 把滚轮变成 ↑/↓</td>
+</tr>
+<tr>
+<td>正常模式也把 ↑/↓ 改成滚动</td>
+<td>正常模式下 ↑/↓ 是多行编辑和历史回溯的核心操作</td>
+</tr>
+<tr>
+<td>启动时清空终端回滚缓冲区（<code>ESC[3J</code>）</td>
+<td>会销毁用户 shell 里的历史输出，破坏性操作</td>
+</tr>
+</tbody>
+</table></div><p>取舍：选择模式下 ↑/↓ 不能移动光标、不能翻历史。选择模式本来就是“阅读 + 复制”的临时状态，按 F6 就回到编辑。</p>
+<h2 id="part-230">7. 验证</h2>
+<p>PTY 验收脚本 <code>scripts/acceptance_wheel_scroll.py</code> 用 pyte 模拟终端，跑真实二进制：</p>
+<ol>
+<li>启动后确认输出了 <code>ESC[?1049h</code>（备用屏幕）和 <code>ESC[?1000h</code>（鼠标捕获）；</li>
+<li>提交一条 <code>HISTORY_PROBE</code> 使其进入输入历史；</li>
+<li>正常模式发 SGR 滚轮事件，对话区标题变为“阅读历史”；</li>
+<li>F6 后确认 <code>ESC[?1000l</code> 和 <code>ESC[?1007h</code>；发 ↑（模拟终端翻译后的滚轮），对话区滚动，输入框<strong>不出现</strong> <code>HISTORY_PROBE</code>；</li>
+<li>再按 F6，确认 <code>ESC[?1007l</code> 和 <code>ESC[?1000h</code>，↑ 恢复为输入历史；</li>
+<li>退出时确认发出 <code>ESC[?1007l</code>。</li>
+</ol>
+<p>对修复前的二进制跑同一脚本，第 4 步失败，复现了用户看到的现象。</p>
+<blockquote>
+<p>经验四：TUI 的问题很难用单元测试覆盖。直接检查程序<strong>写给终端的转义序列</strong>，再用终端模拟器看屏幕内容，是可靠的验收方式。</p>
+</blockquote>
+<h2 id="part-276">8. 留下的限制</h2>
+<ul>
+<li>终端不支持 1007：选择模式下滚轮可能无效，用 PgUp/PgDn。</li>
+<li>终端不把鼠标事件交给程序：正常模式下滚轮也会滚动终端自己的缓冲区（含义 A），程序内无法修复。建议换用 Windows Terminal 等支持鼠标上报的终端。</li>
+</ul>
+<h2 id="part-291">9. 可以带走的经验</h2>
+<ol>
+<li>先列出用户描述背后的所有可能机制，再区分哪些能修。</li>
+<li>释放一种输入（鼠标）时，想一想它会以什么形式回来（方向键）。</li>
+<li>对应外部状态的标志位只留一个修改入口。</li>
+<li>终端模式在 <code>Drop</code> 里统一恢复。</li>
+<li>用 PTY + 终端模拟器验收 TUI，并用旧二进制证明脚本确实能抓到 bug。</li>
+</ol>
+</div><div class="refs"><a href="https://github.com/BiuBiuHu/mako/blob/v0.9.0/docs/articles/03-mouse-wheel-scroll.md">对照文章源码 ↗</a></div><nav class="pager"><a href="../#blog">← 全部文章</a><a href="04-web-search.html">下一篇 →</a></nav></article><aside class="toc"><b>本篇目录</b><a href="#part-5">1. 现象</a><a href="#part-29">2. 背景：终端里滚轮的三种去向</a><a href="#part-73">3. 排查</a><a href="#part-110">4. 根因</a><a href="#part-116">5. 方案：选择模式下主动开启 1007，并改变 ↑/↓ 的含义</a><a href="#part-120">5.1 唯一的切换入口</a><a href="#part-152">5.2 ↑/↓ 的新分支</a><a href="#part-159">5.3 退出时恢复终端</a><a href="#part-170">6. 考虑过但放弃的方案</a><a href="#part-230">7. 验证</a><a href="#part-276">8. 留下的限制</a><a href="#part-291">9. 可以带走的经验</a><a href="../#blog">← 全部文章</a></aside></main></body></html>
