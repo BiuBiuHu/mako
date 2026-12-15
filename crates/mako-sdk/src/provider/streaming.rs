@@ -27,6 +27,10 @@ impl Accumulator {
         let Some(choice) = value["choices"].as_array().and_then(|a| a.first()) else {
             return Ok(());
         };
+        // Older Moonshot streams put the final usage inside the choice.
+        if self.usage.is_null() && !choice["usage"].is_null() {
+            self.usage = choice["usage"].clone();
+        }
         if let Some(finish) = choice["finish_reason"].as_str() {
             self.finish = Some(finish.into());
         }
@@ -131,6 +135,11 @@ impl OpenAiCompatible {
         );
         let mut body = self.request_body(messages, tools);
         body["stream"] = json!(true);
+        // OpenAI-compatible streams carry no usage (and so no cache hits)
+        // unless asked. `extra_body.stream_options` overrides this.
+        if body.get("stream_options").is_none() {
+            body["stream_options"] = json!({"include_usage": true});
+        }
         for attempt in 0..3u32 {
             let mut response = self
                 .client
@@ -255,5 +264,31 @@ mod tests {
         let message = a.complete().unwrap().message;
         assert_eq!(message.extra["reasoning_content"], "先看文件");
         assert_eq!(message.content.as_deref(), Some("答案"));
+    }
+
+    #[test]
+    fn usage_arrives_in_a_trailing_chunk_without_choices() {
+        // DeepSeek/DashScope with include_usage: every chunk carries "usage": null,
+        // then a final chunk has empty choices and the totals.
+        let mut a = Accumulator::default();
+        for data in [
+            r#"{"choices":[{"delta":{"role":"assistant","content":"好"}}],"usage":null}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":null}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":3019,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":2048}}}"#,
+            "[DONE]",
+        ] {
+            a.event(data, &|_| {}).unwrap();
+        }
+        let usage = a.complete().unwrap().usage;
+        assert_eq!(PromptCache::from_usage(&usage).unwrap().cached_tokens, 2048);
+        // Older Moonshot: usage inside the final choice.
+        let mut a = Accumulator::default();
+        a.event(
+            r#"{"choices":[{"delta":{"content":"x"},"finish_reason":"stop","usage":{"prompt_tokens":10,"cached_tokens":8}}]}"#,
+            &|_| {},
+        )
+        .unwrap();
+        a.event("[DONE]", &|_| {}).unwrap();
+        assert_eq!(a.complete().unwrap().usage["cached_tokens"], 8);
     }
 }

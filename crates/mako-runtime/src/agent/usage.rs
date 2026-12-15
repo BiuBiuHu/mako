@@ -21,6 +21,42 @@ pub struct ContextUsage {
     pub tool_result_tokens: usize,
     pub messages: usize,
     pub largest_tool_results: Vec<ToolResultSize>,
+    /// Provider prompt-cache hits; see docs/cache-hit-rate.
+    pub cache: CacheStats,
+}
+
+/// Prompt-cache hits of the lead agent's model requests in this conversation.
+/// Runtime state only: reset by `/new` and `/resume`, never persisted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheStats {
+    /// The most recent request, `None` when it reported no cache fields.
+    pub last: Option<mako_sdk::PromptCache>,
+    /// Requests that reported cache fields, and their summed tokens.
+    pub requests: usize,
+    pub prompt_tokens: u64,
+    pub cached_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+impl CacheStats {
+    pub(crate) fn record(&mut self, usage: &Value) {
+        self.last = mako_sdk::PromptCache::from_usage(usage);
+        if let Some(cache) = self.last {
+            self.requests += 1;
+            self.prompt_tokens += cache.prompt_tokens;
+            self.cached_tokens += cache.cached_tokens;
+            self.cache_write_tokens += cache.cache_write_tokens;
+        }
+    }
+
+    /// Token-weighted hit rate of the whole conversation, `None` before any report.
+    pub fn session_percent(&self) -> Option<u64> {
+        (self.requests > 0).then(|| {
+            (self.cached_tokens * 100)
+                .checked_div(self.prompt_tokens)
+                .unwrap_or(0)
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +90,7 @@ impl Agent {
             provider_prompt_tokens: self.last_prompt.map(|(tokens, _)| tokens),
             tool_definition_tokens: estimate_tokens(serde_json::to_vec(&definitions)?.len()),
             messages: self.session.messages.len(),
+            cache: self.cache,
             ..Default::default()
         };
         let mut results = Vec::new();

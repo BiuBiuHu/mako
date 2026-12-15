@@ -809,6 +809,7 @@ async fn sse_server(done: bool) -> (String, JoinHandle<()>) {
         }
         let body: Value = serde_json::from_slice(&request[end..end + len]).unwrap();
         assert_eq!(body["stream"], true);
+        assert_eq!(body["stream_options"]["include_usage"], true);
         socket
             .write_all(
                 b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",

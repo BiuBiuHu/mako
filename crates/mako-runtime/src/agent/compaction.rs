@@ -68,6 +68,7 @@ impl Agent {
             .as_u64()
             .or_else(|| usage["input_tokens"].as_u64())
             .map(|tokens| (tokens as usize, sent_messages));
+        self.cache.record(usage);
     }
 
     /// Compact the conversation. Automatic runs stop after pruning when that is
