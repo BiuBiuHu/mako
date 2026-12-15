@@ -274,11 +274,12 @@ fn model_choices_keep_catalog_metadata_out_of_api_requests_and_use_supported_par
                 body.get("models").is_none(),
                 "the picker catalog is not an API parameter"
             );
-            if name == "qwen" {
+            if name == "qwen" || name == "qwen-token-plan" {
                 assert_eq!(body["enable_thinking"], true);
                 assert_eq!(body["preserve_thinking"], true);
                 assert_eq!(body["max_completion_tokens"], 32768);
-                if model.starts_with("qwen3.") {
+                // thinking_display is a Qwen4-Max extension.
+                if !model.starts_with("qwen4") {
                     assert!(body.get("thinking_display").is_none(), "{model}");
                 } else {
                     assert_eq!(body["thinking_display"], "summarized");

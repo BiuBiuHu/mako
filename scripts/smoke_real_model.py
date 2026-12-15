@@ -27,6 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 KEY_ENV = {
     "qwen": "DASHSCOPE_API_KEY",
+    "qwen-token-plan": "QIANWEN_TOKEN_PLAN_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
     "glm": "ZAI_API_KEY",
     "kimi": "MOONSHOT_API_KEY",
