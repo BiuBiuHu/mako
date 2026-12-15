@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "systems": [
+    {
+      "id": "web",
+      "platform": "web",
+      "present": false,
+      "evidence": [
+        "docs/stream-release/06-ops/release-plan.md"
+      ]
+    },
+    {
+      "id": "desktop",
+      "platform": "desktop",
+      "present": true,
+      "evidence": [
+        "docs/stream-release/06-ops/release-plan.md"
+      ]
+    },
+    {
+      "id": "mobile",
+      "platform": "mobile",
+      "present": false,
+      "evidence": [
+        "docs/stream-release/06-ops/release-plan.md"
+      ]
+    },
+    {
+      "id": "website",
+      "platform": "website",
+      "present": true,
+      "evidence": [
+        "docs/stream-release/06-ops/release-plan.md"
+      ]
+    },
+    {
+      "id": "gui",
+      "platform": "other",
+      "present": false,
+      "evidence": [
+        "docs/stream-release/06-ops/release-plan.md"
+      ]
+    },
+    {
+      "id": "providers",
+      "platform": "other",
+      "present": true,
+      "evidence": [
+        "docs/stream-release/06-ops/release-plan.md"
+      ]
+    }
+  ]
+}
