@@ -145,6 +145,13 @@ def stdio(mode, logfile):
 
 def http(mode, portfile):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from socketserver import TCPServer
+
+    class LoopbackHTTPServer(ThreadingHTTPServer):
+        def server_bind(self):
+            # The fixture binds a numeric loopback address and needs no reverse DNS.
+            TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
 
     sessions = set()
     seen = []
@@ -237,7 +244,7 @@ def http(mode, portfile):
             else:
                 self.reply(200, error(id_, -32601, "Method not found"))
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
     with open(portfile + ".tmp", "w") as f:
         f.write(str(server.server_address[1]))
     os.replace(portfile + ".tmp", portfile)
