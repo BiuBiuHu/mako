@@ -15,6 +15,16 @@ pub enum ProgressEvent {
     ReasoningDelta {
         text: String,
     },
+    /// The model connection broke before the reply was complete (see
+    /// `mako_sdk::StreamInterrupted`). Nothing from the broken reply was
+    /// executed; the same request is sent again after `delay_secs`. Hosts should
+    /// set aside the partial reasoning/answer shown so far.
+    ModelRetry {
+        attempt: u32,
+        max_attempts: u32,
+        delay_secs: u64,
+        error: String,
+    },
     SubagentStarted {
         name: String,
     },

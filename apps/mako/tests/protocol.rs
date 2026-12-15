@@ -883,3 +883,122 @@ async fn disconnected_stream_does_not_execute_partially_received_tool() {
     assert!(!temp.path().join("stream.txt").exists());
     task.await.unwrap();
 }
+
+/// How one streamed reply ends (docs/stream-resilience, triage M-01).
+enum SseEnd {
+    /// Complete stream with `finish_reason` and `[DONE]`.
+    Done,
+    /// Server closes cleanly mid-reply (no finish_reason, no `[DONE]`).
+    Close,
+    /// Connection reset mid-reply, like "connection abort (os error 53)".
+    Reset,
+}
+
+async fn sse_script(replies: Vec<(Vec<&'static str>, SseEnd)>) -> (String, JoinHandle<usize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1/", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        let mut served = 0;
+        for (events, end) in replies {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            loop {
+                let mut buffer = [0; 8192];
+                let count = socket.read(&mut buffer).await.unwrap();
+                request.extend_from_slice(&buffer[..count]);
+                let text = String::from_utf8_lossy(&request);
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let len = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap();
+                    if body.len() >= len {
+                        break;
+                    }
+                }
+            }
+            served += 1;
+            let mut out = String::from(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            );
+            for event in events {
+                out.push_str(&format!("data: {event}\n\n"));
+            }
+            if matches!(end, SseEnd::Done) {
+                out.push_str("data: [DONE]\n\n");
+            }
+            socket.write_all(out.as_bytes()).await.unwrap();
+            socket.flush().await.unwrap();
+            match end {
+                SseEnd::Reset => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    #[allow(deprecated)]
+                    socket.set_linger(Some(Duration::ZERO)).unwrap();
+                    drop(socket);
+                }
+                _ => socket.shutdown().await.unwrap(),
+            }
+        }
+        served
+    });
+    (address, task)
+}
+
+#[tokio::test]
+async fn broken_streams_are_typed_and_retried_without_side_effects() {
+    use mako_runtime::ProgressEvent;
+    let thinking = r#"{"choices":[{"delta":{"content":"","reasoning_content":"先想一想"}}]}"#;
+    let write = r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"w","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"once.txt\",\"content\":\"1\"}"}}]}}]}"#;
+    let answer = r#"{"choices":[{"delta":{"content":"完成"},"finish_reason":"stop"}]}"#;
+    let (url, task) = sse_script(vec![
+        // A half-sent tool call, then a reset: it must not be executed.
+        (vec![thinking, write], SseEnd::Reset),
+        (vec![thinking], SseEnd::Close),
+        (vec![thinking, answer], SseEnd::Done),
+    ])
+    .await;
+    let provider = OpenAiCompatible::new(provider_config(url), "test-key".into(), 5).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let tools = WorkspaceTools::new(
+        temp.path(),
+        Permissions {
+            write: true,
+            shell: false,
+            mcp: false,
+            web: false,
+        },
+    )
+    .unwrap();
+    let mut agent = Agent::new(Box::new(provider), tools, "qwen", "qwen4-max", 4, 100_000);
+    let retries = Mutex::new(Vec::new());
+    let emit = |event: ProgressEvent| {
+        if let ProgressEvent::ModelRetry { attempt, error, .. } = event {
+            retries.lock().unwrap().push((attempt, error));
+        }
+    };
+    let result = agent
+        .run_with_control("写文件", &Default::default(), &emit)
+        .await
+        .unwrap();
+    assert_eq!(result.text, "完成");
+    assert!(
+        !temp.path().join("once.txt").exists(),
+        "half-received tool call ran"
+    );
+    let retries = retries.into_inner().unwrap();
+    assert_eq!(retries.len(), 2, "{retries:?}");
+    assert!(retries[0].1.starts_with("读取模型流失败"), "{retries:?}");
+    assert!(retries[1].1.contains("[DONE] 前中断"), "{retries:?}");
+    assert!(!retries.iter().any(|(_, e)| e.contains("test-key")));
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap(),
+        3
+    );
+}

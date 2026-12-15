@@ -150,3 +150,7 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 ## 0.5.0 可见思考进度
 
 流式服务提供 `reasoning_content` 或 `reasoning` 时，Runtime 发出 progress / reasoning_delta，携带 `text` 字段；正文仍使用 model_text_delta。新增事件不改变请求、工具或会话存储格式。客户端可按需显示或忽略 reasoning_delta，旧 provider 的默认实现仍仅产生正文进度。
+
+### 0.9.x：模型连接中断自动重试
+
+新增进度事件 `model_retry {attempt, max_attempts, delay_secs, error}`：模型连接在回复完整之前断开（请求发不出去、响应体中途断开、流在 `[DONE]` 前被关闭）时，Runtime 会在 `delay_secs` 秒后用同一份对话重发，最多 `max_attempts` 次。中断的那次回复不写入会话、其中的工具调用不执行；客户端应把已经显示的半截思考/正文标为作废。重试用完仍失败时照常发出 `failed`。`continue`（`/retry`）遇到已暂停的目标时改为恢复目标（等同 `/goal resume`）。设计见 `docs/stream-resilience/04-engineering/technical-design.md`。

@@ -118,6 +118,40 @@ impl std::fmt::Display for OutputTruncated {
 
 impl std::error::Error for OutputTruncated {}
 
+/// The connection to the model broke before the reply was complete: the
+/// request could not be sent, or the response body stopped mid-way (for
+/// example `Software caused connection abort (os error 53)` on macOS). Nothing
+/// of the partial reply has been acted on, so callers may safely send the same
+/// request again. Typed so the agent loop can retry instead of failing the run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamInterrupted {
+    /// User-facing description, already redacted.
+    pub message: String,
+}
+
+impl std::fmt::Display for StreamInterrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for StreamInterrupted {}
+
+/// `error: source: source…`, the same text anyhow's `{:#}` would show.
+pub(crate) fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(next) = source {
+        let part = next.to_string();
+        if !text.ends_with(&part) {
+            text.push_str(": ");
+            text.push_str(&part);
+        }
+        source = next.source();
+    }
+    text
+}
+
 /// Per-request adjustments on top of the provider configuration.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RequestOptions {
@@ -262,6 +296,12 @@ impl OpenAiCompatible {
             // successful read resets the timer; only a silent connection times out.
             .read_timeout(Duration::from_secs(timeout_secs))
             .connect_timeout(Duration::from_secs(15))
+            // Long reasoning streams can keep one connection open for minutes.
+            // TCP keepalive stops NAT/proxies from dropping it as idle, and a
+            // short pool idle time avoids reusing a connection the other side
+            // already closed (both surface as "connection abort" mid-body).
+            .tcp_keepalive(Duration::from_secs(30))
+            .pool_idle_timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
@@ -269,6 +309,33 @@ impl OpenAiCompatible {
             api_key,
             client,
         })
+    }
+
+    /// A failed `send()`. Connection-level failures (refused, reset, timed
+    /// out, TLS) are [`StreamInterrupted`] so the agent can retry; an invalid
+    /// request is not.
+    pub(crate) fn send_error(&self, error: reqwest::Error, prefix: &str) -> anyhow::Error {
+        let builder = error.is_builder();
+        let message = format!(
+            "{prefix}{}",
+            self.redact(&error_chain(&error.without_url()))
+        );
+        if builder {
+            anyhow::anyhow!(message)
+        } else {
+            StreamInterrupted { message }.into()
+        }
+    }
+
+    /// The response body broke off after the request was accepted.
+    pub(crate) fn body_error(&self, error: reqwest::Error, prefix: &str) -> anyhow::Error {
+        StreamInterrupted {
+            message: format!(
+                "{prefix}{}",
+                self.redact(&error_chain(&error.without_url()))
+            ),
+        }
+        .into()
     }
 
     pub fn request_body(&self, messages: &[Message], tools: &[Value]) -> Value {
@@ -367,12 +434,7 @@ impl ModelProvider for OpenAiCompatible {
                 .json(&body)
                 .send()
                 .await
-                .map_err(|e| {
-                    anyhow::anyhow!(
-                        "模型连接失败: {}",
-                        self.redact(&e.without_url().to_string())
-                    )
-                })?;
+                .map_err(|e| self.send_error(e, "模型连接失败: "))?;
             let status = response.status();
             if (status.as_u16() == 429 || status.is_server_error()) && attempt < 2 {
                 let retry_secs = response
@@ -389,7 +451,11 @@ impl ModelProvider for OpenAiCompatible {
             // Bound response memory even when the server does not send Content-Length.
             let mut response = response;
             let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.context("读取模型响应失败")? {
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|e| self.body_error(e, "读取模型响应失败: "))?
+            {
                 ensure!(
                     bytes.len() + chunk.len() <= MAX_RESPONSE_BYTES,
                     response_too_large()

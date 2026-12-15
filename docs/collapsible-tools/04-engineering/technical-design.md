@@ -39,7 +39,7 @@ OpenAI 兼容流把思考内容放在 `delta.reasoning_content`（部分厂商�
 
 - SDK 新增 `StreamDelta::{Text, Reasoning}` 与 `ModelProvider::complete_streaming`。它的默认实现调用原有的 `complete_with_progress`，所以已有的自定义 provider 不用改，只是不报告思考内容。`OpenAiCompatible` 覆盖它，在收到 `reasoning_content`/`reasoning` 时发出 `Reasoning`，同时照旧把思考内容保存进 `extra`。
 - Runtime 新增进度事件 `ReasoningDelta`，JSONL 宿主也能收到。
-- TUI 在思考期间显示“◌ 思考中 · N 字”，并用灰色显示最后 6 行；状态行改为“正在思考”。一旦开始输出正文、开始调用工具、进入下一轮或任务结束，这段思考就折叠成一行“▸ 思考 · N 字”，用 Ctrl+O 展开全文。
+- TUI 在思考期间显示“◌ 思考中 · N 字”，并用灰色显示最后 6 个**可见行**（先按终端宽度折行再取尾部，高度稳定；思考超过 64k 字后只保留最近 64k 字并在标题标明，见 [stream-resilience](../../stream-resilience/04-engineering/technical-design.md)）；状态行改为“正在思考”。一旦开始输出正文、开始调用工具、进入下一轮或任务结束，这段思考就折叠成一行“▸ 思考 · N 字”，用 Ctrl+O 展开全文。
 
 ### 为什么这样做
 

@@ -558,11 +558,9 @@ impl Agent {
                     }
                 })
             };
-            let completion = tokio::select! {
-                biased;
-                _ = cancellation.cancelled() => return Err(Cancelled.into()),
-                response = self.provider.complete_streaming(&self.session.messages, definitions, &delta) => response?,
-            };
+            let completion = self
+                .complete_with_retry(definitions, cancellation, emit, &delta)
+                .await?;
             self.record_usage(&completion.usage, self.session.messages.len());
             self.emit_context_usage(emit);
             let message = completion.message;
@@ -826,7 +824,57 @@ impl Agent {
     }
 }
 
+/// Automatic retries after a broken model connection, and the wait before each.
+pub(crate) const STREAM_RETRY_DELAYS: [u64; 2] = [1, 3];
+
 impl Agent {
+    /// One model request. A connection that breaks before the reply is complete
+    /// ([`mako_sdk::StreamInterrupted`]) is retried with the same transcript:
+    /// the partial reply was never added to the session and none of its tool
+    /// calls ran, so sending the request again cannot repeat an action.
+    async fn complete_with_retry(
+        &self,
+        definitions: &[Value],
+        cancellation: &CancellationToken,
+        emit: &(dyn Fn(ProgressEvent) + Send + Sync),
+        delta: &(dyn for<'text> Fn(mako_sdk::StreamDelta<'text>) + Send + Sync),
+    ) -> Result<mako_sdk::Completion> {
+        let mut attempt = 0usize;
+        loop {
+            let response = tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => return Err(Cancelled.into()),
+                response = self.provider.complete_streaming(&self.session.messages, definitions, delta) => response,
+            };
+            let error = match response {
+                Ok(completion) => return Ok(completion),
+                Err(error) => error,
+            };
+            let Some(interrupted) = error.downcast_ref::<mako_sdk::StreamInterrupted>() else {
+                return Err(error);
+            };
+            let Some(&delay_secs) = STREAM_RETRY_DELAYS.get(attempt) else {
+                return Err(error.context(format!(
+                    "模型连接连续中断 {} 次，已自动重试 {} 次仍失败",
+                    attempt + 1,
+                    attempt
+                )));
+            };
+            attempt += 1;
+            emit(ProgressEvent::ModelRetry {
+                attempt: attempt as u32,
+                max_attempts: STREAM_RETRY_DELAYS.len() as u32,
+                delay_secs,
+                error: interrupted.message.clone(),
+            });
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => return Err(Cancelled.into()),
+                _ = tokio::time::sleep(std::time::Duration::from_secs(delay_secs)) => {}
+            }
+        }
+    }
+
     /// One tool call with whitelist, approval, undo record and progress events;
     /// shared by direct model calls and calls made from Code Mode scripts.
     pub(crate) async fn execute_tool_call(
