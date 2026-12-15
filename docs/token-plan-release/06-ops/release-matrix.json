@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "environment": "production",
-  "status": "preview-verified",
+  "status": "complete",
   "candidateCommit": "4e15282b949315ec357c251d3c944bbdaf1854c6",
   "userVisibleChange": true,
   "behaviorId": "mako-0.10.0-token-plan",
@@ -27,7 +27,7 @@
         "docs/token-plan-release/06-ops/release-plan.md"
       ],
       "verification": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/token-plan-release/05-testing/test-report.md"
         ]
@@ -41,7 +41,7 @@
         "docs/token-plan-release/06-ops/release-plan.md"
       ],
       "verification": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/token-plan-release/05-testing/test-report.md"
         ]
@@ -54,9 +54,21 @@
         "docs/token-plan-release/06-ops/release-plan.md"
       ],
       "regression": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/token-plan-release/05-testing/test-report.md"
+        ]
+      },
+      "deployment": {
+        "id": "release-v0.10.0",
+        "sourceCommit": "4e15282b949315ec357c251d3c944bbdaf1854c6",
+        "version": "0.10.0",
+        "entrypoint": "https://github.com/BiuBiuHu/mako/releases/tag/v0.10.0",
+        "environment": "production",
+        "behaviorId": "mako-0.10.0-token-plan",
+        "evidence": [
+          "docs/token-plan-release/06-ops/artifact-evidence.json",
+          "docs/token-plan-release/06-ops/observation.json"
         ]
       }
     },
@@ -68,7 +80,7 @@
         "docs/token-plan-release/06-ops/release-plan.md"
       ],
       "verification": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/token-plan-release/05-testing/test-report.md"
         ]
@@ -82,7 +94,7 @@
         "docs/token-plan-release/06-ops/release-plan.md"
       ],
       "verification": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/token-plan-release/05-testing/test-report.md"
         ]
@@ -95,9 +107,21 @@
         "docs/token-plan-release/06-ops/release-plan.md"
       ],
       "regression": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/token-plan-release/05-testing/test-report.md"
+        ]
+      },
+      "deployment": {
+        "id": "pages-069abe7854700c913d3c098d6eab615c74079afb",
+        "sourceCommit": "069abe7854700c913d3c098d6eab615c74079afb",
+        "version": "0.10.0",
+        "entrypoint": "https://biubiuhu.github.io/mako/",
+        "environment": "production",
+        "behaviorId": "mako-0.10.0-token-plan",
+        "evidence": [
+          "docs/token-plan-release/06-ops/artifact-evidence.json",
+          "docs/token-plan-release/06-ops/observation.json"
         ]
       }
     },
@@ -109,7 +133,7 @@
         "docs/token-plan-release/06-ops/release-plan.md"
       ],
       "verification": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/token-plan-release/05-testing/test-report.md"
         ]
@@ -123,7 +147,7 @@
         "docs/token-plan-release/06-ops/release-plan.md"
       ],
       "verification": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/token-plan-release/05-testing/test-report.md"
         ]
@@ -147,6 +171,62 @@
       "status": "passed",
       "evidence": [
         "docs/token-plan-release/06-ops/release-plan.md"
+      ]
+    },
+    "userVerification": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "syntheticProbes": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "runtimeLogs": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "aliasDrift": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "publicEntrypoints": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "worktreeSync": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "worktreeCleanup": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "dataAfter": {
+      "status": "not-applicable",
+      "reason": "没有数据库、服务端或队列部署，测试副作用均隔离",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md"
       ]
     }
   }

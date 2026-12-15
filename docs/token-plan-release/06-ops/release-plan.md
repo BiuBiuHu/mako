@@ -9,3 +9,5 @@
 使用独立 clone 和 work/release-0.10.0 保存源码、日志、产物，无新建 Git worktree。保留原有 jackal/ 和三个未跟踪 HTML，并核对摘要。公开验证后同步本机 mako 和 ./mako。
 
 候选 4e15282b949315ec357c251d3c944bbdaf1854c6，官网 069abe7854700c913d3c098d6eab615c74079afb。
+
+公开发布、官网上线、下载升级回退及观察完成，见 artifact-evidence.json 和 observation.json。
