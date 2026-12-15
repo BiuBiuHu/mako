@@ -106,6 +106,9 @@ struct RunOptions {
     /// 允许调用 MCP 外部工具（非交互模式；交互模式下按次审批）
     #[arg(long)]
     allow_mcp: bool,
+    /// 允许联网：web_fetch 读取网页、web_search 调用搜索 API（非交互模式；交互模式下按次审批）
+    #[arg(long)]
+    allow_web: bool,
     /// 启动工作区 .mcp.json / .mako/mcp.json 中的 MCP 服务器（会在本机执行其中的命令）
     #[arg(long)]
     trust_project_mcp: bool,
@@ -139,6 +142,7 @@ impl RunOptions {
             allow_write: false,
             allow_shell: false,
             allow_mcp: false,
+            allow_web: false,
             trust_project_mcp: false,
             code_mode: false,
             max_steps: None,
@@ -195,6 +199,7 @@ fn build_agent(
             write: options.allow_write,
             shell: options.allow_shell,
             mcp: options.allow_mcp,
+            web: options.allow_web,
         },
     )?;
     // Servers connect in the background; each run waits until they are ready.
@@ -203,7 +208,8 @@ fn build_agent(
         &config.mcp_servers,
         options.trust_project_mcp,
     );
-    let tools = mako_sdk::McpTools::new(workspace, hub);
+    let tools =
+        mako_sdk::WebTools::new(mako_sdk::McpTools::new(workspace, hub), config.web.clone())?;
     let steps = options.max_steps.unwrap_or(config.max_steps);
     ensure!((1..=1000).contains(&steps), "max_steps 应为 1..=1000");
     let mut agent = Agent::new(

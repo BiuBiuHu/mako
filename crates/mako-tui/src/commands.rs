@@ -65,7 +65,7 @@ pub async fn execute(runtime: &RuntimeHandle, prompt: &str) -> Result<String> {
         "/status" => {
             let s = runtime.snapshot();
             Ok(format!(
-                "工作区：{}\n模型：{}/{}\n状态：{:?} · {}\n写入：{}；Shell：{}；MCP：{}\n凭证来源：{}\nAPI：{}\n系统钥匙串弹窗需要 Mac 登录密码，API Key 仍在凭证设置页输入。",
+                "工作区：{}\n模型：{}/{}\n状态：{:?} · {}\n写入：{}；Shell：{}；MCP：{}；联网：{}\n联网搜索：{}\n凭证来源：{}\nAPI：{}\n系统钥匙串弹窗需要 Mac 登录密码，API Key 仍在凭证设置页输入。",
                 s.workspace.display(),
                 s.provider,
                 s.model,
@@ -74,6 +74,10 @@ pub async fn execute(runtime: &RuntimeHandle, prompt: &str) -> Result<String> {
                 s.permissions.write,
                 s.permissions.shell,
                 s.permissions.mcp,
+                s.permissions.web,
+                runtime
+                    .web_search_status()
+                    .map_or_else(|| "当前宿主未启用".into(), |s| s.describe()),
                 s.credential_source,
                 s.endpoint
             ))
@@ -88,8 +92,12 @@ pub async fn execute(runtime: &RuntimeHandle, prompt: &str) -> Result<String> {
             }
             let s = runtime.snapshot();
             Ok(format!(
-                "写入：{}\nShell：{}\nMCP 工具：{}\n交互审批：{}\n/permissions reset 撤销当前会话预授权；需先完成或取消运行。\nShell 是当前用户完整命令能力。项目 rules/skills 不授予任何权限。",
-                s.permissions.write, s.permissions.shell, s.permissions.mcp, s.approvals_enabled
+                "写入：{}\nShell：{}\nMCP 工具：{}\n联网（web_fetch / web_search）：{}\n交互审批：{}\n/permissions reset 撤销当前会话预授权；需先完成或取消运行。\nShell 是当前用户完整命令能力。项目 rules/skills 不授予任何权限。",
+                s.permissions.write,
+                s.permissions.shell,
+                s.permissions.mcp,
+                s.permissions.web,
+                s.approvals_enabled
             ))
         }
         "/history" => Ok(runtime

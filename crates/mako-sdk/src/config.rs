@@ -44,6 +44,13 @@ pub struct Config {
     /// MCP servers from the user's own configuration file; started automatically.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, crate::mcp::ServerConfig>,
+    /// Built-in web_fetch / web_search (see docs/web-search).
+    #[serde(skip_serializing_if = "is_default_web")]
+    pub web: crate::web::WebConfig,
+}
+
+fn is_default_web(web: &crate::web::WebConfig) -> bool {
+    *web == crate::web::WebConfig::default()
 }
 
 /// Fallback budget for models whose context window is unknown (custom gateways,
@@ -146,6 +153,7 @@ impl Default for Config {
             max_context_tokens: None,
             providers,
             mcp_servers: BTreeMap::new(),
+            web: crate::web::WebConfig::default(),
         }
     }
 }
@@ -198,6 +206,7 @@ impl Config {
                 .validate()
                 .with_context(|| format!("mcp_servers.{name} 配置无效"))?;
         }
+        self.web.validate()?;
         Ok(())
     }
 

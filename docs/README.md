@@ -48,6 +48,7 @@
 | 交互审批、会话授权、`/undo` | [interactive-approvals](interactive-approvals/04-engineering/technical-design.md) | `crates/mako-runtime/src/approvals.rs`、`crates/mako-sdk/src/tools/changes.rs` |
 | Code Mode `/code` | [code-mode](code-mode/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/code_mode.rs` |
 | MCP（外部工具服务器） | [mcp](mcp/04-engineering/technical-design.md) | `crates/mako-sdk/src/mcp/` |
+| 联网搜索 `web_search` 与网页读取 `web_fetch` | [web-search](web-search/04-engineering/technical-design.md) | `crates/mako-sdk/src/web/` |
 
 ### 上下文管理
 
@@ -94,6 +95,7 @@
 | [runtime-protocol.md](runtime-protocol.md) | `mako serve` JSONL 协议使用手册 |
 | [project-customization.md](project-customization.md) | 项目定制使用手册 |
 | [mcp.md](mcp.md) | MCP 服务器配置手册 |
+| [web-search.md](web-search.md) | 联网搜索与网页读取使用手册 |
 | [installation.md](installation.md) | 安装说明 |
 | [macos-signing.md](macos-signing.md) | macOS 签名与公证操作 |
 | `*/04-engineering/implementation-plan.md`、`code-review.md` | 早期功能的实施计划与评审记录 |

@@ -34,6 +34,10 @@ mako
 
 用 `/code` 或启动参数 `--code-mode` 开启。模型可以用 JavaScript 批量调用工具和 MCP，在脚本内过滤、汇总结果。脚本中的写入、命令和 MCP 调用沿用当前权限和审批设置。输入 `/code off` 关闭。详见 [Code Mode 技术方案](docs/code-mode/04-engineering/technical-design.md)。
 
+## 联网搜索
+
+模型可以用 `web_search` 搜索、用 `web_fetch` 读取网页（转成 Markdown），查新版 API、报错信息和依赖文档。读网页无需配置；搜索需要设置 `BOCHA_API_KEY`（博查，国内推荐）、`TAVILY_API_KEY` 或 `BRAVE_SEARCH_API_KEY` 之一。每次联网前会请求审批，非交互模式加 `--allow-web`。默认禁止访问内网地址。详见[使用手册](docs/web-search.md)。
+
 ## 目标模式
 
 `/goal 目标描述` 让 Mako 自主地一轮接一轮推进，直到目标达成（模型附上证据）、确实受阻、或用完轮数/token 预算，不用反复输入“继续”。目标要写成可验证的结果，例如 `/goal --turns 10 tests/auth 下的测试全部通过，cargo clippy 无警告`。`/goal` 查看进度，`/goal pause` 本轮结束后暂停，Esc 立即中断，`/goal resume` 继续，`/goal clear` 清除。非交互模式：`mako run --goal --allow-write --allow-shell "目标"`。无人值守时建议提前授予需要的权限，否则会停在审批上。详见[技术方案](docs/goal-mode/04-engineering/technical-design.md)。
@@ -43,6 +47,7 @@ mako
 - [技术文档索引与学习路线](docs/README.md)：每个功能的详细技术方案
 - [项目指令、Skills、Rules 和 Subagents](docs/project-customization.md)
 - [MCP 服务器](docs/mcp.md)
+- [联网搜索与网页读取](docs/web-search.md)
 - [架构与 Runtime 协议](docs/runtime-protocol.md)
 - [发布与测试](docs/cli-distribution/06-ops/release-plan.md)
 - [macOS 签名与跨版本钥匙串验收](docs/macos-signing.md)

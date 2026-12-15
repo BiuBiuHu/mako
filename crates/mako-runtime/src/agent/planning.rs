@@ -113,10 +113,14 @@ impl Agent {
         defs
     }
 
-    /// Whether plan mode forbids this tool: anything needing a permission, and subagents.
+    /// Whether plan mode forbids this tool: anything needing a permission except
+    /// read-only web research (still approved per call), and subagents.
     pub(crate) fn blocked_by_plan_mode(&self, name: &str) -> bool {
         self.plan_mode
-            && (self.tools.required_permission(name).is_some()
+            && (self
+                .tools
+                .required_permission(name)
+                .is_some_and(|p| p != mako_sdk::PermissionKind::Web)
                 || name == "run_subagent"
                 // Teams write code; only reading the team state is allowed.
                 || (team::is_team_tool(name) && !matches!(name, "team_status" | "team_wait")))

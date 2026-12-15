@@ -80,6 +80,8 @@ impl ToolEntry {
             .as_deref()
             .or_else(|| args["pattern"].as_str())
             .or_else(|| args["path"].as_str())
+            .or_else(|| args["url"].as_str())
+            .or_else(|| args["query"].as_str())
             .or_else(|| {
                 args["code"]
                     .as_str()

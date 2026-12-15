@@ -69,6 +69,8 @@ impl Agent {
                 "Write" => "write_file",
                 "Edit" => "edit_file",
                 "Bash" => "run_command",
+                "WebFetch" => "web_fetch",
+                "WebSearch" => "web_search",
                 other => other,
             }
             .to_owned()
