@@ -7,3 +7,5 @@
 此次使用独立 clone 验证，不新增 worktree。不相关的未跟踪文件保留并按摘要核验。
 
 候选 dba04ee10a1827d60a6c83fdd6807a1ae9883796，官网 827cb8ca66325cc4629743c6f7c16417cb70a2aa。
+
+公开发布、官网上线、下载升级回退及观察完成，见 artifact-evidence.json 和 observation.json。
