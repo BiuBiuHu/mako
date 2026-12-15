@@ -1,7 +1,7 @@
 //! Context compaction. Design and rationale: docs/context-compaction/04-engineering/technical-design.md
 use super::*;
 
-/// Compact automatically once the estimate reaches this share of `max_context_tokens`.
+/// Compact automatically once the estimate reaches this share of `context_budget()`.
 pub(crate) const COMPACT_RATIO: f64 = 0.8;
 /// Automatic compactions allowed per task before falling back to the hard limit.
 pub(crate) const MAX_AUTO_COMPACTIONS: usize = 3;
@@ -59,7 +59,7 @@ impl Agent {
     }
 
     pub(crate) fn compact_threshold(&self) -> usize {
-        (self.max_context_tokens as f64 * COMPACT_RATIO) as usize
+        (self.context_budget() as f64 * COMPACT_RATIO) as usize
     }
 
     /// Record the provider-reported prompt size for the request that just completed.
@@ -90,10 +90,10 @@ impl Agent {
         );
         let mut summarized_messages = 0;
         if manual || pruned_tokens >= self.compact_threshold() {
-            let tail_budget = (self.max_context_tokens as f64 * TAIL_RATIO) as usize * 3;
+            let tail_budget = (self.context_budget() as f64 * TAIL_RATIO) as usize * 3;
             if let Some(cut) = cut_point(&candidate.messages, tail_budget) {
                 let transcript =
-                    render_transcript(&candidate.messages[1..cut], self.max_context_tokens / 2 * 3);
+                    render_transcript(&candidate.messages[1..cut], self.context_budget() / 2 * 3);
                 let mut prompt = SUMMARY_PROMPT.to_owned();
                 if let Some(focus) = focus.filter(|f| !f.trim().is_empty()) {
                     prompt.push_str(&format!("\nThe user asked to focus on: {}", focus.trim()));

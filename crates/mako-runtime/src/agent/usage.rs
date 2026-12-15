@@ -49,7 +49,7 @@ impl Agent {
         let mut calls: HashMap<&str, (&str, &str)> = HashMap::new();
         let mut usage = ContextUsage {
             estimated_tokens: self.estimated_tokens(&definitions)?,
-            max_tokens: self.max_context_tokens,
+            max_tokens: self.context_budget(),
             compact_at: self.compact_threshold(),
             provider_prompt_tokens: self.last_prompt.map(|(tokens, _)| tokens),
             tool_definition_tokens: estimate_tokens(serde_json::to_vec(&definitions)?.len()),

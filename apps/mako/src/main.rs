@@ -212,9 +212,12 @@ fn build_agent(
         &name,
         &model,
         steps,
-        config.max_context_bytes,
+        mako_sdk::config::DEFAULT_MAX_CONTEXT_BYTES,
     );
-    agent.set_max_context_tokens(config.max_context_tokens);
+    agent.set_max_context_bytes(config.max_context_bytes);
+    if let Some(tokens) = config.max_context_tokens {
+        agent.set_max_context_tokens(tokens);
+    }
     agent.set_team_mode(options.team);
     agent.set_code_mode(options.code_mode);
     if let Some(path) = &options.session {

@@ -20,6 +20,10 @@ pub struct ProviderConfig {
     /// Models that accept image input. Unset: the built-in list. `["*"]`: all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vision_models: Option<Vec<String>>,
+    /// Context window of `model` in tokens. Unset: the built-in table for
+    /// official endpoints, then the global default. See docs/model-context-window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<usize>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -28,17 +32,56 @@ pub struct Config {
     pub default_provider: String,
     pub max_steps: usize,
     pub timeout_secs: u64,
-    pub max_context_bytes: usize,
-    /// Estimated token budget; the runtime compacts the conversation at 80% of it.
-    pub max_context_tokens: usize,
+    /// Hard byte limit for one request, checked after compaction. Unset: scales
+    /// with the token budget (at least `DEFAULT_MAX_CONTEXT_BYTES`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_context_bytes: Option<usize>,
+    /// Global token budget override; the runtime compacts the conversation at 80%
+    /// of the effective budget. Unset: each model's own context window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_context_tokens: Option<usize>,
     pub providers: BTreeMap<String, ProviderConfig>,
     /// MCP servers from the user's own configuration file; started automatically.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, crate::mcp::ServerConfig>,
 }
 
-/// Supported by current mainstream models; raise it for larger context windows.
+/// Fallback budget for models whose context window is unknown (custom gateways,
+/// unlisted model IDs). Conservative on purpose: too small only compacts early,
+/// too large makes requests fail.
 pub const DEFAULT_MAX_CONTEXT_TOKENS: usize = 128_000;
+
+/// Byte limit floor when `max_context_bytes` is not configured.
+pub const DEFAULT_MAX_CONTEXT_BYTES: usize = 2_000_000;
+
+/// Smallest accepted token budget or context window.
+pub const MIN_CONTEXT_TOKENS: usize = 4096;
+
+const M: usize = 1_000_000;
+// Official context windows verified on 2026-12-14 (same sources as the catalogs
+// below). Only consulted for official endpoints: a gateway may serve the same ID
+// with a smaller window. kimi-k3.1-pro-highspeed is omitted because its page
+// gives no window; it falls back to the default.
+const CONTEXT_WINDOWS: &[(&str, usize)] = &[
+    ("qwen4-max", M),
+    ("qwen3.8-max", M),
+    ("qwen3.7-plus", M),
+    ("qwen3.8-flash", M),
+    ("qwen3.7-flash", M),
+    ("deepseek-flash", M),
+    ("deepseek-v4-pro", M),
+    ("kimi-k3.1-pro", M),
+    ("kimi-k3", M),
+    ("MiniMax-M4", M),
+    ("MiniMax-M3.1-Flash", M),
+    ("MiniMax-M3", M),
+    ("glm-5.4", M),
+    ("glm-5.3", M),
+    ("glm-5.3-flash", M),
+    ("glm-5.3-flashx", M),
+    ("glm-5.2", M),
+    ("glm-4.7", 200_000),
+];
 
 // Official model catalogs verified on 2026-12-11. Only chat/tool-capable models
 // are included; image, audio and embedding endpoints need different protocols.
@@ -69,7 +112,13 @@ const GLM_MODELS: &[&str] = &[
 // Models documented as accepting image input. Others can be enabled with
 // `vision_models` in the provider configuration.
 // https://help.aliyun.com/zh/model-studio/vision
-const VISION_MODELS: &[&str] = &["qwen4-max", "qwen3.7-plus", "qwen3.7-flash"];
+// https://api-docs.deepseek.com/quick_start/pricing (deepseek-flash: 图片输入)
+const VISION_MODELS: &[&str] = &[
+    "qwen4-max",
+    "qwen3.7-plus",
+    "qwen3.7-flash",
+    "deepseek-flash",
+];
 
 fn default_streaming() -> bool {
     true
@@ -87,14 +136,14 @@ impl Default for Config {
             let extra_body = if name == "qwen" {
                 json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone()
             } else { Map::new() };
-            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body, vision_models: None })
+            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body, vision_models: None, context_window: None })
         }).collect();
         Self {
             default_provider: "qwen".into(),
             max_steps: 100,
             timeout_secs: 180,
-            max_context_bytes: 2_000_000,
-            max_context_tokens: DEFAULT_MAX_CONTEXT_TOKENS,
+            max_context_bytes: None,
+            max_context_tokens: None,
             providers,
             mcp_servers: BTreeMap::new(),
         }
@@ -123,11 +172,12 @@ impl Config {
             "timeout_secs 应在 1..=3600 范围内"
         );
         ensure!(
-            self.max_context_bytes >= 1024,
+            self.max_context_bytes.is_none_or(|bytes| bytes >= 1024),
             "max_context_bytes 不能小于 1024"
         );
         ensure!(
-            self.max_context_tokens >= 4096,
+            self.max_context_tokens
+                .is_none_or(|tokens| tokens >= MIN_CONTEXT_TOKENS),
             "max_context_tokens 不能小于 4096"
         );
         ensure!(
@@ -192,6 +242,21 @@ impl ProviderConfig {
         choices
     }
 
+    /// Context window of the selected model in tokens: the provider's
+    /// `context_window`, else the built-in table for official endpoints.
+    /// `None` means unknown; the runtime then uses its default budget.
+    pub fn context_window(&self) -> Option<usize> {
+        self.context_window.or_else(|| {
+            if self.official_model_choices().is_empty() {
+                return None;
+            }
+            CONTEXT_WINDOWS
+                .iter()
+                .find(|(model, _)| *model == self.model)
+                .map(|(_, tokens)| *tokens)
+        })
+    }
+
     /// Whether the selected model accepts images; see docs/image-input.
     pub fn supports_images(&self) -> bool {
         if let Some(models) = &self.vision_models {
@@ -233,6 +298,11 @@ impl ProviderConfig {
             "models 中的模型 ID 必须为 1..256 字节 ASCII，不能包含空格"
         );
         ensure!(!self.api_key_env.is_empty(), "api_key_env 不能为空");
+        ensure!(
+            self.context_window
+                .is_none_or(|tokens| tokens >= MIN_CONTEXT_TOKENS),
+            "context_window 不能小于 4096"
+        );
         for key in ["model", "messages", "tools", "tool_choice", "stream", "n"] {
             if self.extra_body.contains_key(key) {
                 bail!("extra_body 不能覆盖 {key}");
@@ -355,10 +425,55 @@ mod context_budget_tests {
     #[test]
     fn max_context_tokens_defaults_and_is_validated() {
         let config: Config = toml::from_str("").unwrap();
-        assert_eq!(config.max_context_tokens, DEFAULT_MAX_CONTEXT_TOKENS);
+        assert_eq!(config.max_context_tokens, None);
+        assert!(
+            !toml::to_string(&config)
+                .unwrap()
+                .contains("max_context_tokens")
+        );
         let config: Config = toml::from_str("max_context_tokens = 262144").unwrap();
-        assert_eq!(config.max_context_tokens, 262_144);
+        assert_eq!(config.max_context_tokens, Some(262_144));
         let config: Config = toml::from_str("max_context_tokens = 100").unwrap();
         assert!(config.validate().is_err());
+        let config: Config = toml::from_str("max_context_bytes = 4096").unwrap();
+        assert_eq!(config.max_context_bytes, Some(4096));
+        let config: Config = toml::from_str("max_context_bytes = 10").unwrap();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn context_window_comes_from_override_then_official_table() {
+        let config = Config::default();
+        let mut deepseek = config.select("deepseek").unwrap();
+        assert_eq!(deepseek.context_window(), Some(1_000_000));
+        deepseek.model = "deepseek-v4-pro".into();
+        assert_eq!(deepseek.context_window(), Some(1_000_000));
+        let mut glm = config.select("glm").unwrap();
+        glm.model = "glm-4.7".into();
+        assert_eq!(glm.context_window(), Some(200_000));
+        // Unknown model on an official endpoint and a known model on a gateway.
+        deepseek.model = "deepseek-next".into();
+        assert_eq!(deepseek.context_window(), None);
+        deepseek.model = "deepseek-flash".into();
+        deepseek.base_url = "https://gateway.example.com/v1".into();
+        assert_eq!(deepseek.context_window(), None);
+        // An explicit provider setting wins everywhere.
+        deepseek.context_window = Some(64_000);
+        assert_eq!(deepseek.context_window(), Some(64_000));
+        deepseek.context_window = Some(100);
+        assert!(deepseek.validate().is_err());
+        // Every catalog default has a known window.
+        for provider in config.providers.values() {
+            assert!(provider.context_window().is_some(), "{}", provider.model);
+        }
+    }
+
+    #[test]
+    fn deepseek_flash_accepts_images() {
+        let config = Config::default();
+        let mut deepseek = config.select("deepseek").unwrap();
+        assert!(deepseek.supports_images());
+        deepseek.model = "deepseek-v4-pro".into();
+        assert!(!deepseek.supports_images());
     }
 }

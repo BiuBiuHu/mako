@@ -119,6 +119,12 @@ pub trait ModelProvider: Send + Sync {
     fn supports_images(&self) -> bool {
         false
     }
+
+    /// Context window of the current model in tokens, when known. The runtime
+    /// sizes its compaction budget from it; see docs/model-context-window.
+    fn context_window(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// Serialize messages for an OpenAI-compatible request. Messages with images
@@ -250,6 +256,10 @@ impl ModelProvider for OpenAiCompatible {
 
     fn supports_images(&self) -> bool {
         self.config.supports_images()
+    }
+
+    fn context_window(&self) -> Option<usize> {
+        self.config.context_window()
     }
 
     async fn complete(&self, messages: &[Message], tools: &[Value]) -> Result<Completion> {
