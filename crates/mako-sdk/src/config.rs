@@ -100,6 +100,29 @@ const QWEN_MODELS: &[&str] = &[
     "qwen3.8-flash",
     "qwen3.7-flash",
 ];
+// Qwen Token Plan (subscription, keys start with sk-sp-): its own host and key,
+// a multi-vendor text catalog. Image/video/audio IDs on the plan use other
+// protocols and are left out; `auto` is the plan's own router.
+// https://platform.qianwenai.com/docs/developer-guides/clients-and-developer-tools/qwen-code
+pub const TOKEN_PLAN_HOST: &str = "token-plan.maas.qianwenaiapi.com";
+// Models on DashScope endpoints that cannot turn thinking off: verified
+// 2026-12-15 against Token Plan, `enable_thinking: false` returns HTTP 400
+// "The value of the enable_thinking parameter is restricted to True."
+const DASHSCOPE_ALWAYS_THINKING: &[&str] = &["glm-5.4", "glm-5.3"];
+const TOKEN_PLAN_MODELS: &[&str] = &[
+    "qwen4-max",
+    "qwen3.8-max",
+    "qwen3.8-flash",
+    "qwen3.7-max",
+    "qwen3.7-plus",
+    "qwen3.6-flash",
+    "deepseek-v4-pro",
+    "deepseek-v4.1-flash",
+    "glm-5.4",
+    "glm-5.3",
+    "glm-5.2",
+    "auto",
+];
 // https://api-docs.deepseek.com/quick_start/pricing
 const DEEPSEEK_MODELS: &[&str] = &["deepseek-flash", "deepseek-v4-pro"];
 // https://platform.kimi.com/docs/models
@@ -139,13 +162,14 @@ impl Default for Config {
     fn default() -> Self {
         let providers = [
             ("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen4-max", "DASHSCOPE_API_KEY"),
+            ("qwen-token-plan", "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1", "qwen4-max", "QIANWEN_TOKEN_PLAN_API_KEY"),
             ("deepseek", "https://api.deepseek.com/v1", "deepseek-flash", "DEEPSEEK_API_KEY"),
             ("glm", "https://open.bigmodel.cn/api/paas/v4", "glm-5.4", "ZAI_API_KEY"),
             ("kimi", "https://api.moonshot.cn/v1", "kimi-k3.1-pro", "MOONSHOT_API_KEY"),
             ("minimax", "https://api.minimaxi.com/v1", "MiniMax-M4", "MINIMAX_API_KEY"),
         ].into_iter().map(|(name, url, model, key)| {
             let extra_body = match name {
-                "qwen" => json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone(),
+                "qwen" | "qwen-token-plan" => json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone(),
                 // DeepSeek's default output limit with thinking on is 64K tokens,
                 // reasoning included; writing a large file in one reply needs more.
                 // The official maximum is 384K. See docs/model-output-limits.
@@ -235,6 +259,7 @@ impl ProviderConfig {
         match url.host_str().unwrap_or_default() {
             "dashscope.aliyuncs.com" => QWEN_MODELS,
             host if host.ends_with(".cn-beijing.maas.aliyuncs.com") => QWEN_MODELS,
+            TOKEN_PLAN_HOST => TOKEN_PLAN_MODELS,
             "api.deepseek.com" => DEEPSEEK_MODELS,
             "api.moonshot.cn" => KIMI_MODELS,
             "api.minimaxi.com" | "api.minimax.cn" => MINIMAX_MODELS,
@@ -265,7 +290,13 @@ impl ProviderConfig {
     /// `None` means unknown; the runtime then uses its default budget.
     pub fn context_window(&self) -> Option<usize> {
         self.context_window.or_else(|| {
-            if self.official_model_choices().is_empty() {
+            let catalog = self.official_model_choices();
+            if catalog.is_empty() {
+                return None;
+            }
+            // Token Plan resells other vendors' models; their windows there
+            // are not documented, so only Qwen's own models use the table.
+            if catalog == TOKEN_PLAN_MODELS && !self.model.starts_with("qwen") {
                 return None;
             }
             CONTEXT_WINDOWS
@@ -289,8 +320,16 @@ impl ProviderConfig {
 
     pub(crate) fn omit_thinking_display(&self) -> bool {
         // Summary/encrypted reasoning is currently a Qwen4-Max extension. Qwen3
-        // models support the other thinking controls but not this parameter.
-        self.official_model_choices() == QWEN_MODELS && self.model.starts_with("qwen3.")
+        // models (and the other vendors' models Token Plan serves) support the
+        // other thinking controls but not this parameter.
+        self.dashscope() && !self.model.starts_with("qwen4")
+    }
+
+    /// Alibaba's DashScope-compatible endpoints (pay-as-you-go, workspace,
+    /// Token Plan) all use `enable_thinking` for every model they serve.
+    fn dashscope(&self) -> bool {
+        let catalog = self.official_model_choices();
+        catalog == QWEN_MODELS || catalog == TOKEN_PLAN_MODELS
     }
 
     fn host(&self) -> String {
@@ -307,8 +346,12 @@ impl ProviderConfig {
     /// Returns whether thinking was turned off. See docs/model-output-limits.
     pub(crate) fn disable_thinking(&self, body: &mut Map<String, Value>) -> bool {
         let host = self.host();
-        let qwen = self.official_model_choices() == QWEN_MODELS;
-        if qwen || body.contains_key("enable_thinking") {
+        if self.dashscope() && DASHSCOPE_ALWAYS_THINKING.contains(&self.model.as_str()) {
+            // These models reject `enable_thinking: false` with HTTP 400
+            // ("restricted to True"); keep the configured thinking as is.
+            return false;
+        }
+        if self.dashscope() || body.contains_key("enable_thinking") {
             // DashScope: https://help.aliyun.com/zh/model-studio/deep-thinking
             body.insert("enable_thinking".into(), json!(false));
             for key in ["thinking_budget", "preserve_thinking", "thinking_display"] {
@@ -403,6 +446,7 @@ mod context_budget_tests {
         config.validate().unwrap();
         for (name, default) in [
             ("qwen", "qwen4-max"),
+            ("qwen-token-plan", "qwen4-max"),
             ("deepseek", "deepseek-flash"),
             ("glm", "glm-5.4"),
             ("kimi", "kimi-k3.1-pro"),
@@ -607,6 +651,46 @@ mod context_budget_tests {
         let mut body = Map::new();
         assert!(!custom.disable_thinking(&mut body));
         assert!(body.is_empty());
+    }
+
+    #[test]
+    fn token_plan_is_a_dashscope_endpoint_with_its_own_key_and_catalog() {
+        let config = Config::default();
+        let mut plan = config.select("qwen-token-plan").unwrap();
+        assert_eq!(plan.api_key_env, "QIANWEN_TOKEN_PLAN_API_KEY");
+        assert_eq!(plan.extra_body, config.providers["qwen"].extra_body);
+        let choices = plan.model_choices();
+        for model in ["qwen3.7-max", "deepseek-v4-pro", "glm-5.4", "auto"] {
+            assert!(choices.contains(&model.into()), "{model}");
+        }
+        // Only text models: image/audio IDs on the plan need other protocols.
+        assert!(
+            !choices
+                .iter()
+                .any(|m| m.contains("image") || m.contains("audio"))
+        );
+        assert_eq!(plan.context_window(), Some(1_000_000));
+        assert!(plan.supports_images());
+
+        // DashScope's switch works for the plan's other vendors' models...
+        plan.model = "deepseek-v4-pro".into();
+        let mut body = plan.extra_body.clone();
+        assert!(plan.disable_thinking(&mut body));
+        assert_eq!(body["enable_thinking"], false);
+        assert!(body.get("thinking").is_none());
+        // ...except GLM-5.4/5.3, which reject `enable_thinking: false` (HTTP 400).
+        plan.model = "glm-5.4".into();
+        let mut body = plan.extra_body.clone();
+        assert!(!plan.disable_thinking(&mut body));
+        assert_eq!(body, plan.extra_body);
+        // Other vendors' windows on the plan are undocumented: default budget.
+        assert_eq!(plan.context_window(), None);
+        assert!(plan.omit_thinking_display());
+        plan.model = "qwen4-max".into();
+        assert!(!plan.omit_thinking_display());
+        plan.model = "qwen3.8-max".into();
+        assert!(plan.omit_thinking_display());
+        assert_eq!(plan.context_window(), Some(1_000_000));
     }
 
     #[test]

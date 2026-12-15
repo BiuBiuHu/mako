@@ -62,6 +62,23 @@ preserve_thinking = true
 thinking_budget = 8192
 thinking_display = "summarized"
 
+# 千问 Token Plan（订阅制，Key 以 sk-sp- 开头，和按量付费的 DASHSCOPE_API_KEY 不通用）。
+# 个人版、团队版同一个地址；团队版把团队 Key 放进这个环境变量即可。
+# 除千问外还能用 deepseek-v4-pro、glm-5.4 等；"auto" 由平台自动选模型。
+[providers.qwen-token-plan]
+base_url = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1"
+model = "qwen4-max"
+models = ["qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus", "qwen3.6-flash", "deepseek-v4-pro", "deepseek-v4.1-flash", "glm-5.4", "glm-5.3", "glm-5.2", "auto"]
+streaming = true
+api_key_env = "QIANWEN_TOKEN_PLAN_API_KEY"
+
+[providers.qwen-token-plan.extra_body]
+enable_thinking = true
+max_completion_tokens = 32768
+preserve_thinking = true
+thinking_budget = 8192
+thinking_display = "summarized"
+
 # MCP 服务器（可选）：用户配置中的服务器会自动启动，详见 docs/mcp.md
 # [mcp_servers.fs]
 # command = "npx"

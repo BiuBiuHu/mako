@@ -324,7 +324,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             let config = Config::load(cli.config.as_deref())?;
             for (name, p) in &config.providers {
                 println!(
-                    "{name:10} {:20} {}  [{}]",
+                    "{name:16} {:20} {}  [{}]",
                     p.model, p.base_url, p.api_key_env
                 );
             }
