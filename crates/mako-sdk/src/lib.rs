@@ -11,6 +11,7 @@ pub use config::{Config, ProviderConfig};
 pub use image::ImageRef;
 pub use provider::{
     Completion, Message, ModelProvider, OpenAiCompatible, PromptCache, StreamDelta,
+    StreamInterrupted,
 };
 pub use tools::{PermissionKind, Permissions, ToolExecutor, WorkspaceTools};
 

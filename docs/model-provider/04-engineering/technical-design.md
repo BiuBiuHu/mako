@@ -160,7 +160,7 @@ Qwen 的默认 `extra_body`（`crates/mako-sdk/src/config.rs` 的 `Config::defau
 `complete` 和 `complete_stream` 共享同一套策略：
 
 - **最多 3 次尝试**，只对 HTTP 429 和 5xx 重试；等待时间优先用 `Retry-After` 头，否则指数退避 1s、2s，上限 30s。4xx（Key 错误、参数错误）重试没有意义，立即失败。
-- 只有在**还没开始读流**时才重试。一旦开始解析 SSE，出错就整轮失败，因为部分内容可能已经推给了界面。
+- provider 内部只在**还没开始读流**时重试（429/5xx）。开始解析 SSE 后连接断开，provider 不自己重试，而是返回有类型的错误 `StreamInterrupted`；由 Agent 主循环用同一份对话重发（最多 2 次），并发出 `model_retry` 事件让界面把半截内容放到一边。详见 [stream-resilience](../../stream-resilience/04-engineering/technical-design.md)。
 - 错误信息经过 `redact()`：把 API Key 原文替换为 `[REDACTED]`；`reqwest` 错误用 `without_url()` 去掉 URL。错误体截断到 2000 字节。
 - 响应体（非流式）也有 16 MiB 上限，即使服务器没有发 `Content-Length`。
 

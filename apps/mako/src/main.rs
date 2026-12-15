@@ -575,6 +575,17 @@ async fn wait_run(
                     result["error"].as_str().unwrap_or("unknown")
                 ),
                 RuntimeEvent::Progress {
+                    event:
+                        ProgressEvent::ModelRetry {
+                            attempt,
+                            max_attempts,
+                            delay_secs,
+                            error,
+                        },
+                } => eprintln!(
+                    "[连接中断] {error}；{delay_secs} 秒后自动重试（{attempt}/{max_attempts}），本轮未执行任何工具"
+                ),
+                RuntimeEvent::Progress {
                     event: ProgressEvent::TodosUpdated { todos },
                 } => {
                     let done = todos
