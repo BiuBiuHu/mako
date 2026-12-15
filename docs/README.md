@@ -88,6 +88,7 @@
 | 功能 | 技术方案 | 主要代码 |
 |---|---|---|
 | 真实模型冒烟测试 | [real-model-smoke](real-model-smoke/04-engineering/technical-design.md) | `scripts/smoke_real_model.py` |
+| Terminal-Bench 2.0 评测（Harbor 适配器、静态二进制、云端代理）| [terminal-bench](terminal-bench/04-engineering/technical-design.md) | `scripts/terminal-bench/` |
 
 ## 问题复盘文章
 

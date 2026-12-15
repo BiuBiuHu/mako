@@ -1,0 +1,20 @@
+services:
+  main:
+    network_mode: host
+    volumes:
+      - /root/.ccr/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro
+      - /root/.ccr/ca-bundle.crt:/etc/ssl/ccr-ca.crt:ro
+    environment:
+      http_proxy: http://127.0.0.1:3128
+      HTTP_PROXY: http://127.0.0.1:3128
+      https_proxy: ${CCR_PROXY}
+      HTTPS_PROXY: ${CCR_PROXY}
+      no_proxy: localhost,127.0.0.1,::1
+      NO_PROXY: localhost,127.0.0.1,::1
+      SSL_CERT_FILE: /etc/ssl/ccr-ca.crt
+      REQUESTS_CA_BUNDLE: /etc/ssl/ccr-ca.crt
+      CURL_CA_BUNDLE: /etc/ssl/ccr-ca.crt
+      PIP_CERT: /etc/ssl/ccr-ca.crt
+      NODE_EXTRA_CA_CERTS: /etc/ssl/ccr-ca.crt
+      UV_NATIVE_TLS: "1"
+      GIT_SSL_CAINFO: /etc/ssl/ccr-ca.crt
