@@ -8,3 +8,5 @@
 独立构建和官网 clone 位于 work/release-0.9.1，没有新增 Git worktree。原有 jackal/ 和三个未跟踪 HTML 保留，按文件摘要核对。本地安装程序和 ./mako 在公开版本验证后同步。
 
 候选 5e9e1dfd8e609804239ea9c37d9caf53fa33b10c，官网 b99cf4c16c31c3b43e522b747ed0bdd4f858a8bc。
+
+公开发布、官网上线、下载升级回退及观察完成，见 artifact-evidence.json 和 observation.json。

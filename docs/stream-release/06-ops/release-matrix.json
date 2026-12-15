@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "environment": "production",
-  "status": "preview-verified",
+  "status": "complete",
   "candidateCommit": "5e9e1dfd8e609804239ea9c37d9caf53fa33b10c",
   "userVisibleChange": true,
   "behaviorId": "mako-0.9.1-stream-resilience",
@@ -27,7 +27,7 @@
         "docs/stream-release/06-ops/release-plan.md"
       ],
       "verification": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/stream-release/05-testing/test-report.md"
         ]
@@ -41,7 +41,7 @@
         "docs/stream-release/06-ops/release-plan.md"
       ],
       "verification": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/stream-release/05-testing/test-report.md"
         ]
@@ -54,9 +54,21 @@
         "docs/stream-release/06-ops/release-plan.md"
       ],
       "regression": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/stream-release/05-testing/test-report.md"
+        ]
+      },
+      "deployment": {
+        "id": "release-v0.9.1",
+        "sourceCommit": "5e9e1dfd8e609804239ea9c37d9caf53fa33b10c",
+        "version": "0.9.1",
+        "entrypoint": "https://github.com/BiuBiuHu/mako/releases/tag/v0.9.1",
+        "environment": "production",
+        "behaviorId": "mako-0.9.1-stream-resilience",
+        "evidence": [
+          "docs/stream-release/06-ops/artifact-evidence.json",
+          "docs/stream-release/06-ops/observation.json"
         ]
       }
     },
@@ -68,7 +80,7 @@
         "docs/stream-release/06-ops/release-plan.md"
       ],
       "verification": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/stream-release/05-testing/test-report.md"
         ]
@@ -82,7 +94,7 @@
         "docs/stream-release/06-ops/release-plan.md"
       ],
       "verification": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/stream-release/05-testing/test-report.md"
         ]
@@ -95,9 +107,21 @@
         "docs/stream-release/06-ops/release-plan.md"
       ],
       "regression": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/stream-release/05-testing/test-report.md"
+        ]
+      },
+      "deployment": {
+        "id": "pages-b99cf4c16c31c3b43e522b747ed0bdd4f858a8bc",
+        "sourceCommit": "b99cf4c16c31c3b43e522b747ed0bdd4f858a8bc",
+        "version": "0.9.1",
+        "entrypoint": "https://biubiuhu.github.io/mako/",
+        "environment": "production",
+        "behaviorId": "mako-0.9.1-stream-resilience",
+        "evidence": [
+          "docs/stream-release/06-ops/artifact-evidence.json",
+          "docs/stream-release/06-ops/observation.json"
         ]
       }
     },
@@ -109,7 +133,7 @@
         "docs/stream-release/06-ops/release-plan.md"
       ],
       "verification": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/stream-release/05-testing/test-report.md"
         ]
@@ -123,7 +147,7 @@
         "docs/stream-release/06-ops/release-plan.md"
       ],
       "verification": {
-        "status": "pending",
+        "status": "passed",
         "evidence": [
           "docs/stream-release/05-testing/test-report.md"
         ]
@@ -147,6 +171,62 @@
       "status": "passed",
       "evidence": [
         "docs/stream-release/06-ops/release-plan.md"
+      ]
+    },
+    "userVerification": {
+      "status": "passed",
+      "evidence": [
+        "docs/stream-release/05-testing/test-report.md",
+        "docs/stream-release/06-ops/reconciliation.md"
+      ]
+    },
+    "syntheticProbes": {
+      "status": "passed",
+      "evidence": [
+        "docs/stream-release/05-testing/test-report.md",
+        "docs/stream-release/06-ops/reconciliation.md"
+      ]
+    },
+    "runtimeLogs": {
+      "status": "passed",
+      "evidence": [
+        "docs/stream-release/05-testing/test-report.md",
+        "docs/stream-release/06-ops/reconciliation.md"
+      ]
+    },
+    "aliasDrift": {
+      "status": "passed",
+      "evidence": [
+        "docs/stream-release/05-testing/test-report.md",
+        "docs/stream-release/06-ops/reconciliation.md"
+      ]
+    },
+    "publicEntrypoints": {
+      "status": "passed",
+      "evidence": [
+        "docs/stream-release/05-testing/test-report.md",
+        "docs/stream-release/06-ops/reconciliation.md"
+      ]
+    },
+    "worktreeSync": {
+      "status": "passed",
+      "evidence": [
+        "docs/stream-release/05-testing/test-report.md",
+        "docs/stream-release/06-ops/reconciliation.md"
+      ]
+    },
+    "worktreeCleanup": {
+      "status": "passed",
+      "evidence": [
+        "docs/stream-release/05-testing/test-report.md",
+        "docs/stream-release/06-ops/reconciliation.md"
+      ]
+    },
+    "dataAfter": {
+      "status": "not-applicable",
+      "reason": "没有数据库、服务端或队列部署，测试副作用均隔离",
+      "evidence": [
+        "docs/stream-release/05-testing/test-report.md"
       ]
     }
   }

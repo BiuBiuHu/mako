@@ -1,0 +1,135 @@
+{
+  "release": {
+    "assets": [
+      {
+        "apiUrl": "https://api.github.com/repos/BiuBiuHu/mako/releases/assets/886015113",
+        "contentType": "application/x-sh",
+        "createdAt": "2026-12-15T16:23:20Z",
+        "digest": "sha256:3a0653165d91c25256eff642909ccba828239e5d7a17777fd7eba54e12ff88d7",
+        "downloadCount": 0,
+        "id": "RA_kwDOWLC6iM40z4SJ",
+        "label": "",
+        "name": "install.sh",
+        "size": 4738,
+        "state": "uploaded",
+        "updatedAt": "2026-12-15T16:23:20Z",
+        "url": "https://github.com/BiuBiuHu/mako/releases/download/v0.9.1/install.sh"
+      },
+      {
+        "apiUrl": "https://api.github.com/repos/BiuBiuHu/mako/releases/assets/886015133",
+        "contentType": "application/x-gtar",
+        "createdAt": "2026-12-15T16:23:20Z",
+        "digest": "sha256:17e048d074331a37c563c08ece2e659b58d7749edb396acb5bcf71d6e59549fb",
+        "downloadCount": 0,
+        "id": "RA_kwDOWLC6iM40z4Sd",
+        "label": "",
+        "name": "mako-0.9.1-aarch64-apple-darwin.tar.gz",
+        "size": 5478326,
+        "state": "uploaded",
+        "updatedAt": "2026-12-15T16:23:23Z",
+        "url": "https://github.com/BiuBiuHu/mako/releases/download/v0.9.1/mako-0.9.1-aarch64-apple-darwin.tar.gz"
+      },
+      {
+        "apiUrl": "https://api.github.com/repos/BiuBiuHu/mako/releases/assets/886015118",
+        "contentType": "application/octet-stream",
+        "createdAt": "2026-12-15T16:23:20Z",
+        "digest": "sha256:ec940e2599c4c7b0e4c8fd950caddcf455860dbae99802513cde1aead40a50fb",
+        "downloadCount": 0,
+        "id": "RA_kwDOWLC6iM40z4SO",
+        "label": "",
+        "name": "mako-aarch64-apple-darwin.bin",
+        "size": 12483168,
+        "state": "uploaded",
+        "updatedAt": "2026-12-15T16:23:26Z",
+        "url": "https://github.com/BiuBiuHu/mako/releases/download/v0.9.1/mako-aarch64-apple-darwin.bin"
+      },
+      {
+        "apiUrl": "https://api.github.com/repos/BiuBiuHu/mako/releases/assets/886015136",
+        "contentType": "application/json",
+        "createdAt": "2026-12-15T16:23:20Z",
+        "digest": "sha256:46952390e65df3df5fa2ea5b7c3c8a7406e9ab173e5c73d10a0ff18bb1435697",
+        "downloadCount": 0,
+        "id": "RA_kwDOWLC6iM40z4Sg",
+        "label": "",
+        "name": "release-manifest.json",
+        "size": 882,
+        "state": "uploaded",
+        "updatedAt": "2026-12-15T16:23:21Z",
+        "url": "https://github.com/BiuBiuHu/mako/releases/download/v0.9.1/release-manifest.json"
+      },
+      {
+        "apiUrl": "https://api.github.com/repos/BiuBiuHu/mako/releases/assets/886015134",
+        "contentType": "application/octet-stream",
+        "createdAt": "2026-12-15T16:23:20Z",
+        "digest": "sha256:63db768a43f23ba82f8f30d4790ac4edd95f5c3e2b01a1cbdf80f26bb18280f5",
+        "downloadCount": 0,
+        "id": "RA_kwDOWLC6iM40z4Se",
+        "label": "",
+        "name": "SHA256SUMS",
+        "size": 366,
+        "state": "uploaded",
+        "updatedAt": "2026-12-15T16:23:21Z",
+        "url": "https://github.com/BiuBiuHu/mako/releases/download/v0.9.1/SHA256SUMS"
+      }
+    ],
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-12-15T16:25:55Z",
+    "tagName": "v0.9.1",
+    "targetCommitish": "5e9e1dfd8e609804239ea9c37d9caf53fa33b10c",
+    "url": "https://github.com/BiuBiuHu/mako/releases/tag/v0.9.1"
+  },
+  "pages": {
+    "url": "https://api.github.com/repos/BiuBiuHu/mako/pages/builds/1468478928",
+    "status": "built",
+    "error": {
+      "message": null
+    },
+    "pusher": {
+      "login": "BiuBiuHu",
+      "id": 22029720,
+      "node_id": "MDQ6VXNlcjIyMDI5NzIw",
+      "avatar_url": "https://avatars.githubusercontent.com/u/22029720?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/BiuBiuHu",
+      "html_url": "https://github.com/BiuBiuHu",
+      "followers_url": "https://api.github.com/users/BiuBiuHu/followers",
+      "following_url": "https://api.github.com/users/BiuBiuHu/following{/other_user}",
+      "gists_url": "https://api.github.com/users/BiuBiuHu/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/BiuBiuHu/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/BiuBiuHu/subscriptions",
+      "organizations_url": "https://api.github.com/users/BiuBiuHu/orgs",
+      "repos_url": "https://api.github.com/users/BiuBiuHu/repos",
+      "events_url": "https://api.github.com/users/BiuBiuHu/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/BiuBiuHu/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "commit": "b99cf4c16c31c3b43e522b747ed0bdd4f858a8bc",
+    "duration": 43267,
+    "created_at": "2026-12-15T16:26:08Z",
+    "updated_at": "2026-12-15T16:26:51Z"
+  },
+  "tag": {
+    "ref": "refs/tags/v0.9.1",
+    "node_id": "REF_kwDOWLC6iLByZWZzL3RhZ3MvdjAuOS4x",
+    "url": "https://api.github.com/repos/BiuBiuHu/mako/git/refs/tags/v0.9.1",
+    "object": {
+      "sha": "5e9e1dfd8e609804239ea9c37d9caf53fa33b10c",
+      "type": "commit",
+      "url": "https://api.github.com/repos/BiuBiuHu/mako/git/commits/5e9e1dfd8e609804239ea9c37d9caf53fa33b10c"
+    }
+  },
+  "notarization": {
+    "status": "Accepted",
+    "id": "56c821f1-4e1f-4c58-b5f5-672cce242d56",
+    "message": "Processing complete",
+    "sha256": "ec940e2599c4c7b0e4c8fd950caddcf455860dbae99802513cde1aead40a50fb",
+    "archive_sha256": "afde6d644e91a4f3af81a809b3bdc17621d07ef24fbd840b24edaa2d1aa47aaa",
+    "cdhash": "4ad7d1df9c78c0f161c7b7442b5e49ea137aaa56"
+  },
+  "mainMerge": "c6c35263320547d7cbd8092014abd0bb920018e5",
+  "sourceTreeMatchesMerge": true,
+  "draftAndPublicBytesIdentical": true
+}
