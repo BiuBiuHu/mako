@@ -61,7 +61,7 @@ OpenAiCompatible::request_body_with()  （provider.rs，未改）
 - `TOKEN_PLAN_HOST`、`TOKEN_PLAN_MODELS`：域名常量和模型目录。目录只收文本对话模型；`qwen-image-*`、`qwen-audio-*`、`wan*`、`happyhorse-*` 走的是图片/语音/视频接口，Chat Completions 用不了，不列。`auto` 放在最后，评测时默认用确定的 `qwen4-max`。
 - `Config::default()`：新增一行预设，`extra_body` 与 `qwen` 共用（`"qwen" | "qwen-token-plan"` 分支）。
 - `ProviderConfig::official_model_choices()`：`TOKEN_PLAN_HOST => TOKEN_PLAN_MODELS`。按**精确 host** 匹配，`token-plan.maas.qianwenaiapi.com.example.org` 这类仿冒域名不会命中。
-- `ProviderConfig::dashscope()`（新）：把“是不是阿里 DashScope 兼容端点”抽成一个方法，`disable_thinking()` 和 `omit_thinking_display()` 都改用它。DashScope 对它托管的所有模型（包括 DeepSeek、GLM）都用 `enable_thinking` 开关思考，所以 Token Plan 上切到 `glm-5.4` 时关思考仍然用 `enable_thinking=false`，而不是 GLM 官方的 `thinking.type`。
+- `ProviderConfig::dashscope()`（新）：把“是不是阿里 DashScope 兼容端点”抽成一个方法，`disable_thinking()` 和 `omit_thinking_display()` 都改用它。DashScope 对它托管的所有模型（包括 DeepSeek、GLM）都用 `enable_thinking` 开关思考，所以 Token Plan 上切到 DeepSeek 等模型时关思考仍然用 `enable_thinking=false`，而不是厂商官方的 `thinking.type`。例外是 `glm-5.4`、`glm-5.3`：真实接口对它们的 `enable_thinking=false` 返回 HTTP 400（"restricted to True"），所以 `disable_thinking()` 先查 `DASHSCOPE_ALWAYS_THINKING` 列表，命中就不改请求体并返回 `false`，摘要照常带思考完成。
 - `ProviderConfig::omit_thinking_display()`：从“`qwen3.*` 才去掉”改成“DashScope 上非 `qwen4*` 都去掉”。`thinking_display` 是 Qwen4-Max 的扩展参数，Token Plan 上的 DeepSeek/GLM 同样不认识它。
 - `ProviderConfig::context_window()`：Token Plan 上只有 `qwen*` 模型查内置窗口表；其他厂商模型在 Token Plan 上的窗口没有公开文档，返回 `None`，由 runtime 用默认 128k 预算（小了只是提前压缩，大了会请求失败）。
 
@@ -82,7 +82,8 @@ OpenAiCompatible::request_body_with()  （provider.rs，未改）
 ## 6. 边界与已知限制
 
 - 不支持 Anthropic 协议端点（见上）。
-- `preserve_thinking`、`thinking_budget` 是 DashScope 千问参数，切到 Token Plan 上的 DeepSeek/GLM 时依然会发送。按 DashScope 的惯例未知参数会被忽略，但还没有用真实 Key 验证；如有 400，可以在 TOML 里给这个 provider 去掉这两项。
+- `preserve_thinking`、`thinking_budget` 是 DashScope 千问参数，切到 Token Plan 上的 DeepSeek/GLM 时依然会发送。2026-12-15 用真实 Key 验证：`glm-5.4`、`deepseek-v4-pro` 带着这些参数完整跑通冒烟测试，没有 400。
+- 2026-12-15 真实接口探测 `enable_thinking=false`：`glm-5.4`、`glm-5.3` 返回 400，`glm-5.2`、`deepseek-v4-pro`、`deepseek-v4.1-flash`、`qwen3.8-max`、`auto` 正常。前两个只能带思考做摘要；以后新增的 GLM 模型如果同样报错，要加进 `DASHSCOPE_ALWAYS_THINKING`。
 - 额度耗尽和限流都是 429，目前和普通 429 一样走重试，不区分提示。
 - `deepseek-v4.1-flash` 是否支持图片输入，文档没有说明，暂按不支持处理（可用 `vision_models` 打开）。
 
@@ -90,7 +91,7 @@ OpenAiCompatible::request_body_with()  （provider.rs，未改）
 
 | 测试 | 覆盖的需求 |
 |---|---|
-| `config::…::token_plan_is_a_dashscope_endpoint_with_its_own_key_and_catalog` | 独立 Key 变量、与 `qwen` 相同的思考参数、目录只含文本模型、`qwen4-max` 1M 窗口和图片输入、GLM 上用 `enable_thinking=false` 关思考、非千问模型窗口未知、`thinking_display` 只给 qwen4 |
+| `config::…::token_plan_is_a_dashscope_endpoint_with_its_own_key_and_catalog` | 独立 Key 变量、与 `qwen` 相同的思考参数、目录只含文本模型、`qwen4-max` 1M 窗口和图片输入、DeepSeek 上用 `enable_thinking=false` 关思考、GLM-5.4 不发关思考参数、非千问模型窗口未知、`thinking_display` 只给 qwen4 |
 | `config::…::all_official_catalogs_have_current_defaults_and_allow_custom_overrides` | 默认模型排第一；用户 `models` 覆盖目录；换成非官方域名时目录消失 |
 | `config::…::example_config_keeps_model_choices_when_serialized` | 示例 TOML（含新段）可加载、可校验 |
 | `apps/mako/tests/protocol.rs::each_provider_preset_uses_the_shared_protocol_with_its_own_model` | 目录里每个模型都能经本地假服务器完成一次请求 |

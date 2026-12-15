@@ -105,6 +105,10 @@ const QWEN_MODELS: &[&str] = &[
 // protocols and are left out; `auto` is the plan's own router.
 // https://platform.qianwenai.com/docs/developer-guides/clients-and-developer-tools/qwen-code
 pub const TOKEN_PLAN_HOST: &str = "token-plan.maas.qianwenaiapi.com";
+// Models on DashScope endpoints that cannot turn thinking off: verified
+// 2026-12-15 against Token Plan, `enable_thinking: false` returns HTTP 400
+// "The value of the enable_thinking parameter is restricted to True."
+const DASHSCOPE_ALWAYS_THINKING: &[&str] = &["glm-5.4", "glm-5.3"];
 const TOKEN_PLAN_MODELS: &[&str] = &[
     "qwen4-max",
     "qwen3.8-max",
@@ -342,6 +346,11 @@ impl ProviderConfig {
     /// Returns whether thinking was turned off. See docs/model-output-limits.
     pub(crate) fn disable_thinking(&self, body: &mut Map<String, Value>) -> bool {
         let host = self.host();
+        if self.dashscope() && DASHSCOPE_ALWAYS_THINKING.contains(&self.model.as_str()) {
+            // These models reject `enable_thinking: false` with HTTP 400
+            // ("restricted to True"); keep the configured thinking as is.
+            return false;
+        }
         if self.dashscope() || body.contains_key("enable_thinking") {
             // DashScope: https://help.aliyun.com/zh/model-studio/deep-thinking
             body.insert("enable_thinking".into(), json!(false));
@@ -663,12 +672,17 @@ mod context_budget_tests {
         assert_eq!(plan.context_window(), Some(1_000_000));
         assert!(plan.supports_images());
 
-        // DashScope's switch works for every model the plan serves.
-        plan.model = "glm-5.4".into();
+        // DashScope's switch works for the plan's other vendors' models...
+        plan.model = "deepseek-v4-pro".into();
         let mut body = plan.extra_body.clone();
         assert!(plan.disable_thinking(&mut body));
         assert_eq!(body["enable_thinking"], false);
         assert!(body.get("thinking").is_none());
+        // ...except GLM-5.4/5.3, which reject `enable_thinking: false` (HTTP 400).
+        plan.model = "glm-5.4".into();
+        let mut body = plan.extra_body.clone();
+        assert!(!plan.disable_thinking(&mut body));
+        assert_eq!(body, plan.extra_body);
         // Other vendors' windows on the plan are undocumented: default budget.
         assert_eq!(plan.context_window(), None);
         assert!(plan.omit_thinking_display());
