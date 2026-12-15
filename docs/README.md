@@ -100,6 +100,10 @@
 | [04 给编码 Agent 加联网：难的不是发 HTTP 请求](articles/04-web-search.md) | `web_search` / `web_fetch` |
 | [05 “模型响应超过 16 MiB”](articles/05-model-output-limits.md) | 字节上限、摘要被思考截断 |
 
+## 待修问题
+
+- [2026-12-15 macOS 试用问题与截图](triage/2026-12-15-macos-preview/README.md)：响应中断、思考区抖动与显示上限、100 轮暂停。
+
 ## 其它文档
 
 | 文档 | 内容 |
