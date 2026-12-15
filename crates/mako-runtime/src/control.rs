@@ -460,7 +460,18 @@ impl RuntimeHandle {
 
     /// Continue the previous task from the current conversation state without a
     /// new user message: after a pause at the step limit, a failure or a cancel.
+    ///
+    /// A paused goal (after an error, a cancel or /goal pause) is resumed as a
+    /// goal, so `/retry` and Enter keep counting goal turns and budgets instead
+    /// of running one plain step outside the goal.
     pub fn continue_run(&self) -> Result<u64> {
+        let paused_goal = self
+            .snapshot()
+            .goal
+            .is_some_and(|goal| goal.status == crate::GoalStatus::Paused);
+        if paused_goal {
+            return self.resume_goal(&crate::agent::GoalLimits::default());
+        }
         self.start(Job::Continue, "继续上一任务".into())
     }
 

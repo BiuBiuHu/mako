@@ -115,6 +115,13 @@ impl Accumulator {
         Ok(())
     }
     fn complete(self) -> Result<Completion> {
+        if !self.done && self.finish.is_none() {
+            // The server closed the body cleanly but mid-reply.
+            return Err(StreamInterrupted {
+                message: "模型流在 [DONE] 前中断，未执行本轮工具".into(),
+            }
+            .into());
+        }
         ensure!(self.done, "模型流在 [DONE] 前中断，未执行本轮工具");
         let finish = self.finish.context("模型流缺少 finish_reason")?;
         if finish == "length" {
@@ -174,12 +181,7 @@ impl OpenAiCompatible {
                 .json(&body)
                 .send()
                 .await
-                .map_err(|e| {
-                    anyhow::anyhow!(
-                        "模型连接失败：{}",
-                        self.redact(&e.without_url().to_string())
-                    )
-                })?;
+                .map_err(|e| self.send_error(e, "模型连接失败："))?;
             let status = response.status();
             if (status.as_u16() == 429 || status.is_server_error()) && attempt < 2 {
                 let delay = response
@@ -203,7 +205,11 @@ impl OpenAiCompatible {
             let mut event = String::new();
             let mut acc = Accumulator::default();
             let mut wire = 0usize;
-            while let Some(chunk) = response.chunk().await.context("读取模型流失败")? {
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|e| self.body_error(e, "读取模型流失败: "))?
+            {
                 // Runaway guard only: memory is bounded by `kept` and the event
                 // buffers below, not by the raw byte count.
                 wire += chunk.len();

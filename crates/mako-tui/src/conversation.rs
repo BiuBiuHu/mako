@@ -36,8 +36,9 @@ pub(crate) enum Entry {
     /// Markdown text: user and assistant messages, notices.
     Text(String),
     Tool(ToolEntry),
-    /// Reasoning of one model step, folded after it ends.
-    Thinking(String),
+    /// Reasoning of one model step, folded after it ends: the kept text and
+    /// how many characters before it were dropped (see [`THINKING_KEEP_CHARS`]).
+    Thinking(String, usize),
 }
 
 impl From<String> for Entry {
@@ -52,7 +53,7 @@ impl Entry {
     pub fn contains(&self, needle: &str) -> bool {
         match self {
             Entry::Text(text) => text.contains(needle),
-            Entry::Thinking(text) => text.contains(needle),
+            Entry::Thinking(text, _) => text.contains(needle),
             Entry::Tool(tool) => {
                 tool.name.contains(needle)
                     || tool.target.contains(needle)
@@ -199,32 +200,82 @@ impl ToolEntry {
     }
 }
 
-/// Live reasoning keeps only its tail on screen so the answer area stays usable.
+/// Live reasoning keeps only its tail on screen so the answer area stays usable:
+/// this many *visual* (already wrapped) lines, so the block keeps one height
+/// while it streams. See docs/stream-resilience.
 pub(crate) const LIVE_THINKING_LINES: usize = 6;
 
-/// `▸ 思考 · 1.2k 字` (folded) or the reasoning in quiet text (expanded / live).
-pub(crate) fn thinking_lines(text: &str, expanded: bool, live: bool) -> Vec<Line<'static>> {
-    let quiet = Style::default().fg(Color::DarkGray);
-    let count = text.chars().count();
-    let size = if count >= 1000 {
+/// Reasoning kept in memory per model step. Beyond this the oldest text is
+/// dropped (and counted), so the live tail keeps moving instead of freezing.
+pub(crate) const THINKING_KEEP_CHARS: usize = 64_000;
+
+fn char_count_label(count: usize) -> String {
+    if count >= 1000 {
         format!("{:.1}k 字", count as f64 / 1000.0)
     } else {
         format!("{count} 字")
+    }
+}
+
+/// `▸ 思考 · 1.2k 字` (folded) or the reasoning in quiet text (expanded / live),
+/// wrapped to `width` columns. `dropped` characters before `text` were not kept.
+pub(crate) fn thinking_lines(
+    text: &str,
+    dropped: usize,
+    expanded: bool,
+    live: bool,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let quiet = Style::default().fg(Color::DarkGray);
+    let size = char_count_label(dropped + text.chars().count());
+    let capped = if dropped > 0 {
+        format!(
+            " · 思考预览已达上限，只显示最近 {}k 字",
+            THINKING_KEEP_CHARS / 1000
+        )
+    } else {
+        String::new()
     };
     let title = if live {
-        format!("◌ 思考中 · {size}")
+        format!("◌ 思考中 · {size}{capped}")
     } else {
-        format!("{} 思考 · {size}", if expanded { "▾" } else { "▸" })
+        format!("{} 思考 · {size}{capped}", if expanded { "▾" } else { "▸" })
     };
-    let mut lines = vec![Line::styled(title, quiet.add_modifier(Modifier::ITALIC))];
-    if expanded || live {
-        let all: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-        let shown = if live && !expanded {
-            &all[all.len().saturating_sub(LIVE_THINKING_LINES)..]
-        } else {
-            &all[..]
-        };
-        lines.extend(shown.iter().map(|l| Line::styled(format!("  {l}"), quiet)));
+    let mut lines = super::wrap_styled(
+        ratatui::text::Text::from(Line::styled(title, quiet.add_modifier(Modifier::ITALIC))),
+        width,
+    );
+    if !(expanded || live) {
+        return lines;
+    }
+    let wrap = |line: &str| {
+        super::wrap_styled(
+            ratatui::text::Text::from(Line::styled(format!("  {line}"), quiet)),
+            width,
+        )
+    };
+    let raw = text.lines().filter(|l| !l.trim().is_empty());
+    if live && !expanded {
+        // Wrap first, then take the tail: a long line must count as the rows
+        // it occupies, or the block's height jumps as long lines scroll out.
+        let mut tail: Vec<Line<'static>> = Vec::new();
+        for line in raw.rev() {
+            let mut rows = wrap(line);
+            rows.append(&mut tail);
+            tail = rows;
+            if tail.len() >= LIVE_THINKING_LINES {
+                break;
+            }
+        }
+        let skip = tail.len().saturating_sub(LIVE_THINKING_LINES);
+        lines.extend(tail.into_iter().skip(skip));
+    } else {
+        if dropped > 0 {
+            lines.extend(wrap(&format!("…前 {}未保留…", char_count_label(dropped))));
+        }
+        for line in raw {
+            lines.extend(wrap(line));
+        }
     }
     lines
 }
@@ -306,11 +357,66 @@ mod tests {
             .map(|i| format!("step {i}"))
             .collect::<Vec<_>>()
             .join("\n");
-        assert_eq!(thinking_lines(&text, false, false).len(), 1);
-        let live = thinking_lines(&text, false, true);
+        assert_eq!(thinking_lines(&text, 0, false, false, 80).len(), 1);
+        let live = thinking_lines(&text, 0, false, true, 80);
         assert_eq!(live.len(), 1 + LIVE_THINKING_LINES);
         assert!(live.last().unwrap().spans[0].content.contains("step 19"));
-        assert_eq!(thinking_lines(&text, true, false).len(), 21);
+        assert_eq!(thinking_lines(&text, 0, true, false, 80).len(), 21);
+    }
+
+    fn plain(lines: &[Line]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
+    }
+
+    /// M-02: the live block keeps one height however long the newest lines
+    /// are, because the tail is taken after wrapping (CJK and ASCII).
+    #[test]
+    fn live_thinking_height_is_stable_with_long_wrapped_lines() {
+        let mut text = String::new();
+        let mut heights = std::collections::BTreeSet::new();
+        for i in 0..40 {
+            if i % 3 == 0 {
+                text.push_str(&format!(
+                    "长行{i} {}\n",
+                    "中文与 English 混排的推理内容".repeat(6)
+                ));
+            } else {
+                text.push_str(&format!("short {i}\n"));
+            }
+            for width in [24, 80] {
+                let live = thinking_lines(&text, 0, false, true, width);
+                if i >= 6 {
+                    heights.insert((width, live.len()));
+                }
+                // Every row fits the width: nothing is wrapped again later.
+                for row in plain(&live) {
+                    assert!(
+                        unicode_width::UnicodeWidthStr::width(row.as_str()) <= width,
+                        "{row}"
+                    );
+                }
+            }
+        }
+        // One height per width: the title (may wrap at 24 columns) + 6 rows.
+        assert_eq!(heights.iter().filter(|(w, _)| *w == 80).count(), 1);
+        assert_eq!(heights.iter().filter(|(w, _)| *w == 24).count(), 1);
+        assert!(heights.contains(&(80, 1 + LIVE_THINKING_LINES)));
+    }
+
+    /// M-03: past the keep limit the title says so and counts everything.
+    #[test]
+    fn capped_thinking_says_so_and_counts_dropped_text() {
+        let live = plain(&thinking_lines("最新的推理", 70_000, false, true, 200));
+        assert!(
+            live[0].contains("70.0k 字") && live[0].contains("思考预览已达上限"),
+            "{live:?}"
+        );
+        assert!(live.last().unwrap().contains("最新的推理"));
+        let expanded = plain(&thinking_lines("最新的推理", 70_000, true, false, 200));
+        assert!(expanded[1].contains("前 70.0k 字未保留"), "{expanded:?}");
     }
 
     #[test]

@@ -53,7 +53,15 @@ struct View {
     last_prompt: Option<String>,
     partial: String,
     /// Reasoning of the current model step, shown live and folded when it ends.
+    /// Only the last `THINKING_KEEP_CHARS` are kept; see docs/stream-resilience.
     thinking: String,
+    /// Characters in `thinking` (kept incrementally: counting is O(n)).
+    thinking_chars: usize,
+    /// Characters of this step's reasoning dropped from the front of `thinking`.
+    thinking_dropped: usize,
+    /// When the last model data (or any progress) arrived in the current run;
+    /// the activity line says so when the model has been silent for a while.
+    last_data: Option<std::time::Instant>,
     messages: VecDeque<Entry>,
     /// Ctrl+O: show tool output under each tool call; folded by default.
     expand_tools: bool,
@@ -157,22 +165,56 @@ fn todo_text(todos: &[mako_runtime::Todo]) -> String {
     text
 }
 
-fn activity_line(snapshot: &RuntimeSnapshot, elapsed: Duration, thinking: bool) -> Line<'static> {
+/// Seconds without model data after which the activity line says so: a
+/// running clock alone cannot tell "still receiving" from "stalled".
+const SILENT_AFTER: Duration = Duration::from_secs(15);
+
+fn activity_line(
+    snapshot: &RuntimeSnapshot,
+    elapsed: Duration,
+    thinking: bool,
+    silent: Duration,
+) -> Line<'static> {
     const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
     let spinner = FRAMES[(elapsed.as_millis() / 100 % FRAMES.len() as u128) as usize];
+    let waiting_for_model = matches!(
+        snapshot.phase.as_str(),
+        "" | "等待模型" | "完成" | "失败" | "已取消"
+    );
     let phase = match snapshot.phase.as_str() {
-        "" | "等待模型" | "完成" | "失败" | "已取消" if thinking => "正在思考",
-        "" | "等待模型" | "完成" | "失败" | "已取消" => "正在生成回复或文件内容",
+        _ if waiting_for_model && thinking => "正在思考",
+        _ if waiting_for_model => "正在生成回复或文件内容",
         phase => phase,
     };
+    // Tools may legitimately run for a long time without model data.
+    let silence = if waiting_for_model && silent >= SILENT_AFTER {
+        format!(" · {}s 未收到模型数据", silent.as_secs())
+    } else {
+        String::new()
+    };
     Line::styled(
-        format!("{spinner} {phase} · {}s · Ctrl+C 取消", elapsed.as_secs()),
-        Style::default().fg(Color::Cyan),
+        format!(
+            "{spinner} {phase} · {}s{silence} · Ctrl+C 取消",
+            elapsed.as_secs()
+        ),
+        Style::default().fg(if silence.is_empty() {
+            Color::Cyan
+        } else {
+            Color::Yellow
+        }),
     )
 }
 
+/// Characters of a streaming answer shown before the final result replaces it.
+const PARTIAL_PREVIEW_CHARS: usize = 64_000;
+
 /// Suggest the next step that fits the failure instead of one generic list.
-fn failure_hint(error: &str) -> &'static str {
+fn failure_hint(error: &str, goal: bool) -> String {
+    let resume = if goal {
+        "/goal resume（或 /retry）继续目标"
+    } else {
+        "/retry 从当前状态继续"
+    };
     let lower = error.to_lowercase();
     if [
         "http 401",
@@ -185,26 +227,32 @@ fn failure_hint(error: &str) -> &'static str {
     .iter()
     .any(|needle| lower.contains(needle))
     {
-        "看起来是凭证问题：F3 /key 更新 API Key，或 F2 /model 换一个厂商。"
+        format!(
+            "看起来是凭证问题：F3 /key 更新 API Key，或 F2 /model 换一个厂商，然后输入 {resume}。"
+        )
     } else if ["http 429", "rate limit", "限流"]
         .iter()
         .any(|n| lower.contains(n))
     {
-        "模型服务限流：稍等片刻后输入 /retry 从当前状态继续。"
+        format!("模型服务限流：稍等片刻后输入 {resume}。")
     } else if [
         "连接失败",
         "timed out",
         "timeout",
         "读取模型响应失败",
+        "读取模型流失败",
+        "connection",
         "中断",
         "http 5",
     ]
     .iter()
     .any(|n| lower.contains(n))
     {
-        "网络或模型服务暂时不可用：输入 /retry 从当前状态继续，已完成的操作不会重做。"
+        format!(
+            "网络或模型服务连接中断：输入 {resume}，已完成的操作不会重做。反复出现时请检查代理/VPN 或网络，或 F2 /model 换厂商。"
+        )
     } else {
-        "输入 /retry 从当前状态继续；反复出现可以 F2 /model 换模型。"
+        format!("输入 {resume}；反复出现可以 F2 /model 换模型。")
     }
 }
 
@@ -302,14 +350,37 @@ impl View {
         self.goal_note = Some(note);
     }
 
+    /// Append live reasoning, dropping the oldest text past the keep limit so
+    /// the live tail keeps moving (amortised: trims in 8k-character batches).
+    fn push_thinking(&mut self, text: &str) {
+        use conversation::THINKING_KEEP_CHARS;
+        self.thinking.push_str(text);
+        self.thinking_chars += text.chars().count();
+        if self.thinking_chars > THINKING_KEEP_CHARS + 8_000 {
+            let excess = self.thinking_chars - THINKING_KEEP_CHARS;
+            let cut = self
+                .thinking
+                .char_indices()
+                .nth(excess)
+                .map_or(self.thinking.len(), |(index, _)| index);
+            self.thinking.drain(..cut);
+            self.thinking_dropped += excess;
+            self.thinking_chars = THINKING_KEEP_CHARS;
+        }
+    }
+
     /// Fold the finished step's reasoning into the conversation.
     fn flush_thinking(&mut self) {
         if !self.thinking.trim().is_empty() {
             self.invalidate();
-            self.messages
-                .push_back(Entry::Thinking(std::mem::take(&mut self.thinking)));
+            self.messages.push_back(Entry::Thinking(
+                std::mem::take(&mut self.thinking),
+                self.thinking_dropped,
+            ));
         }
         self.thinking.clear();
+        self.thinking_chars = 0;
+        self.thinking_dropped = 0;
     }
 
     fn reset_conversation(&mut self, sequence: u64) {
@@ -343,6 +414,9 @@ impl View {
                 }
             }
         }
+        if matches!(&event.event, RuntimeEvent::Progress { .. }) {
+            self.last_data = Some(std::time::Instant::now());
+        }
         match event.event {
             RuntimeEvent::Notice { message } => push(&mut self.messages, message),
             RuntimeEvent::SessionReset => self.show_new_session(self.last_sequence),
@@ -353,15 +427,14 @@ impl View {
             RuntimeEvent::Started { prompt } => {
                 self.paused = false;
                 self.started = Some(std::time::Instant::now());
+                self.last_data = self.started;
                 self.last_prompt = Some(prompt.clone());
                 push(&mut self.messages, format!("### 你\n\n{prompt}"));
             }
             RuntimeEvent::Progress { event } => match event {
                 ProgressEvent::ReasoningDelta { text } => {
                     self.invalidate();
-                    if self.thinking.chars().count() < 64000 {
-                        self.thinking.push_str(&text);
-                    }
+                    self.push_thinking(&text);
                 }
                 ProgressEvent::ModelTextDelta { text } => {
                     // Visible answer text starts: its reasoning is complete. Empty or
@@ -372,12 +445,45 @@ impl View {
                     }
                     self.flush_thinking();
                     self.invalidate();
-                    if self.partial.chars().count() < 64000 {
-                        self.partial.extend(
-                            text.chars()
-                                .take(64000usize.saturating_sub(self.partial.chars().count())),
+                    let shown = self.partial.chars().count();
+                    if shown < PARTIAL_PREVIEW_CHARS {
+                        self.partial
+                            .extend(text.chars().take(PARTIAL_PREVIEW_CHARS - shown));
+                        if self.partial.chars().count() >= PARTIAL_PREVIEW_CHARS {
+                            self.partial.push_str(
+                                "\n\n[生成内容的预览已达 64k 字上限，后续内容仍在接收，完成后显示全文]",
+                            );
+                        }
+                    }
+                }
+                ProgressEvent::ModelRetry {
+                    attempt,
+                    max_attempts,
+                    delay_secs,
+                    error,
+                } => {
+                    // The broken reply is discarded by the runtime and requested
+                    // again; fold what was shown so it is not mistaken for the
+                    // retried reply.
+                    self.flush_thinking();
+                    self.invalidate();
+                    if !self.partial.is_empty() {
+                        let partial = std::mem::take(&mut self.partial);
+                        push(
+                            &mut self.messages,
+                            format!("未完成输出（连接中断，已作废）：\n{partial}"),
                         );
                     }
+                    push(
+                        &mut self.messages,
+                        format!(
+                            "模型连接中断：{error}\n\n{delay_secs} 秒后自动重试（第 {attempt}/{max_attempts} 次）。中断的这一轮没有执行任何工具，重试不会重复操作。"
+                        ),
+                    );
+                    push(
+                        &mut self.tools,
+                        format!("连接中断，自动重试 {attempt}/{max_attempts}"),
+                    );
                 }
                 ProgressEvent::SubagentStarted { name } => {
                     self.invalidate();
@@ -612,12 +718,17 @@ impl View {
                         format!("未完成输出：\n{}", std::mem::take(&mut self.partial)),
                     );
                 }
-                push(
-                    &mut self.messages,
-                    format!("错误：{error}\n\n{}", failure_hint(&error)),
-                );
-                if let Some(note) = self.goal_note.take() {
-                    push(&mut self.messages, note);
+                match self.goal_note.take() {
+                    // The goal note already carries the error; one message, and
+                    // a hint that resumes the goal rather than a plain step.
+                    Some(note) => push(
+                        &mut self.messages,
+                        format!("{note}\n\n{}", failure_hint(&error, true)),
+                    ),
+                    None => push(
+                        &mut self.messages,
+                        format!("错误：{error}\n\n{}", failure_hint(&error, false)),
+                    ),
                 }
             }
             RuntimeEvent::Cancelled => {
@@ -816,7 +927,12 @@ impl View {
         if busy {
             let elapsed = self.started.map(|at| at.elapsed()).unwrap_or_default();
             frame.render_widget(
-                Paragraph::new(activity_line(snapshot, elapsed, !self.thinking.is_empty())),
+                Paragraph::new(activity_line(
+                    snapshot,
+                    elapsed,
+                    !self.thinking.is_empty(),
+                    self.last_data.map(|at| at.elapsed()).unwrap_or_default(),
+                )),
                 conversation[1],
             );
         }
@@ -830,7 +946,7 @@ impl View {
                 width,
                 render_conversation(
                     &self.messages,
-                    &self.thinking,
+                    (&self.thinking, self.thinking_dropped),
                     &self.partial,
                     usize::from(width),
                     self.expand_tools,
@@ -838,14 +954,10 @@ impl View {
             ));
             if let Some((old_width, old_length)) = self.anchor.take() {
                 if old_width == width && self.scroll > 0 {
-                    self.scroll = self.scroll.saturating_add(
-                        self.rendered
-                            .as_ref()
-                            .unwrap()
-                            .1
-                            .len()
-                            .saturating_sub(old_length),
-                    );
+                    // Keep the lines being read in place when content below
+                    // grows *or shrinks* (scroll counts from the bottom).
+                    let new_length = self.rendered.as_ref().unwrap().1.len();
+                    self.scroll = (self.scroll + new_length).saturating_sub(old_length).max(1);
                 }
             }
         }
@@ -944,7 +1056,7 @@ impl View {
 
 fn render_conversation(
     messages: &VecDeque<Entry>,
-    thinking: &str,
+    (thinking, dropped): (&str, usize),
     partial: &str,
     width: usize,
     expand_tools: bool,
@@ -953,8 +1065,11 @@ fn render_conversation(
     for (index, message) in messages.iter().enumerate() {
         match message {
             Entry::Text(text) => lines.extend(wrap_styled(markdown(text), width)),
-            Entry::Thinking(text) => lines.extend(wrap_styled(
-                Text::from(conversation::thinking_lines(text, expand_tools, false)),
+            Entry::Thinking(text, dropped) => lines.extend(conversation::thinking_lines(
+                text,
+                *dropped,
+                expand_tools,
+                false,
                 width,
             )),
             Entry::Tool(tool) => {
@@ -966,15 +1081,18 @@ fn render_conversation(
         }
         // Consecutive folded tool calls read as one compact list.
         let folded = |entry: Option<&Entry>| {
-            matches!(entry, Some(Entry::Tool(_) | Entry::Thinking(_))) && !expand_tools
+            matches!(entry, Some(Entry::Tool(_) | Entry::Thinking(..))) && !expand_tools
         };
         if !(folded(Some(message)) && folded(messages.get(index + 1))) {
             lines.push(Line::raw(""));
         }
     }
     if !thinking.trim().is_empty() {
-        lines.extend(wrap_styled(
-            Text::from(conversation::thinking_lines(thinking, expand_tools, true)),
+        lines.extend(conversation::thinking_lines(
+            thinking,
+            dropped,
+            expand_tools,
+            true,
             width,
         ));
     }
@@ -1553,7 +1671,7 @@ mod tests {
     fn rendered(view: &View) -> String {
         render_conversation(
             &view.messages,
-            &view.thinking,
+            (&view.thinking, view.thinking_dropped),
             &view.partial,
             120,
             view.expand_tools,
@@ -1700,7 +1818,7 @@ mod tests {
         );
         assert!(view.thinking.is_empty());
         assert!(
-            matches!(view.messages.back(), Some(Entry::Thinking(t)) if t.contains("先读 README"))
+            matches!(view.messages.back(), Some(Entry::Thinking(t, _)) if t.contains("先读 README"))
         );
         let folded = rendered(&view);
         assert!(
@@ -1708,13 +1826,193 @@ mod tests {
         );
     }
 
+    fn progress(view: &mut View, event: ProgressEvent) {
+        let sequence = view.last_sequence + 1;
+        view.event(EventEnvelope {
+            sequence,
+            run_id: 1,
+            event: RuntimeEvent::Progress { event },
+        });
+    }
+
+    /// M-03: reasoning past the keep limit keeps the newest text (the live tail
+    /// keeps moving) and counts what was dropped.
+    #[test]
+    fn long_reasoning_keeps_the_newest_text_and_counts_the_rest() {
+        let mut view = View::default();
+        for i in 0..100 {
+            progress(
+                &mut view,
+                ProgressEvent::ReasoningDelta {
+                    text: format!("第{i:03}段{}\n", "推".repeat(995)),
+                },
+            );
+        }
+        progress(
+            &mut view,
+            ProgressEvent::ReasoningDelta {
+                text: "最后一句".into(),
+            },
+        );
+        let total = view.thinking_chars + view.thinking_dropped;
+        assert_eq!(total, 100 * 1001 + 4);
+        assert!(view.thinking_chars <= conversation::THINKING_KEEP_CHARS + 8_000);
+        assert_eq!(view.thinking.chars().count(), view.thinking_chars);
+        let live = rendered(&view);
+        assert!(
+            live.contains("100.1k 字") && live.contains("思考预览已达上限"),
+            "{live}"
+        );
+        assert!(
+            live.contains("最后一句"),
+            "the newest reasoning is still shown"
+        );
+        assert!(
+            !view.thinking.contains("第000段"),
+            "the oldest text was dropped"
+        );
+        progress(
+            &mut view,
+            ProgressEvent::ModelTextDelta {
+                text: "答案".into(),
+            },
+        );
+        assert!(matches!(view.messages.back(), Some(Entry::Thinking(_, dropped)) if *dropped > 0));
+        assert_eq!((view.thinking_chars, view.thinking_dropped), (0, 0));
+    }
+
+    /// M-01: an automatic retry folds the broken reply and says that nothing ran.
+    #[test]
+    fn model_retry_sets_the_broken_reply_aside() {
+        let mut view = View::default();
+        progress(
+            &mut view,
+            ProgressEvent::ReasoningDelta {
+                text: "想到一半".into(),
+            },
+        );
+        progress(
+            &mut view,
+            ProgressEvent::ModelTextDelta {
+                text: "半句".into(),
+            },
+        );
+        progress(
+            &mut view,
+            ProgressEvent::ModelRetry {
+                attempt: 1,
+                max_attempts: 2,
+                delay_secs: 1,
+                error: "读取模型流失败: connection abort (os error 53)".into(),
+            },
+        );
+        assert!(view.thinking.is_empty() && view.partial.is_empty());
+        let text = rendered(&view);
+        assert!(text.contains("已作废") && text.contains("半句"), "{text}");
+        assert!(
+            text.contains("第 1/2 次") && text.contains("不会重复操作"),
+            "{text}"
+        );
+        progress(
+            &mut view,
+            ProgressEvent::ReasoningDelta {
+                text: "重新想".into(),
+            },
+        );
+        assert_eq!(view.thinking, "重新想");
+    }
+
+    /// M-01: a failed goal run shows one message whose hint resumes the goal.
+    #[test]
+    fn failed_goal_run_points_to_goal_resume_once() {
+        let mut view = View {
+            goal_note: Some("**目标已暂停**（1 轮）\n\n运行出错，已暂停：读取模型流失败: x。处理后输入 /goal resume 继续".into()),
+            ..View::default()
+        };
+        view.event(EventEnvelope {
+            sequence: 1,
+            run_id: 1,
+            event: RuntimeEvent::Failed {
+                error: "读取模型流失败: x".into(),
+            },
+        });
+        let text = rendered(&view);
+        assert_eq!(text.matches("读取模型流失败").count(), 1, "{text}");
+        assert!(text.contains("/goal resume（或 /retry）继续目标"), "{text}");
+        assert!(
+            failure_hint("读取模型流失败: error decoding response body", false)
+                .contains("连接中断")
+        );
+    }
+
+    /// M-03: the activity line says when the model has gone quiet, but not
+    /// while a tool runs.
+    #[test]
+    fn activity_line_reports_model_silence() {
+        let snapshot = RuntimeSnapshot::default();
+        let text = |line: Line| {
+            line.spans
+                .iter()
+                .map(|s| s.content.to_string())
+                .collect::<String>()
+        };
+        let quiet = text(activity_line(
+            &snapshot,
+            Duration::from_secs(147),
+            true,
+            Duration::from_secs(40),
+        ));
+        assert!(
+            quiet.contains("正在思考 · 147s · 40s 未收到模型数据"),
+            "{quiet}"
+        );
+        let busy = text(activity_line(
+            &snapshot,
+            Duration::from_secs(147),
+            true,
+            Duration::from_secs(2),
+        ));
+        assert!(!busy.contains("未收到"), "{busy}");
+        let tool = RuntimeSnapshot {
+            phase: "执行工具 run_command".into(),
+            ..RuntimeSnapshot::default()
+        };
+        assert!(
+            !text(activity_line(
+                &tool,
+                Duration::from_secs(90),
+                false,
+                Duration::from_secs(90)
+            ))
+            .contains("未收到")
+        );
+    }
+
+    /// M-02: when the live block below shrinks, the lines being read stay put.
+    #[test]
+    fn scrolled_view_stays_in_place_when_content_below_shrinks() {
+        let mut view = View {
+            scroll: 10,
+            rendered: Some((80, vec![Line::raw(""); 100])),
+            ..View::default()
+        };
+        view.invalidate();
+        assert_eq!(view.anchor, Some((80, 100)));
+        // Simulate the next render with 97 lines (as draw() does).
+        let (old_width, old_length) = view.anchor.take().unwrap();
+        let new_length = 97usize;
+        assert_eq!(old_width, 80);
+        view.scroll = (view.scroll + new_length).saturating_sub(old_length).max(1);
+        assert_eq!(view.scroll, 7);
+    }
+
     #[test]
     fn failure_hint_matches_the_cause() {
-        assert!(failure_hint("模型 API HTTP 401: invalid key").contains("F3"));
-        assert!(failure_hint("模型 API HTTP 429: slow down").contains("限流"));
-        assert!(failure_hint("模型连接失败: operation timed out").contains("/retry"));
-        assert!(!failure_hint("模型连接失败: operation timed out").contains("F3"));
-        assert!(!failure_hint("provider 返回了非 assistant 消息").contains("F3"));
+        assert!(failure_hint("模型 API HTTP 401: invalid key", false).contains("F3"));
+        assert!(failure_hint("模型 API HTTP 429: slow down", false).contains("限流"));
+        assert!(failure_hint("模型连接失败: operation timed out", false).contains("/retry"));
+        assert!(!failure_hint("模型连接失败: operation timed out", false).contains("F3"));
+        assert!(!failure_hint("provider 返回了非 assistant 消息", false).contains("F3"));
     }
 
     #[test]
@@ -1794,7 +2092,7 @@ mod tests {
             Entry::from("```text\ntruncated output\n[F5 details]".to_owned()),
             Entry::from("**DONE_BOLD**".to_owned()),
         ]);
-        let lines = render_conversation(&messages, "", "", 100, false);
+        let lines = render_conversation(&messages, ("", 0), "", 100, false);
         assert!(lines.iter().flat_map(|l| l.spans.iter()).any(|s| {
             s.content.contains("DONE_BOLD")
                 && s.style
