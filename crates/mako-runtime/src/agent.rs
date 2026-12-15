@@ -153,6 +153,10 @@ impl Agent {
         self.provider = provider.into();
         self.base_system = self.base_system.replace(&old_line, &new_line);
         self.session = session;
+        // A different model can tokenize the same history differently. Keep
+        // session-wide cache totals, but drop the previous request's readings.
+        self.last_prompt = None;
+        self.cache.last = None;
         Ok(())
     }
 
