@@ -1,5 +1,6 @@
 //! Context compaction. Design and rationale: docs/context-compaction/04-engineering/technical-design.md
 use super::*;
+use mako_sdk::provider::{OutputTruncated, RequestOptions};
 
 /// Compact automatically once the estimate reaches this share of `context_budget()`.
 pub(crate) const COMPACT_RATIO: f64 = 0.8;
@@ -23,6 +24,13 @@ Write the summary in the user's language. Be factual and specific; never invent 
 4. Commands run and their outcomes, especially failures and error messages.\n\
 5. Current progress and the remaining steps.\n\
 Omit greetings, tool call mechanics and content that was superseded. Output only the summary.";
+
+/// Added to the prompt on the retry after a truncated summary.
+const SUMMARY_RETRY_NOTE: &str = "\nYour previous summary was cut off by the output limit. This time cover less history and stay under about 2000 words.";
+
+/// Output limit for the summary request. A summary is a few thousand tokens;
+/// the headroom covers models that cannot turn thinking off.
+pub(crate) const SUMMARY_MAX_OUTPUT_TOKENS: u32 = 32_768;
 
 const SUMMARY_HEADER: &str = "[以下是此前对话的自动摘要；完整原文已归档。请基于它继续当前任务。]";
 
@@ -93,26 +101,9 @@ impl Agent {
         if manual || pruned_tokens >= self.compact_threshold() {
             let tail_budget = (self.context_budget() as f64 * TAIL_RATIO) as usize * 3;
             if let Some(cut) = cut_point(&candidate.messages, tail_budget) {
-                let transcript =
-                    render_transcript(&candidate.messages[1..cut], self.context_budget() / 2 * 3);
-                let mut prompt = SUMMARY_PROMPT.to_owned();
-                if let Some(focus) = focus.filter(|f| !f.trim().is_empty()) {
-                    prompt.push_str(&format!("\nThe user asked to focus on: {}", focus.trim()));
-                }
-                let request = [
-                    Message::text("system", prompt),
-                    Message::text("user", transcript),
-                ];
-                let completion = tokio::select! {
-                    biased;
-                    _ = cancellation.cancelled() => return Err(Cancelled.into()),
-                    response = self.provider.complete(&request, &[]) => response.context("上下文压缩：生成摘要失败，会话保持不变")?,
-                };
-                let summary = completion
-                    .message
-                    .content
-                    .filter(|s| !s.trim().is_empty())
-                    .context("上下文压缩：模型返回空摘要，会话保持不变")?;
+                let (summary, cut) = self
+                    .summarize(&candidate.messages, cut, focus, cancellation)
+                    .await?;
                 summarized_messages = cut - 1;
                 let summary = format!("{SUMMARY_HEADER}\n\n{}", summary.trim());
                 let mut tail = candidate.messages.split_off(cut);
@@ -154,6 +145,75 @@ impl Agent {
             report: report.clone(),
         });
         Ok(report)
+    }
+
+    /// Summarize `messages[1..cut]`. Returns the summary and the cut it covers.
+    ///
+    /// The request turns thinking off and sets its own output limit: reasoning
+    /// tokens count toward the limit, and a long history can make the model
+    /// think until it runs out before writing the summary. If the summary is
+    /// still cut off (`finish_reason: "length"`), retry once over roughly the
+    /// older half of that range, asking for a shorter summary; the newer half
+    /// then stays verbatim in the tail.
+    async fn summarize(
+        &self,
+        messages: &[Message],
+        cut: usize,
+        focus: Option<&str>,
+        cancellation: &CancellationToken,
+    ) -> Result<(String, usize)> {
+        let mut cut = cut;
+        let mut retry = false;
+        loop {
+            let transcript = render_transcript(&messages[1..cut], self.context_budget() / 2 * 3);
+            let mut prompt = SUMMARY_PROMPT.to_owned();
+            if let Some(focus) = focus.filter(|f| !f.trim().is_empty()) {
+                prompt.push_str(&format!("\nThe user asked to focus on: {}", focus.trim()));
+            }
+            if retry {
+                prompt.push_str(SUMMARY_RETRY_NOTE);
+            }
+            let request = [
+                Message::text("system", prompt),
+                Message::text("user", transcript),
+            ];
+            let options = RequestOptions {
+                disable_thinking: true,
+                max_output_tokens: Some(SUMMARY_MAX_OUTPUT_TOKENS),
+            };
+            let response = tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => return Err(Cancelled.into()),
+                response = self.provider.complete_with_options(&request, &[], &options) => response,
+            };
+            let completion = match response {
+                Ok(completion) => completion,
+                Err(error) if !retry && error.downcast_ref::<OutputTruncated>().is_some() => {
+                    match retry_cut(messages, cut) {
+                        Some(smaller) => {
+                            cut = smaller;
+                            retry = true;
+                            continue;
+                        }
+                        None => {
+                            return Err(error.context("上下文压缩：生成摘要失败，会话保持不变"));
+                        }
+                    }
+                }
+                Err(error) if retry => {
+                    return Err(error.context(
+                        "上下文压缩：缩小范围重试后摘要仍未完成，会话保持不变；可用 /compact 手动重试或换模型",
+                    ));
+                }
+                Err(error) => return Err(error.context("上下文压缩：生成摘要失败，会话保持不变")),
+            };
+            let summary = completion
+                .message
+                .content
+                .filter(|s| !s.trim().is_empty())
+                .context("上下文压缩：模型返回空摘要，会话保持不变")?;
+            return Ok((summary, cut));
+        }
     }
 
     /// Handle `/compact [focus]`: summarize without adding a user turn.
@@ -238,6 +298,30 @@ fn cut_point(messages: &[Message], tail_bytes: usize) -> Option<usize> {
             best = Some(index);
         }
         if tail > tail_bytes {
+            break;
+        }
+    }
+    best
+}
+
+/// A valid cut point covering roughly the older half (by bytes) of
+/// `messages[1..cut]`, for the retry after a truncated summary. None when the
+/// range cannot be split (a single turn).
+fn retry_cut(messages: &[Message], cut: usize) -> Option<usize> {
+    let sizes: Vec<usize> = messages[..cut]
+        .iter()
+        .map(|m| serde_json::to_vec(m).map_or(0, |v| v.len()))
+        .collect();
+    let half = sizes[1..].iter().sum::<usize>() / 2;
+    let mut seen = 0;
+    let mut best = None;
+    for index in 2..cut {
+        seen += sizes[index - 1];
+        if messages[index].role == "tool" {
+            continue;
+        }
+        best = Some(index);
+        if seen >= half {
             break;
         }
     }

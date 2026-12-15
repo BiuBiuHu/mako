@@ -84,7 +84,7 @@ SSE（Server-Sent Events）格式：每个事件由若干 `data: ...` 行组成�
 
 两个防御：
 
-- 累计字节数超过 16 MiB 直接报错，防止异常服务端撑爆内存。
+- 内存上限按**留在内存里的模型输出**（正文、思考、工具参数）计算，超过 16 MiB 报错；网络原始字节只有 256 MiB 的防失控上限。原因和数字见 [model-output-limits](../../model-output-limits/04-engineering/technical-design.md)。
 - 如果响应头不是 `text/event-stream`（有的兼容服务忽略 `stream: true` 直接返回普通 JSON），就把整个 body 收集起来走 `parse_completion`。
 
 ### 4.2 `Accumulator::event`：一块数据做什么
