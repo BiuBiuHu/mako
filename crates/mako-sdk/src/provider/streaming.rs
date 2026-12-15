@@ -308,32 +308,6 @@ mod tests {
     }
 
     #[test]
-    fn usage_arrives_in_a_trailing_chunk_without_choices() {
-        // DeepSeek/DashScope with include_usage: every chunk carries "usage": null,
-        // then a final chunk has empty choices and the totals.
-        let mut a = Accumulator::default();
-        for data in [
-            r#"{"choices":[{"delta":{"role":"assistant","content":"好"}}],"usage":null}"#,
-            r#"{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":null}"#,
-            r#"{"choices":[],"usage":{"prompt_tokens":3019,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":2048}}}"#,
-            "[DONE]",
-        ] {
-            a.event(data, &|_| {}).unwrap();
-        }
-        let usage = a.complete().unwrap().usage;
-        assert_eq!(PromptCache::from_usage(&usage).unwrap().cached_tokens, 2048);
-        // Older Moonshot: usage inside the final choice.
-        let mut a = Accumulator::default();
-        a.event(
-            r#"{"choices":[{"delta":{"content":"x"},"finish_reason":"stop","usage":{"prompt_tokens":10,"cached_tokens":8}}]}"#,
-            &|_| {},
-        )
-        .unwrap();
-        a.event("[DONE]", &|_| {}).unwrap();
-        assert_eq!(a.complete().unwrap().usage["cached_tokens"], 8);
-    }
-
-    #[test]
     fn limit_counts_kept_output_not_the_sse_envelope() {
         // 20 MiB of DeepSeek-style chunks whose content is one byte each:
         // the old wire-byte limit failed here, the content is only ~100 KB.
@@ -375,5 +349,31 @@ mod tests {
             error.downcast_ref::<OutputTruncated>(),
             Some(&OutputTruncated { streaming: false })
         );
+    }
+
+    #[test]
+    fn usage_arrives_in_a_trailing_chunk_without_choices() {
+        // DeepSeek/DashScope with include_usage: every chunk carries "usage": null,
+        // then a final chunk has empty choices and the totals.
+        let mut a = Accumulator::default();
+        for data in [
+            r#"{"choices":[{"delta":{"role":"assistant","content":"好"}}],"usage":null}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":null}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":3019,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":2048}}}"#,
+            "[DONE]",
+        ] {
+            a.event(data, &|_| {}).unwrap();
+        }
+        let usage = a.complete().unwrap().usage;
+        assert_eq!(PromptCache::from_usage(&usage).unwrap().cached_tokens, 2048);
+        // Older Moonshot: usage inside the final choice.
+        let mut a = Accumulator::default();
+        a.event(
+            r#"{"choices":[{"delta":{"content":"x"},"finish_reason":"stop","usage":{"prompt_tokens":10,"cached_tokens":8}}]}"#,
+            &|_| {},
+        )
+        .unwrap();
+        a.event("[DONE]", &|_| {}).unwrap();
+        assert_eq!(a.complete().unwrap().usage["cached_tokens"], 8);
     }
 }

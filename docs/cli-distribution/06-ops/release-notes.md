@@ -1,3 +1,25 @@
+# Mako 0.9.0
+
+适用于 Apple Silicon Mac（macOS 11+）。已有用户可在正式发布后运行 `mako update`。
+
+- 模型上下文预算跟随模型窗口，提示词标注当前模型，DeepSeek Flash 支持图片输入（#35）。
+- 在状态栏和 `/context` 查看提示词缓存命中率，前提是供应商返回缓存用量（#36）。
+- 修复选择模式下鼠标滚轮误翻输入历史（#37）。
+- 新增可配置的网页搜索和网页读取工具（#38）。
+- 修复长回复将流式事件包装误计入大小上限，以及压缩摘要截断时的恢复（#39）。
+
+## English
+
+For Apple Silicon Macs (macOS 11+). After publication, existing users can run `mako update`.
+
+- Model-aware context budgets, model identification in prompts, and DeepSeek Flash image input.
+- Prompt-cache hit rates in the status bar and `/context` where the provider reports cache usage.
+- Mouse-wheel scrolling stays in the conversation in selection mode.
+- Configurable web search and page fetching.
+- Corrected long-stream size accounting and recovery from truncated compaction summaries.
+
+---
+
 # Mako 0.6.0
 
 macOS Apple Silicon（macOS 11+）版本，支持会话恢复、文件撤销和 Developer ID 签名。
