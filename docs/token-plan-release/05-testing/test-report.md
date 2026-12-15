@@ -17,3 +17,5 @@ Developer ID 签名及 Apple 公证 Accepted，任务 981c508c-0dca-4fa0-a9f7-d9
 隔离副本完成 v0.10.0 → v0.9.1 → v0.10.0 回退与升级。
 未在另一台全新 Mac 上验证浏览器下载后的首次启动。
 详细日志保留在主工作区 work/release-0.10.0。
+
+强制重装重试成功，程序摘要与已公证公开包一致。公开包的上下文、思考流、长输出、缓存、启动和暂停续跑回归全部通过。见 update-retry.log 和 public-regression.log。下载超时已保留为初次失败证据。
