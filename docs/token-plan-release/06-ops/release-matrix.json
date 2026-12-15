@@ -1,0 +1,233 @@
+{
+  "schemaVersion": 1,
+  "environment": "production",
+  "status": "complete",
+  "candidateCommit": "4e15282b949315ec357c251d3c944bbdaf1854c6",
+  "userVisibleChange": true,
+  "behaviorId": "mako-0.10.0-token-plan",
+  "inventory": "docs/token-plan-release/06-ops/release-entry-inventory.json",
+  "impactEvidence": [
+    "docs/token-plan-release/06-ops/release-plan.md"
+  ],
+  "approval": {
+    "status": "approved",
+    "source": "user",
+    "candidateCommit": "4e15282b949315ec357c251d3c944bbdaf1854c6",
+    "environment": "production",
+    "evidence": [
+      "docs/token-plan-release/06-ops/release-plan.md"
+    ]
+  },
+  "systems": [
+    {
+      "id": "web",
+      "decision": "unchanged",
+      "reason": "无 Web 应用，官网仅静态介绍下载页",
+      "evidence": [
+        "docs/token-plan-release/06-ops/release-plan.md"
+      ],
+      "verification": {
+        "status": "passed",
+        "evidence": [
+          "docs/token-plan-release/05-testing/test-report.md"
+        ]
+      }
+    },
+    {
+      "id": "desktop",
+      "decision": "publish",
+      "reason": "macOS 终端 CLI/SDK/Runtime/TUI 包含本次全部行为",
+      "evidence": [
+        "docs/token-plan-release/06-ops/release-plan.md"
+      ],
+      "verification": {
+        "status": "passed",
+        "evidence": [
+          "docs/token-plan-release/05-testing/test-report.md"
+        ]
+      },
+      "repository": "https://github.com/BiuBiuHu/mako",
+      "sourceCommit": "4e15282b949315ec357c251d3c944bbdaf1854c6",
+      "version": "0.10.0",
+      "entrypoint": "https://github.com/BiuBiuHu/mako/releases/tag/v0.10.0",
+      "rollbackEvidence": [
+        "docs/token-plan-release/06-ops/release-plan.md"
+      ],
+      "regression": {
+        "status": "passed",
+        "evidence": [
+          "docs/token-plan-release/05-testing/test-report.md"
+        ]
+      },
+      "deployment": {
+        "id": "release-v0.10.0",
+        "sourceCommit": "4e15282b949315ec357c251d3c944bbdaf1854c6",
+        "version": "0.10.0",
+        "entrypoint": "https://github.com/BiuBiuHu/mako/releases/tag/v0.10.0",
+        "environment": "production",
+        "behaviorId": "mako-0.10.0-token-plan",
+        "evidence": [
+          "docs/token-plan-release/06-ops/artifact-evidence.json",
+          "docs/token-plan-release/06-ops/observation.json"
+        ]
+      }
+    },
+    {
+      "id": "mobile",
+      "decision": "unchanged",
+      "reason": "无移动工程、客户端或商店入口",
+      "evidence": [
+        "docs/token-plan-release/06-ops/release-plan.md"
+      ],
+      "verification": {
+        "status": "passed",
+        "evidence": [
+          "docs/token-plan-release/05-testing/test-report.md"
+        ]
+      }
+    },
+    {
+      "id": "website",
+      "decision": "publish",
+      "reason": "官网版本、固定下载、安装脚本和功能说明同步",
+      "evidence": [
+        "docs/token-plan-release/06-ops/release-plan.md"
+      ],
+      "verification": {
+        "status": "passed",
+        "evidence": [
+          "docs/token-plan-release/05-testing/test-report.md"
+        ]
+      },
+      "repository": "https://github.com/BiuBiuHu/mako",
+      "sourceCommit": "069abe7854700c913d3c098d6eab615c74079afb",
+      "version": "0.10.0",
+      "entrypoint": "https://biubiuhu.github.io/mako/",
+      "rollbackEvidence": [
+        "docs/token-plan-release/06-ops/release-plan.md"
+      ],
+      "regression": {
+        "status": "passed",
+        "evidence": [
+          "docs/token-plan-release/05-testing/test-report.md"
+        ]
+      },
+      "deployment": {
+        "id": "pages-069abe7854700c913d3c098d6eab615c74079afb",
+        "sourceCommit": "069abe7854700c913d3c098d6eab615c74079afb",
+        "version": "0.10.0",
+        "entrypoint": "https://biubiuhu.github.io/mako/",
+        "environment": "production",
+        "behaviorId": "mako-0.10.0-token-plan",
+        "evidence": [
+          "docs/token-plan-release/06-ops/artifact-evidence.json",
+          "docs/token-plan-release/06-ops/observation.json"
+        ]
+      }
+    },
+    {
+      "id": "gui",
+      "decision": "unchanged",
+      "reason": "apps/mako-gui/README.md 明确尚未实现",
+      "evidence": [
+        "docs/token-plan-release/06-ops/release-plan.md"
+      ],
+      "verification": {
+        "status": "passed",
+        "evidence": [
+          "docs/token-plan-release/05-testing/test-report.md"
+        ]
+      }
+    },
+    {
+      "id": "providers",
+      "decision": "unchanged",
+      "reason": "用户配置的模型服务，无需更新外部服务，无数据库或服务端部署",
+      "evidence": [
+        "docs/token-plan-release/06-ops/release-plan.md"
+      ],
+      "verification": {
+        "status": "passed",
+        "evidence": [
+          "docs/token-plan-release/05-testing/test-report.md"
+        ]
+      }
+    }
+  ],
+  "checks": {
+    "preview": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md"
+      ]
+    },
+    "codeReview": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/04-engineering/code-review.md"
+      ]
+    },
+    "defaultBranch": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/06-ops/release-plan.md"
+      ]
+    },
+    "userVerification": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "syntheticProbes": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "runtimeLogs": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "aliasDrift": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "publicEntrypoints": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "worktreeSync": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "worktreeCleanup": {
+      "status": "passed",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md",
+        "docs/token-plan-release/06-ops/reconciliation.md"
+      ]
+    },
+    "dataAfter": {
+      "status": "not-applicable",
+      "reason": "没有数据库、服务端或队列部署，测试副作用均隔离",
+      "evidence": [
+        "docs/token-plan-release/05-testing/test-report.md"
+      ]
+    }
+  }
+}
