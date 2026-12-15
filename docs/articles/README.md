@@ -15,4 +15,4 @@
 | 04 | [给编码 Agent 加联网：难的不是发 HTTP 请求](04-web-search.md) | `web_search` / `web_fetch` 的权限、SSRF、上下文成本 | [#38](https://github.com/BiuBiuHu/mako/pull/38) |
 | 05 | [“模型响应超过 16 MiB”](05-model-output-limits.md) | 字节上限量错了对象；压缩摘要被思考耗尽输出上限 | [#39](https://github.com/BiuBiuHu/mako/pull/39) |
 
-> 01–05 写于 2026-12-14。写作时对应 PR 尚在评审，文中指向技术方案的链接在 PR 合并后生效。
+> 01–05 写于 2026-12-14。相关修复和功能收录于 Mako v0.9.0。

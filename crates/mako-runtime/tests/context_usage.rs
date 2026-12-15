@@ -234,3 +234,25 @@ async fn cache_hits_accumulate_and_reset_with_the_conversation() {
     assert_eq!(cache, mako_runtime::CacheStats::default());
     runtime.shutdown().await;
 }
+
+#[tokio::test]
+async fn model_switch_drops_old_prompt_baseline_but_keeps_session_cache_totals() {
+    let dir = workspace();
+    let model = scripted(vec![(
+        json!({"role":"assistant","content":"hi"}),
+        json!({"prompt_tokens":42000,"prompt_cache_hit_tokens":21000,"prompt_cache_miss_tokens":21000}),
+    )]);
+    let mut agent = agent(dir.path(), model);
+    agent.run("x").await.unwrap();
+    let before = agent.context_usage().unwrap();
+    assert_eq!(before.provider_prompt_tokens, Some(42_000));
+    assert_eq!(before.cache.last.unwrap().hit_percent(), 50);
+    agent
+        .switch_model(Box::new(Scripted::default()), "next", "small")
+        .unwrap();
+    let after = agent.context_usage().unwrap();
+    assert_eq!(after.provider_prompt_tokens, None);
+    assert!(after.estimated_tokens < 42_000);
+    assert!(after.cache.last.is_none());
+    assert_eq!(after.cache.session_percent(), Some(50));
+}
