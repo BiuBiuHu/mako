@@ -86,6 +86,7 @@ fn provider_config(url: String) -> ProviderConfig {
         api_key_env: "UNUSED".into(),
         extra_body: json!({"enable_thinking":true}).as_object().unwrap().clone(),
         vision_models: None,
+        context_window: None,
     }
 }
 async fn requests(task: JoinHandle<Vec<Value>>) -> Vec<Value> {
@@ -117,6 +118,7 @@ async fn http_tool_loop_preserves_ciphertext_results_and_resumable_session() {
             write: true,
             shell: false,
             mcp: false,
+            web: false,
         },
     )
     .unwrap();
@@ -205,6 +207,7 @@ async fn incomplete_output_is_rejected_before_tool_side_effects() {
             write: true,
             shell: false,
             mcp: false,
+            web: false,
         },
     )
     .unwrap();
@@ -323,6 +326,7 @@ async fn duplicate_ids_in_batch_are_rejected_before_any_write() {
             write: true,
             shell: false,
             mcp: false,
+            web: false,
         },
     )
     .unwrap();
@@ -342,6 +346,7 @@ async fn step_limit_checkpoints_complete_tool_batch_and_can_resume_with_new_perm
             write: true,
             shell: false,
             mcp: false,
+            web: false,
         },
     )
     .unwrap();
@@ -808,6 +813,7 @@ async fn sse_server(done: bool) -> (String, JoinHandle<()>) {
         }
         let body: Value = serde_json::from_slice(&request[end..end + len]).unwrap();
         assert_eq!(body["stream"], true);
+        assert_eq!(body["stream_options"]["include_usage"], true);
         socket
             .write_all(
                 b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
@@ -863,6 +869,7 @@ async fn disconnected_stream_does_not_execute_partially_received_tool() {
                 write: true,
                 shell: false,
                 mcp: false,
+                web: false,
             },
         )
         .unwrap(),

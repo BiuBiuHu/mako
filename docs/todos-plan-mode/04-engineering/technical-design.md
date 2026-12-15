@@ -72,6 +72,8 @@
 
 判断“需要权限”复用现有的 `ToolExecutor::required_permission`，自定义工具集合会自动适用，不需要维护单独的只读名单。
 
+> 例外（2026-12-14 起）：联网权限 `web` 不受限制。`web_search` / `web_fetch` 只读、对工作区无副作用，查资料正是做计划时最需要的，仍按正常流程逐次审批。见 [web-search 技术方案](../../web-search/04-engineering/technical-design.md) 6.3。
+
 ### 4.4 `present_plan` 结束本次任务
 
 模型调用 `present_plan(plan)` 后，Agent 写入对应的工具结果（保证调用与结果配对），然后把计划文本作为本次任务的结果返回。这样不会多一次模型调用，也不会让模型在计划提交后继续行动。计划模式仍然保持开启，直到用户批准或退出。

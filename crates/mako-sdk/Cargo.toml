@@ -9,7 +9,9 @@ description = "Model providers and extensible workspace tools for Mako"
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
+encoding_rs = "0.8"
 globset = "0.4"
+htmd = "0.7"
 ignore.workspace = true
 libc.workspace = true
 regex = "1"

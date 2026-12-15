@@ -27,6 +27,9 @@ pub struct Permissions {
     /// Tools from external MCP servers (they can act outside the workspace).
     #[serde(default)]
     pub mcp: bool,
+    /// Built-in internet access: web_fetch and web_search (see docs/web-search).
+    #[serde(default)]
+    pub web: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +38,7 @@ pub enum PermissionKind {
     Write,
     Shell,
     Mcp,
+    Web,
 }
 
 impl Permissions {
@@ -43,6 +47,7 @@ impl Permissions {
             PermissionKind::Write => self.write,
             PermissionKind::Shell => self.shell,
             PermissionKind::Mcp => self.mcp,
+            PermissionKind::Web => self.web,
         }
     }
     pub fn grant(&mut self, permission: PermissionKind) {
@@ -50,6 +55,7 @@ impl Permissions {
             PermissionKind::Write => self.write = true,
             PermissionKind::Shell => self.shell = true,
             PermissionKind::Mcp => self.mcp = true,
+            PermissionKind::Web => self.web = true,
         }
     }
 }
@@ -80,6 +86,10 @@ pub trait ToolExecutor: Send + Sync {
     async fn prepare(&self) {}
     /// The MCP connections behind this executor, for host status and trust commands.
     fn mcp(&self) -> Option<std::sync::Arc<crate::mcp::McpHub>> {
+        None
+    }
+    /// The web_search backend, when this executor includes the web tools.
+    fn web_search_status(&self) -> Option<crate::web::SearchStatus> {
         None
     }
 }
@@ -115,6 +125,7 @@ impl ToolExecutor for WorkspaceTools {
                 write: true,
                 shell: true,
                 mcp: false,
+                web: false,
             },
         }
         .definitions()

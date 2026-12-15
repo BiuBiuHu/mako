@@ -5,11 +5,15 @@ pub mod mcp;
 pub mod project;
 pub mod provider;
 pub mod tools;
+pub mod web;
 
 pub use config::{Config, ProviderConfig};
 pub use image::ImageRef;
-pub use provider::{Completion, Message, ModelProvider, OpenAiCompatible, StreamDelta};
+pub use provider::{
+    Completion, Message, ModelProvider, OpenAiCompatible, PromptCache, StreamDelta,
+};
 pub use tools::{PermissionKind, Permissions, ToolExecutor, WorkspaceTools};
 
 pub use mcp::{McpHub, McpTools};
 pub use project::{ProjectContext, ProjectItem};
+pub use web::{WebConfig, WebTools};

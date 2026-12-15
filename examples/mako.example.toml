@@ -2,15 +2,18 @@
 default_provider = "qwen"
 max_steps = 100
 timeout_secs = 180 # 连接无数据的最长等待秒数（空闲超时），不是整轮总时长
-max_context_bytes = 2000000
-# 上下文 token 预算；达到 80% 时自动压缩。模型窗口更大时可调高。
-max_context_tokens = 128000
+# 单次请求的字节硬上限；不写时随 token 预算自动放大（至少 2000000）。写了就固定为该值。
+# max_context_bytes = 2000000
+# 上下文 token 预算默认跟随当前模型的官方窗口（内置表，如 deepseek-flash 为 1M），
+# 未知模型按 128000。写上这一项会对所有厂商强制使用同一个预算（例如想省钱时调小）。
+# max_context_tokens = 128000
 
 [providers.deepseek]
 base_url = "https://api.deepseek.com/v1"
 model = "deepseek-flash"
 models = ["deepseek-flash", "deepseek-v4-pro"]
 streaming = true # 服务不支持 SSE 时改为 false
+# context_window = 1000000 # 可选：内置表没有的模型或自建网关，手动声明窗口大小
 api_key_env = "DEEPSEEK_API_KEY"
 
 [providers.deepseek.extra_body]

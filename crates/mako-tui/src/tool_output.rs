@@ -40,6 +40,10 @@ pub(crate) fn result_text(name: &str, value: &Value) -> (bool, String) {
         value["error"].as_str().unwrap_or("操作失败").into()
     } else if matches!(name, "grep" | "glob") {
         finder_text(result)
+    } else if name == "web_search" {
+        search_text(result)
+    } else if name == "web_fetch" {
+        fetch_text(result)
     } else if let Some(content) = result["text"]
         .as_str()
         .or_else(|| result["content"].as_str())
@@ -66,6 +70,63 @@ pub(crate) fn result_text(name: &str, value: &Value) -> (bool, String) {
         ),
     )
 }
+/// Numbered results with their links, the way a search page reads.
+fn search_text(result: &Value) -> String {
+    let hits = result["results"].as_array().cloned().unwrap_or_default();
+    let mut text = format!(
+        "{} · “{}” · {} 条结果",
+        result["provider"].as_str().unwrap_or("search"),
+        result["query"].as_str().unwrap_or(""),
+        hits.len()
+    );
+    for (i, hit) in hits.iter().enumerate() {
+        text.push_str(&format!(
+            "\n\n{}. **{}**{}\n   {}\n   {}",
+            i + 1,
+            hit["title"].as_str().unwrap_or(""),
+            hit["published"]
+                .as_str()
+                .map(|p| format!(" · {p}"))
+                .unwrap_or_default(),
+            hit["url"].as_str().unwrap_or(""),
+            hit["snippet"].as_str().unwrap_or("")
+        ));
+    }
+    text
+}
+
+/// Page header, then the Markdown as plain text (it is untrusted, not rendered).
+fn fetch_text(result: &Value) -> String {
+    let mut text = format!(
+        "{}{}\n{} · 第 {}–{} 字 / 共 {} 字{}",
+        result["title"]
+            .as_str()
+            .map(|t| format!("**{t}**\n"))
+            .unwrap_or_default(),
+        result["url"].as_str().unwrap_or(""),
+        result["content_type"].as_str().unwrap_or(""),
+        result["start_char"].as_u64().unwrap_or(0),
+        result["next_start_char"]
+            .as_u64()
+            .or_else(|| result["total_chars"].as_u64())
+            .unwrap_or(0),
+        result["total_chars"].as_u64().unwrap_or(0),
+        if result["cached"] == true {
+            " · 缓存"
+        } else {
+            ""
+        }
+    );
+    text.push_str(&format!(
+        "\n\n```text\n{}\n```",
+        result["content"].as_str().unwrap_or("")
+    ));
+    if let Some(note) = result["note"].as_str() {
+        text.push_str(&format!("\n{note}"));
+    }
+    text
+}
+
 /// Code Mode: tool calls made, logs, then the returned value or the error.
 fn code_text(value: &Value) -> String {
     let result = if value["ok"] == true {

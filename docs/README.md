@@ -36,6 +36,7 @@
 |---|---|---|
 | Agent 主循环（工具循环、取消、轮数上限、子代理调度） | [agent-loop](agent-loop/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent.rs` |
 | 模型接入、SSE 流式、思考内容、重试、厂商配置 | [model-provider](model-provider/04-engineering/technical-design.md) | `crates/mako-sdk/src/provider.rs`、`provider/streaming.rs`、`config.rs` |
+| 模型输出上限：长回复的字节上限、`max_tokens`、摘要关思考与截断重试 | [model-output-limits](model-output-limits/04-engineering/technical-design.md) | `crates/mako-sdk/src/provider.rs`、`provider/streaming.rs`、`config.rs`、`crates/mako-runtime/src/agent/compaction.rs` |
 | Runtime 控制层、事件/快照、`serve` JSONL 协议 | [runtime-control](runtime-control/04-engineering/technical-design.md) | `crates/mako-runtime/src/control.rs`、`events.rs`、`apps/mako/src/bridge.rs` |
 | 会话持久化、恢复、`/new`、`/resume` | [session-persistence](session-persistence/04-engineering/technical-design.md) | `crates/mako-runtime/src/session.rs`、`history.rs` |
 
@@ -48,6 +49,7 @@
 | 交互审批、会话授权、`/undo` | [interactive-approvals](interactive-approvals/04-engineering/technical-design.md) | `crates/mako-runtime/src/approvals.rs`、`crates/mako-sdk/src/tools/changes.rs` |
 | Code Mode `/code` | [code-mode](code-mode/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/code_mode.rs` |
 | MCP（外部工具服务器） | [mcp](mcp/04-engineering/technical-design.md) | `crates/mako-sdk/src/mcp/` |
+| 联网搜索 `web_search` 与网页读取 `web_fetch` | [web-search](web-search/04-engineering/technical-design.md) | `crates/mako-sdk/src/web/` |
 
 ### 上下文管理
 
@@ -55,6 +57,8 @@
 |---|---|---|
 | 上下文自动压缩与 `/compact` | [context-compaction](context-compaction/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/compaction.rs` |
 | 上下文占用显示（状态栏与 `/context`） | [context-usage](context-usage/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/usage.rs` |
+| 按模型的上下文窗口、提示词中的模型名 | [model-context-window](model-context-window/04-engineering/technical-design.md) | `crates/mako-sdk/src/config.rs`、`crates/mako-runtime/src/agent.rs` |
+| 提示词缓存命中率（状态栏与 `/context`） | [cache-hit-rate](cache-hit-rate/04-engineering/technical-design.md) | `crates/mako-sdk/src/provider/cache.rs`、`crates/mako-runtime/src/agent/usage.rs` |
 | 图片多模态输入 | [image-input](image-input/04-engineering/technical-design.md) | `crates/mako-sdk/src/image.rs` |
 
 ### 任务组织与项目定制
@@ -74,6 +78,7 @@
 |---|---|---|
 | TUI 架构与交互模型（事件循环、输入路由、渲染） | [tui-architecture](tui-architecture/04-engineering/technical-design.md) | `crates/mako-tui/src/lib.rs` |
 | 工具调用折叠、思考过程显示、复制 | [collapsible-tools](collapsible-tools/04-engineering/technical-design.md) | `crates/mako-tui/src/conversation.rs` |
+| 鼠标滚轮与 F6 选择模式（滚轮始终滚动对话） | [mouse-wheel-scroll](mouse-wheel-scroll/04-engineering/technical-design.md) | `crates/mako-tui/src/lib.rs` |
 | API Key 凭证管理与模型切换 | [credentials-model-switching](credentials-model-switching/04-engineering/technical-design.md) | `apps/mako/src/secrets.rs`、`ui.rs`、`preferences.rs` |
 | 发布、安装与自更新 | [cli-distribution](cli-distribution/04-engineering/technical-design.md) | `apps/mako/src/update.rs`、`install.sh`、`scripts/package_release.py` |
 
@@ -91,6 +96,7 @@
 | [runtime-protocol.md](runtime-protocol.md) | `mako serve` JSONL 协议使用手册 |
 | [project-customization.md](project-customization.md) | 项目定制使用手册 |
 | [mcp.md](mcp.md) | MCP 服务器配置手册 |
+| [web-search.md](web-search.md) | 联网搜索与网页读取使用手册 |
 | [installation.md](installation.md) | 安装说明 |
 | [macos-signing.md](macos-signing.md) | macOS 签名与公证操作 |
 | `*/04-engineering/implementation-plan.md`、`code-review.md` | 早期功能的实施计划与评审记录 |

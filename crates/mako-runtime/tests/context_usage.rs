@@ -177,3 +177,60 @@ async fn runtime_events_and_snapshot_track_usage() {
     assert!(reset.estimated_tokens < snapshot.estimated_tokens);
     runtime.shutdown().await;
 }
+
+/// docs/cache-hit-rate: per-request and conversation hit rates, reset by /new.
+#[tokio::test]
+async fn cache_hits_accumulate_and_reset_with_the_conversation() {
+    let dir = workspace();
+    let model = scripted(vec![
+        (
+            call("a", "read_file", json!({"path":"small.txt"})),
+            // DeepSeek style; first request of a conversation mostly misses.
+            json!({"prompt_tokens": 1000, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 1000}),
+        ),
+        (
+            call("b", "read_file", json!({"path":"small.txt"})),
+            // A request without cache fields: unknown, not 0%.
+            json!({"prompt_tokens": 1100}),
+        ),
+        (
+            json!({"role":"assistant","content":"done"}),
+            // OpenAI-compatible style (DashScope/GLM/Kimi).
+            json!({"prompt_tokens": 1200, "prompt_tokens_details": {"cached_tokens": 1024}}),
+        ),
+    ]);
+    let runtime = RuntimeHandle::new(agent(dir.path(), model));
+    assert_eq!(
+        runtime.snapshot().context.unwrap().cache.session_percent(),
+        None
+    );
+    let mut events = runtime.subscribe();
+    runtime.submit("x").unwrap();
+    let mut reported = Vec::new();
+    loop {
+        match events.recv().await.unwrap().event {
+            RuntimeEvent::Progress {
+                event: ProgressEvent::ContextUsage { usage },
+            } => reported.push(usage.cache.last.map(|c| c.hit_percent())),
+            RuntimeEvent::Completed { .. } => break,
+            _ => {}
+        }
+    }
+    assert_eq!(reported, [Some(0), None, Some(85)]);
+    let cache = runtime.snapshot().context.unwrap().cache;
+    assert_eq!(cache.requests, 2);
+    assert_eq!((cache.cached_tokens, cache.prompt_tokens), (1024, 2200));
+    assert_eq!(cache.session_percent(), Some(46));
+    let mut reset = runtime.new_session();
+    for _ in 0..100 {
+        if reset.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        reset = runtime.new_session();
+    }
+    reset.unwrap();
+    let cache = runtime.snapshot().context.unwrap().cache;
+    assert_eq!(cache, mako_runtime::CacheStats::default());
+    runtime.shutdown().await;
+}

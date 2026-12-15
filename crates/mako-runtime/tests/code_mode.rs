@@ -154,6 +154,7 @@ fn all() -> Permissions {
         write: true,
         shell: true,
         mcp: true,
+        web: false,
     }
 }
 

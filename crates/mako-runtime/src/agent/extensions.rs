@@ -69,6 +69,8 @@ impl Agent {
                 "Write" => "write_file",
                 "Edit" => "edit_file",
                 "Bash" => "run_command",
+                "WebFetch" => "web_fetch",
+                "WebSearch" => "web_search",
                 other => other,
             }
             .to_owned()
@@ -139,6 +141,7 @@ impl Agent {
             max_context_bytes: self.max_context_bytes,
             max_context_tokens: self.max_context_tokens,
             last_prompt: None,
+            cache: CacheStats::default(),
             plan_mode: false,
             code_mode: false,
             steering: Default::default(),
@@ -203,6 +206,7 @@ impl Agent {
     pub(crate) fn reset_conversation_state(&mut self) {
         self.plan_mode = false;
         self.last_prompt = None;
+        self.cache = CacheStats::default();
         self.delegations = 0;
         self.pending_images.clear();
         if let Some(hub) = self.mcp() {

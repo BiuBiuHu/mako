@@ -84,6 +84,14 @@ struct View {
     quit_armed: Option<std::time::Instant>,
 }
 
+/// `缓存 85%`: prompt-cache hit rate of the last request, when the provider
+/// reported one. See docs/cache-hit-rate.
+fn cache_label(cache: &mako_runtime::CacheStats) -> Option<String> {
+    cache
+        .last
+        .map(|last| format!("缓存 {}%", last.hit_percent()))
+}
+
 /// `上下文 23% · 29k/128k`, yellow when nearing compaction, red at the threshold.
 fn context_label(usage: &mako_runtime::ContextUsage) -> (String, Color) {
     let k = |tokens: usize| {
@@ -736,6 +744,13 @@ impl View {
                 label,
                 Style::default().fg(color),
             ));
+            if let Some(label) = cache_label(&usage.cache) {
+                second.push(ratatui::text::Span::raw(" · "));
+                second.push(ratatui::text::Span::styled(
+                    label,
+                    Style::default().fg(Color::Green),
+                ));
+            }
         }
         // Reserve the actual status width before shortening the workspace path,
         // so long paths cannot push the context indicator off the screen.
@@ -890,7 +905,7 @@ impl View {
         frame.render_widget(
             Paragraph::new(
                 if self.select_mode {
-                    "选择模式：用鼠标拖选文字复制 · F6 返回（此时滚轮交给终端）".to_owned()
+                    "选择模式：用鼠标拖选文字复制 · 滚轮 / ↑↓ 滚动对话 · F6 返回".to_owned()
                 } else {
                     format!(
                         "Enter 发送 · Ctrl+O {}工具详情 · F6 选择复制 · F2 模型 · F3 Key · F4 日志 · Ctrl+Q 退出",
@@ -1071,10 +1086,41 @@ pub enum SettingsKind {
     Credential,
 }
 
+/// DECSET 1007 "alternate scroll": while the mouse is not captured, the terminal
+/// sends ↑/↓ for wheel turns on the alternate screen instead of scrolling its own
+/// scrollback (which would show the shell output from before Mako started).
+const ALTERNATE_SCROLL_ON: &str = "\x1b[?1007h";
+const ALTERNATE_SCROLL_OFF: &str = "\x1b[?1007l";
+
+/// F6 select mode: release the mouse so the terminal can drag-select text, but
+/// keep the wheel scrolling Mako's conversation through alternate scroll.
+fn set_select_mode(view: &mut View, on: bool) -> Result<()> {
+    view.select_mode = on;
+    if on {
+        execute!(
+            io::stdout(),
+            DisableMouseCapture,
+            crossterm::style::Print(ALTERNATE_SCROLL_ON)
+        )?;
+    } else {
+        execute!(
+            io::stdout(),
+            crossterm::style::Print(ALTERNATE_SCROLL_OFF),
+            EnableMouseCapture
+        )?;
+    }
+    Ok(())
+}
+
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
+        let _ = execute!(
+            io::stdout(),
+            DisableBracketedPaste,
+            DisableMouseCapture,
+            crossterm::style::Print(ALTERNATE_SCROLL_OFF)
+        );
         ratatui::restore();
     }
 }
@@ -1107,7 +1153,7 @@ where
         EnableBracketedPaste,
         EnableMouseCapture
     )?;
-    view.select_mode = false;
+    set_select_mode(view, false)?;
     terminal.clear()?;
     match result {
         Ok(Some(updated)) => *title = updated,
@@ -1348,10 +1394,10 @@ where
                                     };
                                     view.attach(&snapshot, image);
                                 },
-                                KeyCode::F(6) => {
-                                    view.select_mode = !view.select_mode;
-                                    if view.select_mode { execute!(io::stdout(), DisableMouseCapture)?; } else { execute!(io::stdout(), EnableMouseCapture)?; }
-                                },
+                                KeyCode::F(6) => { let on = !view.select_mode; set_select_mode(&mut view, on)?; },
+                                // Select mode: the terminal turns the wheel into ↑/↓ (alternate scroll),
+                                // so they scroll the conversation instead of recalling input history.
+                                KeyCode::Up | KeyCode::Down if view.select_mode => view.scroll_by(key.code == KeyCode::Up, 3, view.tools_focused),
                                 KeyCode::F(2) | KeyCode::F(3) => {
                                     let kind=if key.code==KeyCode::F(2){SettingsKind::Model}else{SettingsKind::Credential};
                                     configure(&mut terminal,&runtime,&mut view,&mut title,&mut settings,kind).await?;
@@ -1997,6 +2043,48 @@ mod context_tests {
     }
 
     #[test]
+    fn cache_label_shows_last_request_only_when_reported() {
+        let mut cache = mako_runtime::CacheStats::default();
+        assert_eq!(cache_label(&cache), None);
+        cache.last = Some(mako_sdk::PromptCache {
+            prompt_tokens: 1200,
+            cached_tokens: 1024,
+            cache_write_tokens: 0,
+        });
+        assert_eq!(cache_label(&cache).as_deref(), Some("缓存 85%"));
+    }
+
+    #[test]
+    fn context_popup_reports_cache_hits() {
+        let last = mako_sdk::PromptCache {
+            prompt_tokens: 2000,
+            cached_tokens: 1500,
+            cache_write_tokens: 400,
+        };
+        let cache = mako_runtime::CacheStats {
+            last: Some(last),
+            requests: 2,
+            prompt_tokens: 3000,
+            cached_tokens: 1500,
+            cache_write_tokens: 400,
+        };
+        let text = commands::cache_text(&cache);
+        assert!(
+            text.contains("上次请求　命中 1500 / 2000 token（75%），新写入缓存 400"),
+            "{text}"
+        );
+        assert!(
+            text.contains("本会话累计　命中 1500 / 3000 token（50%），2 次请求"),
+            "{text}"
+        );
+        let text = commands::cache_text(&mako_runtime::CacheStats {
+            last: None,
+            ..cache
+        });
+        assert!(text.contains("上次请求　厂商未报告缓存字段"), "{text}");
+    }
+
+    #[test]
     fn context_label_rounds_and_warns() {
         let usage = |estimated| mako_runtime::ContextUsage {
             estimated_tokens: estimated,
@@ -2028,6 +2116,7 @@ mod context_tests {
         });
         assert!(text.contains("50%") && text.contains("还差约 30000"));
         assert!(text.contains("30000　read_file　Cargo.lock"));
+        assert!(text.contains("厂商尚未报告缓存命中"));
         assert!(text.contains("估算"));
     }
 }

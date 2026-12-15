@@ -20,6 +20,10 @@ pub struct ProviderConfig {
     /// Models that accept image input. Unset: the built-in list. `["*"]`: all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vision_models: Option<Vec<String>>,
+    /// Context window of `model` in tokens. Unset: the built-in table for
+    /// official endpoints, then the global default. See docs/model-context-window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<usize>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -28,17 +32,63 @@ pub struct Config {
     pub default_provider: String,
     pub max_steps: usize,
     pub timeout_secs: u64,
-    pub max_context_bytes: usize,
-    /// Estimated token budget; the runtime compacts the conversation at 80% of it.
-    pub max_context_tokens: usize,
+    /// Hard byte limit for one request, checked after compaction. Unset: scales
+    /// with the token budget (at least `DEFAULT_MAX_CONTEXT_BYTES`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_context_bytes: Option<usize>,
+    /// Global token budget override; the runtime compacts the conversation at 80%
+    /// of the effective budget. Unset: each model's own context window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_context_tokens: Option<usize>,
     pub providers: BTreeMap<String, ProviderConfig>,
     /// MCP servers from the user's own configuration file; started automatically.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, crate::mcp::ServerConfig>,
+    /// Built-in web_fetch / web_search (see docs/web-search).
+    #[serde(skip_serializing_if = "is_default_web")]
+    pub web: crate::web::WebConfig,
 }
 
-/// Supported by current mainstream models; raise it for larger context windows.
+fn is_default_web(web: &crate::web::WebConfig) -> bool {
+    *web == crate::web::WebConfig::default()
+}
+
+/// Fallback budget for models whose context window is unknown (custom gateways,
+/// unlisted model IDs). Conservative on purpose: too small only compacts early,
+/// too large makes requests fail.
 pub const DEFAULT_MAX_CONTEXT_TOKENS: usize = 128_000;
+
+/// Byte limit floor when `max_context_bytes` is not configured.
+pub const DEFAULT_MAX_CONTEXT_BYTES: usize = 2_000_000;
+
+/// Smallest accepted token budget or context window.
+pub const MIN_CONTEXT_TOKENS: usize = 4096;
+
+const M: usize = 1_000_000;
+// Official context windows verified on 2026-12-14 (same sources as the catalogs
+// below). Only consulted for official endpoints: a gateway may serve the same ID
+// with a smaller window. kimi-k3.1-pro-highspeed is omitted because its page
+// gives no window; it falls back to the default.
+const CONTEXT_WINDOWS: &[(&str, usize)] = &[
+    ("qwen4-max", M),
+    ("qwen3.8-max", M),
+    ("qwen3.7-plus", M),
+    ("qwen3.8-flash", M),
+    ("qwen3.7-flash", M),
+    ("deepseek-flash", M),
+    ("deepseek-v4-pro", M),
+    ("kimi-k3.1-pro", M),
+    ("kimi-k3", M),
+    ("MiniMax-M4", M),
+    ("MiniMax-M3.1-Flash", M),
+    ("MiniMax-M3", M),
+    ("glm-5.4", M),
+    ("glm-5.3", M),
+    ("glm-5.3-flash", M),
+    ("glm-5.3-flashx", M),
+    ("glm-5.2", M),
+    ("glm-4.7", 200_000),
+];
 
 // Official model catalogs verified on 2026-12-11. Only chat/tool-capable models
 // are included; image, audio and embedding endpoints need different protocols.
@@ -69,7 +119,17 @@ const GLM_MODELS: &[&str] = &[
 // Models documented as accepting image input. Others can be enabled with
 // `vision_models` in the provider configuration.
 // https://help.aliyun.com/zh/model-studio/vision
-const VISION_MODELS: &[&str] = &["qwen4-max", "qwen3.7-plus", "qwen3.7-flash"];
+// https://api-docs.deepseek.com/quick_start/pricing (deepseek-flash: 图片输入)
+const VISION_MODELS: &[&str] = &[
+    "qwen4-max",
+    "qwen3.7-plus",
+    "qwen3.7-flash",
+    "deepseek-flash",
+];
+
+/// Output limit sent by the built-in DeepSeek provider (DeepSeek's own default
+/// for `reasoning_effort: "max"`). https://api-docs.deepseek.com/api/create-chat-completion
+pub const DEEPSEEK_MAX_TOKENS: u32 = 131_072;
 
 fn default_streaming() -> bool {
     true
@@ -84,19 +144,25 @@ impl Default for Config {
             ("kimi", "https://api.moonshot.cn/v1", "kimi-k3.1-pro", "MOONSHOT_API_KEY"),
             ("minimax", "https://api.minimaxi.com/v1", "MiniMax-M4", "MINIMAX_API_KEY"),
         ].into_iter().map(|(name, url, model, key)| {
-            let extra_body = if name == "qwen" {
-                json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone()
-            } else { Map::new() };
-            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body, vision_models: None })
+            let extra_body = match name {
+                "qwen" => json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone(),
+                // DeepSeek's default output limit with thinking on is 64K tokens,
+                // reasoning included; writing a large file in one reply needs more.
+                // The official maximum is 384K. See docs/model-output-limits.
+                "deepseek" => json!({"max_tokens": DEEPSEEK_MAX_TOKENS}).as_object().unwrap().clone(),
+                _ => Map::new(),
+            };
+            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body, vision_models: None, context_window: None })
         }).collect();
         Self {
             default_provider: "qwen".into(),
             max_steps: 100,
             timeout_secs: 180,
-            max_context_bytes: 2_000_000,
-            max_context_tokens: DEFAULT_MAX_CONTEXT_TOKENS,
+            max_context_bytes: None,
+            max_context_tokens: None,
             providers,
             mcp_servers: BTreeMap::new(),
+            web: crate::web::WebConfig::default(),
         }
     }
 }
@@ -123,11 +189,12 @@ impl Config {
             "timeout_secs 应在 1..=3600 范围内"
         );
         ensure!(
-            self.max_context_bytes >= 1024,
+            self.max_context_bytes.is_none_or(|bytes| bytes >= 1024),
             "max_context_bytes 不能小于 1024"
         );
         ensure!(
-            self.max_context_tokens >= 4096,
+            self.max_context_tokens
+                .is_none_or(|tokens| tokens >= MIN_CONTEXT_TOKENS),
             "max_context_tokens 不能小于 4096"
         );
         ensure!(
@@ -148,6 +215,7 @@ impl Config {
                 .validate()
                 .with_context(|| format!("mcp_servers.{name} 配置无效"))?;
         }
+        self.web.validate()?;
         Ok(())
     }
 
@@ -192,6 +260,21 @@ impl ProviderConfig {
         choices
     }
 
+    /// Context window of the selected model in tokens: the provider's
+    /// `context_window`, else the built-in table for official endpoints.
+    /// `None` means unknown; the runtime then uses its default budget.
+    pub fn context_window(&self) -> Option<usize> {
+        self.context_window.or_else(|| {
+            if self.official_model_choices().is_empty() {
+                return None;
+            }
+            CONTEXT_WINDOWS
+                .iter()
+                .find(|(model, _)| *model == self.model)
+                .map(|(_, tokens)| *tokens)
+        })
+    }
+
     /// Whether the selected model accepts images; see docs/image-input.
     pub fn supports_images(&self) -> bool {
         if let Some(models) = &self.vision_models {
@@ -208,6 +291,69 @@ impl ProviderConfig {
         // Summary/encrypted reasoning is currently a Qwen4-Max extension. Qwen3
         // models support the other thinking controls but not this parameter.
         self.official_model_choices() == QWEN_MODELS && self.model.starts_with("qwen3.")
+    }
+
+    fn host(&self) -> String {
+        reqwest::Url::parse(&self.base_url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// Turn thinking off in a request body, using the switch the provider
+    /// documents. Models that cannot turn it off get their lowest effort.
+    /// Unknown providers are left unchanged unless the configuration itself
+    /// enables thinking with a switch we know how to flip.
+    /// Returns whether thinking was turned off. See docs/model-output-limits.
+    pub(crate) fn disable_thinking(&self, body: &mut Map<String, Value>) -> bool {
+        let host = self.host();
+        let qwen = self.official_model_choices() == QWEN_MODELS;
+        if qwen || body.contains_key("enable_thinking") {
+            // DashScope: https://help.aliyun.com/zh/model-studio/deep-thinking
+            body.insert("enable_thinking".into(), json!(false));
+            for key in ["thinking_budget", "preserve_thinking", "thinking_display"] {
+                body.remove(key);
+            }
+            return true;
+        }
+        match host.as_str() {
+            // https://api-docs.deepseek.com/guides/thinking_mode
+            "api.deepseek.com" => {
+                body.insert("thinking".into(), json!({"type": "disabled"}));
+                body.remove("reasoning_effort");
+                true
+            }
+            // Kimi K3 and MiniMax-M4 always think; reasoning_effort is the only
+            // control. https://platform.kimi.ai/docs/guide/use-thinking-models
+            "api.moonshot.cn" | "api.minimaxi.com" | "api.minimax.cn" => {
+                body.insert("reasoning_effort".into(), json!("low"));
+                body.remove("thinking");
+                false
+            }
+            _ => {
+                let enabled = body
+                    .get("thinking")
+                    .and_then(|t| t.get("type"))
+                    .and_then(Value::as_str)
+                    == Some("enabled");
+                if enabled {
+                    body.insert("thinking".into(), json!({"type": "disabled"}));
+                }
+                enabled
+            }
+        }
+    }
+
+    /// Set the output token limit with the key this configuration already
+    /// uses (`max_completion_tokens` for Qwen/MiniMax-style configs), else
+    /// the widely supported `max_tokens`.
+    pub(crate) fn set_max_output_tokens(&self, body: &mut Map<String, Value>, tokens: u32) {
+        let key = if body.contains_key("max_completion_tokens") {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        };
+        body.insert(key.into(), json!(tokens));
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -233,6 +379,11 @@ impl ProviderConfig {
             "models 中的模型 ID 必须为 1..256 字节 ASCII，不能包含空格"
         );
         ensure!(!self.api_key_env.is_empty(), "api_key_env 不能为空");
+        ensure!(
+            self.context_window
+                .is_none_or(|tokens| tokens >= MIN_CONTEXT_TOKENS),
+            "context_window 不能小于 4096"
+        );
         for key in ["model", "messages", "tools", "tool_choice", "stream", "n"] {
             if self.extra_body.contains_key(key) {
                 bail!("extra_body 不能覆盖 {key}");
@@ -355,10 +506,112 @@ mod context_budget_tests {
     #[test]
     fn max_context_tokens_defaults_and_is_validated() {
         let config: Config = toml::from_str("").unwrap();
-        assert_eq!(config.max_context_tokens, DEFAULT_MAX_CONTEXT_TOKENS);
+        assert_eq!(config.max_context_tokens, None);
+        assert!(
+            !toml::to_string(&config)
+                .unwrap()
+                .contains("max_context_tokens")
+        );
         let config: Config = toml::from_str("max_context_tokens = 262144").unwrap();
-        assert_eq!(config.max_context_tokens, 262_144);
+        assert_eq!(config.max_context_tokens, Some(262_144));
         let config: Config = toml::from_str("max_context_tokens = 100").unwrap();
         assert!(config.validate().is_err());
+        let config: Config = toml::from_str("max_context_bytes = 4096").unwrap();
+        assert_eq!(config.max_context_bytes, Some(4096));
+        let config: Config = toml::from_str("max_context_bytes = 10").unwrap();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn context_window_comes_from_override_then_official_table() {
+        let config = Config::default();
+        let mut deepseek = config.select("deepseek").unwrap();
+        assert_eq!(deepseek.context_window(), Some(1_000_000));
+        deepseek.model = "deepseek-v4-pro".into();
+        assert_eq!(deepseek.context_window(), Some(1_000_000));
+        let mut glm = config.select("glm").unwrap();
+        glm.model = "glm-4.7".into();
+        assert_eq!(glm.context_window(), Some(200_000));
+        // Unknown model on an official endpoint and a known model on a gateway.
+        deepseek.model = "deepseek-next".into();
+        assert_eq!(deepseek.context_window(), None);
+        deepseek.model = "deepseek-flash".into();
+        deepseek.base_url = "https://gateway.example.com/v1".into();
+        assert_eq!(deepseek.context_window(), None);
+        // An explicit provider setting wins everywhere.
+        deepseek.context_window = Some(64_000);
+        assert_eq!(deepseek.context_window(), Some(64_000));
+        deepseek.context_window = Some(100);
+        assert!(deepseek.validate().is_err());
+        // Every catalog default has a known window.
+        for provider in config.providers.values() {
+            assert!(provider.context_window().is_some(), "{}", provider.model);
+        }
+    }
+
+    #[test]
+    fn deepseek_flash_accepts_images() {
+        let config = Config::default();
+        let mut deepseek = config.select("deepseek").unwrap();
+        assert!(deepseek.supports_images());
+        deepseek.model = "deepseek-v4-pro".into();
+        assert!(!deepseek.supports_images());
+    }
+
+    #[test]
+    fn thinking_is_turned_off_with_each_providers_own_switch() {
+        let config = Config::default();
+        let off = |name: &str, model: Option<&str>| {
+            let mut provider = config.select(name).unwrap();
+            if let Some(model) = model {
+                provider.model = model.into();
+            }
+            let mut body = provider.extra_body.clone();
+            let disabled = provider.disable_thinking(&mut body);
+            provider.set_max_output_tokens(&mut body, 32_768);
+            (disabled, Value::Object(body))
+        };
+        let (disabled, body) = off("deepseek", None);
+        assert!(disabled);
+        assert_eq!(body["thinking"], json!({"type": "disabled"}));
+        assert_eq!(body["max_tokens"], 32_768);
+
+        let (disabled, body) = off("qwen", None);
+        assert!(disabled);
+        assert_eq!(body["enable_thinking"], false);
+        assert!(body.get("thinking_budget").is_none() && body.get("preserve_thinking").is_none());
+        assert_eq!(body["max_completion_tokens"], 32_768);
+        assert!(body.get("max_tokens").is_none());
+
+        // Always-thinking models get their lowest effort instead.
+        for name in ["kimi", "minimax"] {
+            let (disabled, body) = off(name, None);
+            assert!(!disabled);
+            assert_eq!(body["reasoning_effort"], "low");
+            assert!(body.get("thinking").is_none());
+        }
+        // GLM-5.4 cannot turn thinking off; nothing is sent that it would reject.
+        let (disabled, body) = off("glm", None);
+        assert!(!disabled);
+        assert!(body.get("thinking").is_none());
+
+        // A custom gateway is changed only when its config enables thinking.
+        let mut custom: ProviderConfig = toml::from_str(
+            "base_url='https://gw.example/v1'\nmodel='m'\napi_key_env='K'\nextra_body={thinking={type='enabled'}}",
+        )
+        .unwrap();
+        let mut body = custom.extra_body.clone();
+        assert!(custom.disable_thinking(&mut body));
+        assert_eq!(body["thinking"]["type"], "disabled");
+        custom.extra_body.clear();
+        let mut body = Map::new();
+        assert!(!custom.disable_thinking(&mut body));
+        assert!(body.is_empty());
+    }
+
+    #[test]
+    fn deepseek_preset_raises_its_output_limit() {
+        let deepseek = Config::default().select("deepseek").unwrap();
+        assert_eq!(deepseek.extra_body["max_tokens"], DEEPSEEK_MAX_TOKENS);
     }
 }

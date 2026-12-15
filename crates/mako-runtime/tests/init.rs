@@ -70,6 +70,7 @@ fn agent(dir: &Path, recorder: &Recorder, write: bool) -> Agent {
             write,
             shell: false,
             mcp: false,
+            web: false,
         },
     )
     .unwrap();

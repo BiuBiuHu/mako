@@ -168,7 +168,7 @@ TUI 本地处理的命令（直接在 `run_configurable` 中）：`/new`、`/und
 
 ## 6. 子页面与终端状态
 
-F2/F3（模型、Key）、`/resume` 是独立的全屏页面，各自读取按键。从子页面返回时 `configure()` 重新启用 raw mode、alternate screen、括号粘贴、鼠标捕获并清屏。F6 “选择模式”会**释放鼠标捕获**，让终端原生的拖选复制可用，再按 F6 恢复滚轮。
+F2/F3（模型、Key）、`/resume` 是独立的全屏页面，各自读取按键。从子页面返回时 `configure()` 重新启用 raw mode、alternate screen、括号粘贴、鼠标捕获并清屏。F6 “选择模式”会**释放鼠标捕获**，让终端原生的拖选复制可用，同时开启 DECSET 1007 让滚轮仍滚动对话，详见 [mouse-wheel-scroll](../../mouse-wheel-scroll/04-engineering/technical-design.md)。
 
 ## 7. 关键设计决策
 

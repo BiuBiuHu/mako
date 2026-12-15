@@ -36,7 +36,7 @@ pub const NAMES: &[&str] = &[
     "/retry",
 ];
 pub fn help() -> String {
-    "# 命令与快捷键\n\n/model · F2　选择厂商/模型\n/key · F3　保存 API Key；系统钥匙串授权使用 Mac 登录密码\n/status　当前项目、模型和权限\n/new　新会话，保留已有会话文件，重置交互授权\n/resume　选择当前项目的历史会话（先用 F2 选择相同模型）\n/undo　撤销本会话最近一次文件写入或编辑\n/compact [重点]　压缩上下文，可指定摘要重点\n/context　查看上下文占用明细\n/image PATH　附加图片（也可拖入图片文件、粘贴图片路径，或 Ctrl+V / Alt+V 粘贴剪贴板截图）；空输入框按 Backspace 删除最后一张\n/plan [任务]　进入计划模式（只读，先出计划）；/plan off 退出\n/approve [补充]　批准计划并开始执行\n/team [任务]　开启团队模式：模型可创建最多 4 个并行队友分工完成；/team status 查看成员和任务，/team off 关闭并解散\n/code　打开 Code Mode（模型写 JavaScript 批量调用工具和 MCP，写操作仍逐次审批）；/code off 关闭\n/goal [--turns N] [--tokens N] 目标　目标模式：自主多轮推进，直到达成、受阻或预算用完\n/goal　查看目标；/goal pause 本轮结束后暂停；/goal resume 继续；/goal clear 清除\n/init [重点]　分析项目并生成/改进 AGENTS.md（写入前审批）\n/history　显示本会话历史\n/search TEXT　搜索对话\n/copy　复制最后一条回答到剪贴板（终端需支持 OSC 52）\n/export PATH.md　导出到工作区新文件\n/tools · F4　切换工具侧栏；F5 完整工具详情\nCtrl+O　展开/收起对话中的工具调用详情（默认折叠为一行）\nF6　选择模式：释放鼠标给终端，拖选即可复制；再按 F6 恢复滚轮\n/permissions　查看权限；/permissions reset 撤销会话授权\n/project　项目指令与配置来源、诊断\n/skills · /rules · /agents　项目工作流目录\n/skill NAME TASK　显式使用技能\n/agent NAME TASK　运行项目子代理\n/mcp　MCP 服务器与工具状态；/mcp trust 启动项目 .mcp.json 中的服务器（仅本次会话）；/mcp restart [名称] 重连\n/reload　重新读取项目配置\n/theme　切换终端/浅色主题\n/retry　从当前状态继续上一任务（不重发消息）；达到轮数上限暂停后，空输入按 Enter 也可继续\n\nEnter 发送 · Ctrl+J / Alt+Enter / Shift+Enter 换行 · Ctrl+U 清空\n↑↓ 多行编辑/单行历史 · Ctrl+Z 撤销 · Ctrl+R 重做\nPgUp/PgDn/滚轮 阅读 · Ctrl+End 返回最新\nEsc / Ctrl+C 取消运行（保留已输出内容）；空闲时 Ctrl+C 清空草稿 · Ctrl+Q 退出（运行中需按两次）\n审批：1/2/3 选择（默认允许本次），Enter 确认，Esc 拒绝\n".into()
+    "# 命令与快捷键\n\n/model · F2　选择厂商/模型\n/key · F3　保存 API Key；系统钥匙串授权使用 Mac 登录密码\n/status　当前项目、模型和权限\n/new　新会话，保留已有会话文件，重置交互授权\n/resume　选择当前项目的历史会话（先用 F2 选择相同模型）\n/undo　撤销本会话最近一次文件写入或编辑\n/compact [重点]　压缩上下文，可指定摘要重点\n/context　查看上下文占用明细\n/image PATH　附加图片（也可拖入图片文件、粘贴图片路径，或 Ctrl+V / Alt+V 粘贴剪贴板截图）；空输入框按 Backspace 删除最后一张\n/plan [任务]　进入计划模式（只读，先出计划）；/plan off 退出\n/approve [补充]　批准计划并开始执行\n/team [任务]　开启团队模式：模型可创建最多 4 个并行队友分工完成；/team status 查看成员和任务，/team off 关闭并解散\n/code　打开 Code Mode（模型写 JavaScript 批量调用工具和 MCP，写操作仍逐次审批）；/code off 关闭\n/goal [--turns N] [--tokens N] 目标　目标模式：自主多轮推进，直到达成、受阻或预算用完\n/goal　查看目标；/goal pause 本轮结束后暂停；/goal resume 继续；/goal clear 清除\n/init [重点]　分析项目并生成/改进 AGENTS.md（写入前审批）\n/history　显示本会话历史\n/search TEXT　搜索对话\n/copy　复制最后一条回答到剪贴板（终端需支持 OSC 52）\n/export PATH.md　导出到工作区新文件\n/tools · F4　切换工具侧栏；F5 完整工具详情\nCtrl+O　展开/收起对话中的工具调用详情（默认折叠为一行）\nF6　选择模式：释放鼠标给终端，拖选即可复制，滚轮仍滚动对话；再按 F6 返回\n/permissions　查看权限；/permissions reset 撤销会话授权\n/project　项目指令与配置来源、诊断\n/skills · /rules · /agents　项目工作流目录\n/skill NAME TASK　显式使用技能\n/agent NAME TASK　运行项目子代理\n/mcp　MCP 服务器与工具状态；/mcp trust 启动项目 .mcp.json 中的服务器（仅本次会话）；/mcp restart [名称] 重连\n/reload　重新读取项目配置\n/theme　切换终端/浅色主题\n/retry　从当前状态继续上一任务（不重发消息）；达到轮数上限暂停后，空输入按 Enter 也可继续\n\nEnter 发送 · Ctrl+J / Alt+Enter / Shift+Enter 换行 · Ctrl+U 清空\n↑↓ 多行编辑/单行历史 · Ctrl+Z 撤销 · Ctrl+R 重做\nPgUp/PgDn/滚轮 阅读 · Ctrl+End 返回最新\nEsc / Ctrl+C 取消运行（保留已输出内容）；空闲时 Ctrl+C 清空草稿 · Ctrl+Q 退出（运行中需按两次）\n审批：1/2/3 选择（默认允许本次），Enter 确认，Esc 拒绝\n".into()
 }
 /// Read-only commands that also work while a task is running.
 pub fn allowed_while_running(text: &str) -> bool {
@@ -65,7 +65,7 @@ pub async fn execute(runtime: &RuntimeHandle, prompt: &str) -> Result<String> {
         "/status" => {
             let s = runtime.snapshot();
             Ok(format!(
-                "工作区：{}\n模型：{}/{}\n状态：{:?} · {}\n写入：{}；Shell：{}；MCP：{}\n凭证来源：{}\nAPI：{}\n系统钥匙串弹窗需要 Mac 登录密码，API Key 仍在凭证设置页输入。",
+                "工作区：{}\n模型：{}/{}\n状态：{:?} · {}\n写入：{}；Shell：{}；MCP：{}；联网：{}\n联网搜索：{}\n凭证来源：{}\nAPI：{}\n系统钥匙串弹窗需要 Mac 登录密码，API Key 仍在凭证设置页输入。",
                 s.workspace.display(),
                 s.provider,
                 s.model,
@@ -74,6 +74,10 @@ pub async fn execute(runtime: &RuntimeHandle, prompt: &str) -> Result<String> {
                 s.permissions.write,
                 s.permissions.shell,
                 s.permissions.mcp,
+                s.permissions.web,
+                runtime
+                    .web_search_status()
+                    .map_or_else(|| "当前宿主未启用".into(), |s| s.describe()),
                 s.credential_source,
                 s.endpoint
             ))
@@ -88,8 +92,12 @@ pub async fn execute(runtime: &RuntimeHandle, prompt: &str) -> Result<String> {
             }
             let s = runtime.snapshot();
             Ok(format!(
-                "写入：{}\nShell：{}\nMCP 工具：{}\n交互审批：{}\n/permissions reset 撤销当前会话预授权；需先完成或取消运行。\nShell 是当前用户完整命令能力。项目 rules/skills 不授予任何权限。",
-                s.permissions.write, s.permissions.shell, s.permissions.mcp, s.approvals_enabled
+                "写入：{}\nShell：{}\nMCP 工具：{}\n联网（web_fetch / web_search）：{}\n交互审批：{}\n/permissions reset 撤销当前会话预授权；需先完成或取消运行。\nShell 是当前用户完整命令能力。项目 rules/skills 不授予任何权限。",
+                s.permissions.write,
+                s.permissions.shell,
+                s.permissions.mcp,
+                s.permissions.web,
+                s.approvals_enabled
             ))
         }
         "/history" => Ok(runtime
@@ -361,6 +369,38 @@ pub(crate) fn mcp_text(hub: &mako_sdk::McpHub) -> String {
     text
 }
 
+/// The `/context` section on provider prompt caching. See docs/cache-hit-rate.
+pub(crate) fn cache_text(cache: &mako_runtime::CacheStats) -> String {
+    let mut text = String::from("\n## 提示词缓存\n\n");
+    let Some(percent) = cache.session_percent() else {
+        text.push_str("厂商尚未报告缓存命中（部分厂商或模型不返回缓存字段）。\n");
+        return text;
+    };
+    match cache.last {
+        Some(last) => {
+            text.push_str(&format!(
+                "上次请求　命中 {} / {} token（{}%）",
+                last.cached_tokens,
+                last.prompt_tokens,
+                last.hit_percent()
+            ));
+            if last.cache_write_tokens > 0 {
+                text.push_str(&format!("，新写入缓存 {}", last.cache_write_tokens));
+            }
+            text.push('\n');
+        }
+        None => text.push_str("上次请求　厂商未报告缓存字段\n"),
+    }
+    text.push_str(&format!(
+        "本会话累计　命中 {} / {} token（{percent}%），{} 次请求\n",
+        cache.cached_tokens, cache.prompt_tokens, cache.requests
+    ));
+    if cache.cache_write_tokens > 0 {
+        text.push_str(&format!("累计写入缓存　{}\n", cache.cache_write_tokens));
+    }
+    text
+}
+
 pub(crate) fn context_text(usage: &mako_runtime::ContextUsage) -> String {
     let mut text = format!(
         "# 上下文占用\n\n当前约 {} / {} token（{}%），达到 {} 时自动压缩（还差约 {}）。\n",
@@ -383,6 +423,7 @@ pub(crate) fn context_text(usage: &mako_runtime::ContextUsage) -> String {
         usage.tool_result_tokens,
         usage.messages
     ));
+    text.push_str(&cache_text(&usage.cache));
     if !usage.largest_tool_results.is_empty() {
         text.push_str("\n## 最大的工具结果\n\n");
         for item in &usage.largest_tool_results {
