@@ -55,11 +55,11 @@ class MakoAgent(BaseAgent):
             "< /tmp/mako-instruction.md > /logs/agent/mako.json 2> /logs/agent/mako.stderr; "
             "echo \"exit=$?\" >> /logs/agent/mako.stderr"
         )
-        result = await environment.exec(f"bash -lc {shlex.quote(cmd)}",
-                                        env={self.target_key_env: key})
-        self._populate(environment, context)
+        await environment.exec(f"bash -lc {shlex.quote(cmd)}",
+                               env={self.target_key_env: key})
 
-    def _populate(self, environment, context: AgentContext) -> None:
+    def populate_context_post_run(self, context: AgentContext) -> None:
+        """Harbor 在回收日志后调用；超时被杀时 mako.json 可能为空。"""
         out = self.logs_dir / "mako.json"
         try:
             data = json.loads(out.read_text())
@@ -73,3 +73,4 @@ class MakoAgent(BaseAgent):
         context.n_cache_tokens = sum(
             ((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0) for u in usage)
         context.metadata = {"steps": data.get("steps"), "paused": data.get("paused")}
+
