@@ -184,7 +184,7 @@ Qwen 的默认 `extra_body`（`crates/mako-sdk/src/config.rs` 的 `Config::defau
 
 ## 8. 边界与已知限制
 
-- 只实现了 OpenAI Chat Completions 协议；Anthropic Messages、OpenAI Responses、Gemini 原生协议需要新的 `ModelProvider` 实现。
+- 内置实现 OpenAI Chat Completions 和 Anthropic Messages 两种协议（后者见 [custom-providers](../../custom-providers/04-engineering/technical-design.md)）；OpenAI Responses、Gemini 原生协议需要新的 `ModelProvider` 实现。HTTP 重试、限长、SSE 分帧已抽到 `provider/http.rs` 供各协议共用。
 - 不做 prompt cache 控制、不做多候选（`n` 被禁止覆盖）。
 - 流中途断开不会自动续传。
 - `usage` 字段原样保存为 `serde_json::Value`，不同厂商结构不同，上层只读取 `prompt_tokens`。

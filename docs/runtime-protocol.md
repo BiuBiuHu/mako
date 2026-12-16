@@ -107,6 +107,8 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 
 团队模式（agent team，新增命令文本、事件与快照字段，`protocol_version` 仍为 1）：用 `submit` 提交 `/team`、`/team 任务`、`/team status`、`/team off`；`serve --team` 启动即开启。`/team`、`/team off`、`/team status` 不调用模型，以 `steps: 0` 的 `completed` 返回说明文字。事件：`progress` / `team_mode_changed {enabled}`；`team_updated {team}`（完整团队状态：`members[] {name, agent?, status: idle|working|stopped}`、`tasks[] {id, title, details?, status, assignee?, depends_on?}`）；`team_message {from, to, text}`（成员消息，`to` 为 `lead` 的是队友汇报）；`teammate_activity {name, text}`（队友工具活动）。队友的审批请求照常以 `approval_requested` 发出，`request.actor` 为队友名；多个队友的审批排队，任一时刻最多一个待处理。快照新增 `team_mode` 与 `team`。详见 [Agent Team 技术方案](agent-team/04-engineering/technical-design.md)。
 
+下一句建议（新增事件与快照字段，`protocol_version` 仍为 1）：宿主调用 `RuntimeHandle::set_prompt_suggestions(true)` 后，每个普通任务 `completed` 之后 Runtime 可能再发一条 `{"type":"prompt_suggestion","text":"运行测试确认一下","usage":{...}}`，`text` 是模型预测的用户下一句话，`usage` 是这次额外请求的用量。新任务开始、切换会话或模型时，未完成的建议会被丢弃，不会再发出。快照新增 `prompt_suggestions`（是否开启）。`serve` 默认关闭，JSONL v1 暂无开关命令。详见 [下一句建议技术方案](prompt-suggestion/04-engineering/technical-design.md)。
+
 终止类型为 `completed`、`failed`、`cancelled`；Runtime 关闭时还有 `closed` 事件。终止事件只表示任务生命周期，工具执行成功或命令退出码应读取 `tool_finished.result`。模型 token 级文本增量尚未实现。
 
 事件和请求响应可能交错；用请求 id 配对响应，用 run_id 归属任务，不要假设二者的固定先后。`sequence` 在一个子进程内递增，进程重启后从头开始。
@@ -154,3 +156,7 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 ### 0.9.x：模型连接中断自动重试
 
 新增进度事件 `model_retry {attempt, max_attempts, delay_secs, error}`：模型连接在回复完整之前断开（请求发不出去、响应体中途断开、流在 `[DONE]` 前被关闭）时，Runtime 会在 `delay_secs` 秒后用同一份对话重发，最多 `max_attempts` 次。中断的那次回复不写入会话、其中的工具调用不执行；客户端应把已经显示的半截思考/正文标为作废。重试用完仍失败时照常发出 `failed`。`continue`（`/retry`）遇到已暂停的目标时改为恢复目标（等同 `/goal resume`）。设计见 `docs/stream-resilience/04-engineering/technical-design.md`。
+
+### 0.11.x：Hooks 提示
+
+新增进度事件 `hook_notice {event, message}`：生命周期 hook 有需要告诉用户的内容时发出，包括 hook 输出的 `systemMessage`、执行失败或超时（已忽略）、Stop / SubagentStop hook 要求继续工作的原因。被 PreToolUse hook 阻止的工具调用仍以 `tool_finished` 返回，结果含 `blocked_by_hook: true`；PostToolUse hook 的反馈出现在工具结果的 `hook_feedback` / `hook_context` 字段。`serve` 只能用 `--trust-project-hooks` 启用项目 hooks。设计见 `docs/hooks/04-engineering/technical-design.md`。

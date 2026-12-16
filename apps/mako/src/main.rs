@@ -8,7 +8,6 @@ use mako_runtime::{
 };
 use mako_sdk::{
     config::{Config, ProviderConfig},
-    provider::OpenAiCompatible,
     tools::{Permissions, WorkspaceTools},
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
@@ -23,7 +22,7 @@ mod update;
 #[derive(Parser)]
 #[command(version, about = "Rust coding agent，默认使用 Qwen4-Max")]
 struct Cli {
-    /// 配置路径；不指定时使用内置配置，不自动加载工作区配置
+    /// 配置路径；不指定时读取 ~/.mako/config.toml（可用 MAKO_HOME 改目录），没有则用内置配置；从不自动加载工作区配置
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -36,10 +35,14 @@ enum Commands {
     Update(update::Options),
     /// 生成 TOML 配置模板（不会覆盖已有文件）
     Init {
-        #[arg(long, default_value = "mako.toml")]
-        path: PathBuf,
+        /// 模板路径；默认 mako.toml
+        #[arg(long, conflicts_with = "user")]
+        path: Option<PathBuf>,
+        /// 生成用户配置 ~/.mako/config.toml，之后每次启动自动加载
+        #[arg(long)]
+        user: bool,
     },
-    /// 列出 provider、模型及所需环境变量（不会显示密钥）
+    /// 列出 provider、协议、模型及所需环境变量（不会显示密钥）
     Providers,
     /// 执行一次编码任务；prompt 使用 - 时从 stdin 读取
     Run {
@@ -112,6 +115,9 @@ struct RunOptions {
     /// 启动工作区 .mcp.json / .mako/mcp.json 中的 MCP 服务器（会在本机执行其中的命令）
     #[arg(long)]
     trust_project_mcp: bool,
+    /// 启用工作区 .mako/settings.json / .mako/settings.local.json 中的 hooks（会在本机执行其中的命令）
+    #[arg(long)]
+    trust_project_hooks: bool,
     /// 打开 Code Mode：模型写 JavaScript 批量调用工具和 MCP（交互中用 /code、/code off 切换）
     #[arg(long)]
     code_mode: bool,
@@ -144,6 +150,7 @@ impl RunOptions {
             allow_mcp: false,
             allow_web: false,
             trust_project_mcp: false,
+            trust_project_hooks: false,
             code_mode: false,
             max_steps: None,
             session: None,
@@ -153,6 +160,11 @@ impl RunOptions {
         }
     }
 }
+
+/// `mako init` template. Everything is commented out: an empty file means
+/// "built-in defaults", and only what the user uncomments overrides them, so
+/// later releases can still update the built-in catalog.
+const CONFIG_TEMPLATE: &str = include_str!("config_template.toml");
 
 fn select_provider(config: &Config, options: &RunOptions) -> Result<(String, ProviderConfig)> {
     let name = options
@@ -176,7 +188,7 @@ fn build_agent(
     supplied_key: Option<String>,
 ) -> Result<Agent> {
     let (name, provider_config) = select_provider(config, options)?;
-    let key = match supplied_key {
+    let key = match supplied_key.or_else(|| mako_sdk::magpie::gateway_key(&provider_config)) {
         Some(key) => key,
         None => secrets::resolve_key(
             &secrets::NativeStore,
@@ -192,7 +204,7 @@ fn build_agent(
         })?,
     };
     let model = provider_config.model.clone();
-    let provider = OpenAiCompatible::new(provider_config, key, config.timeout_secs)?;
+    let provider = mako_sdk::provider::build(provider_config, key, config.timeout_secs)?;
     let workspace = WorkspaceTools::new(
         &options.workspace,
         Permissions {
@@ -203,6 +215,7 @@ fn build_agent(
         },
     )?;
     // Servers connect in the background; each run waits until they are ready.
+    let root = workspace.root().to_owned();
     let hub = mako_sdk::McpHub::new(
         workspace.root(),
         &config.mcp_servers,
@@ -213,7 +226,7 @@ fn build_agent(
     let steps = options.max_steps.unwrap_or(config.max_steps);
     ensure!((1..=1000).contains(&steps), "max_steps 应为 1..=1000");
     let mut agent = Agent::new(
-        Box::new(provider),
+        provider,
         tools,
         &name,
         &model,
@@ -224,12 +237,65 @@ fn build_agent(
     if let Some(tokens) = config.max_context_tokens {
         agent.set_max_context_tokens(tokens);
     }
+    agent.set_hooks(std::sync::Arc::new(mako_sdk::Hooks::load(
+        &root,
+        &config.hooks,
+        options.trust_project_hooks,
+        true,
+    )));
     agent.set_team_mode(options.team);
     agent.set_code_mode(options.code_mode);
     if let Some(path) = &options.session {
         agent.set_session(path, options.resume)?;
     }
     Ok(agent)
+}
+
+/// Fill a magpie gateway provider from the gateway's catalog (model list,
+/// context window, vision) before the agent is built. See docs/magpie.
+async fn prepare_magpie(config: &mut Config, options: &RunOptions) -> Result<()> {
+    use mako_sdk::magpie;
+    let name = options
+        .provider
+        .clone()
+        .unwrap_or_else(|| config.default_provider.clone());
+    let Some(mut base) = config
+        .providers
+        .get(&name)
+        .filter(|p| magpie::is_gateway(p))
+        .cloned()
+    else {
+        return Ok(());
+    };
+    if let Some(url) = &options.base_url {
+        base.base_url = url.clone();
+    }
+    match magpie::refresh(&base, options.model.as_deref()).await {
+        Ok(provider) => {
+            config.providers.insert(name, provider);
+        }
+        // Without the catalog there is no model to ask for.
+        Err(error) if base.model == magpie::PLACEHOLDER_MODEL && options.model.is_none() => {
+            return Err(error);
+        }
+        Err(error) => eprintln!("[magpie] 读取模型目录失败，按配置继续：{error:#}"),
+    }
+    Ok(())
+}
+
+/// Project hooks never run silently; non-interactive hosts can only point at the flag.
+fn hook_hints(runtime: &RuntimeHandle) {
+    let hooks = runtime.hooks();
+    for warning in hooks.warnings() {
+        eprintln!("[hooks] {warning}");
+    }
+    let untrusted = hooks.untrusted();
+    if !untrusted.is_empty() {
+        eprintln!(
+            "[hooks] 未启用项目 hooks（{} 个，来自 .mako/settings*.json）；确认可信后加 --trust-project-hooks",
+            untrusted.len()
+        );
+    }
 }
 
 /// Non-interactive hosts print what the TUI shows as notices.
@@ -307,25 +373,45 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
     };
     match command {
         Commands::Update(options) => update::run(options).await?,
-        Commands::Init { path } => {
-            let text = format!(
-                "# API Key 使用环境变量或 TUI 保存的系统凭证；配置文件不保存 Key。base_url/model 请按实际服务修改。\n{}",
-                toml::to_string_pretty(&Config::default())?
-            );
+        Commands::Init { path, user } => {
+            let path = if user {
+                let path = mako_sdk::config::user_config_path()
+                    .context("找不到用户主目录，请设置 MAKO_HOME 或使用 --path")?;
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)
+                        .with_context(|| format!("无法创建目录 {}", dir.display()))?;
+                }
+                path
+            } else {
+                path.unwrap_or_else(|| PathBuf::from("mako.toml"))
+            };
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&path)
                 .context("无法创建配置（可能已存在）")?;
-            file.write_all(text.as_bytes())?;
+            file.write_all(CONFIG_TEMPLATE.as_bytes())?;
             println!("配置已生成：{}", path.display());
         }
         Commands::Providers => {
-            let config = Config::load(cli.config.as_deref())?;
+            let (config, source) = Config::resolve(cli.config.as_deref())?;
+            match &source {
+                Some(path) => println!("配置：{}（已合并内置厂商）", path.display()),
+                None => println!("配置：内置（可用 mako init --user 生成用户配置）"),
+            }
+            let defaults = Config::default();
             for (name, p) in &config.providers {
+                let kind = if defaults.providers.contains_key(name) {
+                    ""
+                } else {
+                    "  自定义"
+                };
                 println!(
-                    "{name:16} {:20} {}  [{}]",
-                    p.model, p.base_url, p.api_key_env
+                    "{name:16} {:9} {:20} {}  [{}]{kind}",
+                    p.protocol.as_str(),
+                    p.model,
+                    p.base_url,
+                    p.api_key_env
                 );
             }
         }
@@ -337,7 +423,8 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             goal_tokens,
             mut prompt,
         } => {
-            let config = Config::load(cli.config.as_deref())?;
+            let mut config = Config::resolve(cli.config.as_deref())?.0;
+            prepare_magpie(&mut config, &options).await?;
             let agent = build_agent(&config, &options, None)?;
             if prompt == "-" {
                 prompt.clear();
@@ -354,6 +441,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                 .collect::<Result<Vec<_>>>()?;
             let runtime = RuntimeHandle::new(agent);
             mcp_hints(&runtime, options.allow_mcp);
+            hook_hints(&runtime);
             let result = if goal {
                 let limits = mako_runtime::GoalLimits {
                     max_turns: goal_turns,
@@ -370,10 +458,12 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             print_result(result?, options.json)?;
         }
         Commands::Chat { options } => {
-            let config = Config::load(cli.config.as_deref())?;
+            let mut config = Config::resolve(cli.config.as_deref())?.0;
+            prepare_magpie(&mut config, &options).await?;
             let agent = build_agent(&config, &options, None)?;
             let runtime = RuntimeHandle::new(agent);
             mcp_hints(&runtime, options.allow_mcp);
+            hook_hints(&runtime);
             eprintln!("输入任务；/exit 退出，/help 查看帮助。");
             let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
             let result: Result<()> = async { loop {
@@ -464,7 +554,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             select_model,
         } => {
             ensure!(!options.json, "TUI 不使用 --json，请使用 serve");
-            let config = Config::load(cli.config.as_deref())?;
+            let config = Config::resolve(cli.config.as_deref())?.0;
             ui::launch(config, options, configure_key, select_model, shutdown).await?;
         }
         Commands::Serve {
@@ -472,7 +562,8 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             ask_permissions,
         } => {
             ensure!(!options.json, "serve 已使用 JSONL 协议，不需要 --json");
-            let config = Config::load(cli.config.as_deref())?;
+            let mut config = Config::resolve(cli.config.as_deref())?.0;
+            prepare_magpie(&mut config, &options).await?;
             let agent = build_agent(&config, &options, None)?;
             let runtime = if ask_permissions {
                 RuntimeHandle::new_interactive(agent)
@@ -480,6 +571,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                 RuntimeHandle::new(agent)
             };
             mcp_hints(&runtime, options.allow_mcp || ask_permissions);
+            hook_hints(&runtime);
             let result = bridge::serve(&runtime, shutdown).await;
             runtime.shutdown().await;
             result?;
@@ -585,6 +677,9 @@ async fn wait_run(
                 } => eprintln!(
                     "[连接中断] {error}；{delay_secs} 秒后自动重试（{attempt}/{max_attempts}），本轮未执行任何工具"
                 ),
+                RuntimeEvent::Progress {
+                    event: ProgressEvent::HookNotice { event, message },
+                } => eprintln!("[hook {event}] {message}"),
                 RuntimeEvent::Progress {
                     event: ProgressEvent::TodosUpdated { todos },
                 } => {

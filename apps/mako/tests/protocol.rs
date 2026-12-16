@@ -79,6 +79,9 @@ fn tool(id: &str, name: &str, args: Value) -> Value {
 }
 fn provider_config(url: String) -> ProviderConfig {
     ProviderConfig {
+        protocol: Default::default(),
+        auth_header: None,
+        headers: Default::default(),
         streaming: true,
         base_url: url,
         model: "qwen4-max".into(),

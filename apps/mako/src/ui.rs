@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use mako_runtime::{CancellationToken, Cancelled, RuntimeHandle};
-use mako_sdk::{Config, OpenAiCompatible, ProviderConfig};
+use mako_sdk::{Config, ProviderConfig, magpie};
 use mako_tui::{ModelPreset, SettingsKind};
 use std::{
     collections::BTreeMap,
@@ -46,6 +46,10 @@ async fn key_for(
 ) -> Result<Option<(String, String)>> {
     let id = format!("{name}|{}", provider.base_url.trim_end_matches('/'));
     if !force {
+        // A magpie gateway on this machine takes any key; never prompt for one.
+        if let Some(key) = magpie::gateway_key(provider) {
+            return Ok(Some((key, "magpie 网关".into())));
+        }
         if let Some(key) = keys.lock().unwrap().get(&id).cloned() {
             return Ok(Some(key));
         }
@@ -97,6 +101,38 @@ async fn key_for(
     Ok(value)
 }
 
+/// Refresh every magpie gateway provider from its catalog so the model picker
+/// lists the user's magpie models. `base` holds the providers as configured.
+/// Returns the error of `selected`, if refreshing it failed.
+async fn refresh_gateways(
+    base: &Config,
+    providers: &mut BTreeMap<String, ProviderConfig>,
+    selected: &str,
+    model: Option<&str>,
+) -> Option<anyhow::Error> {
+    let mut failure = None;
+    for (name, configured) in &base.providers {
+        if !magpie::is_gateway(configured) {
+            continue;
+        }
+        let asked = if name == selected { model } else { None };
+        let asked = asked.or_else(|| {
+            providers
+                .get(name)
+                .map(|p| p.model.as_str())
+                .filter(|m| *m != magpie::PLACEHOLDER_MODEL)
+        });
+        match magpie::refresh(configured, asked).await {
+            Ok(provider) => {
+                providers.insert(name.clone(), provider);
+            }
+            Err(error) if name == selected => failure = Some(error),
+            Err(_) => {}
+        }
+    }
+    failure
+}
+
 fn presets(providers: &BTreeMap<String, ProviderConfig>) -> Vec<ModelPreset> {
     providers
         .iter()
@@ -136,6 +172,30 @@ pub async fn launch(
             }
         }
     }
+    let base = config.clone();
+    let mut config = config;
+    let selected = options
+        .provider
+        .clone()
+        .unwrap_or_else(|| config.default_provider.clone());
+    if let Some(error) = refresh_gateways(
+        &base,
+        &mut config.providers,
+        &selected,
+        options.model.as_deref(),
+    )
+    .await
+    {
+        let placeholder = config
+            .providers
+            .get(&selected)
+            .is_some_and(|p| p.model == magpie::PLACEHOLDER_MODEL);
+        // Without the catalog there is no magpie model to start with; the
+        // picker can still choose another provider.
+        if placeholder && options.model.is_none() && !choose_model {
+            return Err(error);
+        }
+    }
     let (mut name, mut provider) = select_provider(&config, &options)?;
     let mut providers = config.providers.clone();
     providers.insert(name.clone(), provider.clone());
@@ -148,6 +208,9 @@ pub async fn launch(
         name = chosen.provider;
         provider = providers[&name].clone();
         provider.model = chosen.model;
+        if magpie::is_gateway(&provider) {
+            provider = magpie::refresh(&base.providers[&name], Some(&provider.model)).await?;
+        }
         providers.insert(name.clone(), provider.clone());
     }
     if options.session.is_none() {
@@ -170,10 +233,12 @@ pub async fn launch(
     options.base_url = Some(provider.base_url.clone());
     let agent = build_agent(&config, &options, Some(key))?;
     let runtime = RuntimeHandle::new_interactive(agent);
+    runtime.set_prompt_suggestions(config.prompt_suggestions_enabled());
     runtime.connection_info(&source, &provider.base_url);
     if let Some(hub) = runtime.mcp() {
         announce_mcp(&runtime, hub);
     }
+    announce_hooks(&runtime);
     if let Some(warning) = preference_warning {
         runtime.notice(warning);
     }
@@ -201,10 +266,15 @@ pub async fn launch(
         let providers = providers.clone();
         let keys = keys.clone();
         let config = config.clone();
+        let base = base.clone();
         let workspace = workspace.clone();
         async move {
             let current = runtime.snapshot();
-            let available = providers.lock().unwrap().clone();
+            let mut available = providers.lock().unwrap().clone();
+            if matches!(kind, SettingsKind::Model) {
+                // Pick up models added in magpie since start-up.
+                refresh_gateways(&base, &mut available, "", None).await;
+            }
             let choice = match kind {
                 SettingsKind::Model => {
                     let Some(choice) = mako_tui::select_model(
@@ -225,6 +295,11 @@ pub async fn launch(
             };
             let mut provider = available[&choice.provider].clone();
             provider.model = choice.model;
+            if magpie::is_gateway(&provider) {
+                if let Some(configured) = base.providers.get(&choice.provider) {
+                    provider = magpie::refresh(configured, Some(&provider.model)).await?;
+                }
+            }
             provider.validate()?;
             let Some((key, source)) = key_for(
                 &choice.provider,
@@ -237,8 +312,8 @@ pub async fn launch(
                 return Ok(None);
             };
             let model = provider.model.clone();
-            let client = OpenAiCompatible::new(provider.clone(), key, config.timeout_secs)?;
-            runtime.switch_model(Box::new(client), &choice.provider, &model)?;
+            let client = mako_sdk::provider::build(provider.clone(), key, config.timeout_secs)?;
+            runtime.switch_model(client, &choice.provider, &model)?;
             runtime.connection_info(&source, &provider.base_url);
             providers
                 .lock()
@@ -281,6 +356,25 @@ pub async fn launch(
         eprintln!("工作区偏好保存失败；已有会话文件保留，可通过 --session / --resume 恢复。");
     }
     result
+}
+
+/// Project hooks never run silently: say they exist and how to enable them.
+fn announce_hooks(runtime: &RuntimeHandle) {
+    let hooks = runtime.hooks();
+    let warnings = hooks.warnings();
+    if !warnings.is_empty() {
+        runtime.notice(format!(
+            "hooks 配置有问题，已跳过出错的条目：\n{}",
+            warnings.join("\n")
+        ));
+    }
+    let untrusted = hooks.untrusted();
+    if !untrusted.is_empty() {
+        runtime.notice(format!(
+            "发现项目 hooks：{} 个（.mako/settings*.json）。它们会在本机执行命令，输入 /hooks 查看，确认可信后输入 /hooks trust 启用（仅本次会话）。",
+            untrusted.len()
+        ));
+    }
 }
 
 /// Project servers never start silently; configured ones report when ready.

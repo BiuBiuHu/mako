@@ -162,10 +162,6 @@ impl OpenAiCompatible {
         if !self.config.streaming {
             return self.complete(messages, tools).await;
         }
-        let endpoint = format!(
-            "{}/chat/completions",
-            self.config.base_url.trim_end_matches('/')
-        );
         let mut body = self.request_body(messages, tools);
         body["stream"] = json!(true);
         // OpenAI-compatible streams carry no usage (and so no cache hits)
@@ -173,96 +169,25 @@ impl OpenAiCompatible {
         if body.get("stream_options").is_none() {
             body["stream_options"] = json!({"include_usage": true});
         }
-        for attempt in 0..3u32 {
-            let mut response = self
-                .client
-                .post(&endpoint)
-                .bearer_auth(&self.api_key)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| self.send_error(e, "模型连接失败："))?;
-            let status = response.status();
-            if (status.as_u16() == 429 || status.is_server_error()) && attempt < 2 {
-                let delay = response
-                    .headers()
-                    .get("retry-after")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .unwrap_or(1 << attempt)
-                    .min(30);
-                tokio::time::sleep(Duration::from_secs(delay)).await;
-                continue;
-            }
-            let sse = status.is_success()
-                && response
-                    .headers()
-                    .get("content-type")
-                    .and_then(|v| v.to_str().ok())
-                    .is_some_and(|s| s.contains("text/event-stream"));
-            let mut all = Vec::new();
-            let mut pending = Vec::new();
-            let mut event = String::new();
-            let mut acc = Accumulator::default();
-            let mut wire = 0usize;
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .map_err(|e| self.body_error(e, "读取模型流失败: "))?
-            {
-                // Runaway guard only: memory is bounded by `kept` and the event
-                // buffers below, not by the raw byte count.
-                wire += chunk.len();
-                ensure!(
-                    wire <= MAX_STREAM_WIRE_BYTES,
-                    "模型流超过 {} MiB，已中止",
-                    MAX_STREAM_WIRE_BYTES >> 20
-                );
-                if !sse {
-                    ensure!(
-                        all.len() + chunk.len() <= MAX_RESPONSE_BYTES,
-                        response_too_large()
-                    );
-                    all.extend_from_slice(&chunk);
-                    continue;
-                }
-                pending.extend_from_slice(&chunk);
-                ensure!(
-                    pending.len() + event.len() <= MAX_RESPONSE_BYTES,
-                    "单个流式事件超过 {} MiB",
-                    MAX_RESPONSE_BYTES >> 20
-                );
-                while let Some(index) = pending.iter().position(|b| *b == b'\n') {
-                    let bytes = pending.drain(..=index).collect::<Vec<_>>();
-                    let line = std::str::from_utf8(&bytes)?.trim_end_matches(['\n', '\r']);
-                    if line.is_empty() {
-                        if !event.is_empty() {
-                            acc.event(event.trim_end(), emit)?;
-                            event.clear();
-                        }
-                    } else if let Some(data) = line.strip_prefix("data:") {
-                        event.push_str(data.strip_prefix(' ').unwrap_or(data));
-                        event.push('\n');
-                    }
-                }
-                if acc.done {
-                    break;
-                }
-            }
-            if !status.is_success() {
-                bail!(
-                    "模型 API HTTP {}: {}",
-                    status.as_u16(),
-                    crate::tools::truncate(&self.redact(&String::from_utf8_lossy(&all)), 2000)
-                );
-            }
-            if sse {
-                return acc.complete();
+        let mut sent = self.http.post(&self.config.endpoint(), &body).await?;
+        if !sent.sse {
+            let bytes = self.http.read_body(&mut sent.response).await?;
+            if !sent.status.is_success() {
+                return Err(self.http.status_error(sent.status, &bytes));
             }
             // Some compatible services ignore stream:true and send ordinary JSON.
-            return parse_completion(serde_json::from_slice(&all).context("模型未返回有效 JSON")?);
+            return parse_completion(
+                serde_json::from_slice(&bytes).context("模型未返回有效 JSON")?,
+            );
         }
-        unreachable!()
+        let mut acc = Accumulator::default();
+        self.http
+            .read_sse(&mut sent.response, |data| {
+                acc.event(data, emit)?;
+                Ok(acc.done)
+            })
+            .await?;
+        acc.complete()
     }
 }
 #[cfg(test)]

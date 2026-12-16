@@ -1,12 +1,41 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+/// Wire protocol spoken by a provider. See docs/custom-providers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    /// OpenAI Chat Completions: `POST {base_url}/chat/completions`.
+    #[default]
+    Openai,
+    /// Anthropic Messages: `POST {base_url}/v1/messages`.
+    Anthropic,
+}
+
+impl Protocol {
+    fn is_default(&self) -> bool {
+        *self == Self::Openai
+    }
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Openai => "openai",
+            Self::Anthropic => "anthropic",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
+    /// Wire protocol. Unset: OpenAI-compatible Chat Completions.
+    #[serde(default, skip_serializing_if = "Protocol::is_default")]
+    pub protocol: Protocol,
     pub base_url: String,
     pub model: String,
     /// Additional model IDs shown by the interactive model picker.
@@ -24,6 +53,15 @@ pub struct ProviderConfig {
     /// official endpoints, then the global default. See docs/model-context-window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<usize>,
+    /// Header that carries the API key. Unset: `Authorization: Bearer <key>`
+    /// for OpenAI, `x-api-key: <key>` for Anthropic. `authorization` always
+    /// uses the Bearer form; any other header receives the bare key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_header: Option<String>,
+    /// Static, non-secret headers sent with every request (for example a
+    /// gateway's app name). Keys never belong here: use `api_key_env`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -47,6 +85,14 @@ pub struct Config {
     /// Built-in web_fetch / web_search (see docs/web-search).
     #[serde(skip_serializing_if = "is_default_web")]
     pub web: crate::web::WebConfig,
+    /// Lifecycle hooks from the user's own file; always active (see docs/hooks).
+    #[serde(skip_serializing_if = "crate::hooks::HookSettings::is_empty")]
+    pub hooks: crate::hooks::HookSettings,
+    /// Next-prompt suggestions in the TUI (grey text, Tab to accept). Off by
+    /// default: each suggestion is one extra model request. `MAKO_PROMPT_SUGGESTIONS`
+    /// overrides it; see docs/prompt-suggestion.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub prompt_suggestions: bool,
 }
 
 fn is_default_web(web: &crate::web::WebConfig) -> bool {
@@ -154,6 +200,61 @@ const VISION_MODELS: &[&str] = &[
 /// for `reasoning_effort: "max"`). https://api-docs.deepseek.com/api/create-chat-completion
 pub const DEEPSEEK_MAX_TOKENS: u32 = 131_072;
 
+/// Most providers one configuration may define, built-in ones included.
+pub const MAX_PROVIDERS: usize = 64;
+
+/// Directory of the user's own configuration: `$MAKO_HOME`, else `~/.mako`.
+/// Unlike workspace files this is trusted: only the user writes it.
+pub fn user_config_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("MAKO_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    let home = if cfg!(windows) {
+        std::env::var_os("USERPROFILE")
+    } else {
+        std::env::var_os("HOME")
+    };
+    home.filter(|v| !v.is_empty())
+        .map(|home| PathBuf::from(home).join(".mako"))
+}
+
+/// `config.toml` in [`user_config_dir`], loaded when `--config` is not given.
+pub fn user_config_path() -> Option<PathBuf> {
+    user_config_dir().map(|dir| dir.join("config.toml"))
+}
+
+/// Provider names appear in the UI, workspace preferences and credential
+/// store accounts (`name|endpoint`), so keep them short and printable.
+fn validate_provider_name(name: &str) -> Result<()> {
+    ensure!(
+        (1..=64).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')),
+        "provider 名称 {name:?} 无效：只能用 1..64 个字母、数字、-、_、."
+    );
+    Ok(())
+}
+
+/// Headers the HTTP client manages itself; configuration may not set them.
+const RESERVED_HEADERS: &[&str] = &[
+    "host",
+    "content-length",
+    "content-type",
+    "transfer-encoding",
+    "connection",
+    "accept-encoding",
+];
+/// Headers that carry credentials; only `auth_header` may set them.
+const CREDENTIAL_HEADERS: &[&str] = &["authorization", "x-api-key", "api-key"];
+
+fn valid_header_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
 fn default_streaming() -> bool {
     true
 }
@@ -167,7 +268,11 @@ impl Default for Config {
             ("glm", "https://open.bigmodel.cn/api/paas/v4", "glm-5.4", "ZAI_API_KEY"),
             ("kimi", "https://api.moonshot.cn/v1", "kimi-k3.1-pro", "MOONSHOT_API_KEY"),
             ("minimax", "https://api.minimaxi.com/v1", "MiniMax-M4", "MINIMAX_API_KEY"),
-        ].into_iter().map(|(name, url, model, key)| {
+        ].into_iter().map(|(name, url, model, key)| (name, url.to_owned(), model, key))
+        // magpie's local gateway: its port comes from magpie's own settings and
+        // its models from the gateway's catalog at start-up (see docs/magpie).
+        .chain([(crate::magpie::PROVIDER, crate::magpie::local_base_url(), crate::magpie::PLACEHOLDER_MODEL, crate::magpie::KEY_ENV)])
+        .map(|(name, url, model, key)| {
             let extra_body = match name {
                 "qwen" | "qwen-token-plan" => json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone(),
                 // DeepSeek's default output limit with thinking on is 64K tokens,
@@ -176,7 +281,7 @@ impl Default for Config {
                 "deepseek" => json!({"max_tokens": DEEPSEEK_MAX_TOKENS}).as_object().unwrap().clone(),
                 _ => Map::new(),
             };
-            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body, vision_models: None, context_window: None })
+            (name.into(), ProviderConfig { protocol: Protocol::Openai, streaming:true,base_url: url, model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body, vision_models: None, context_window: None, auth_header: None, headers: BTreeMap::new() })
         }).collect();
         Self {
             default_provider: "qwen".into(),
@@ -187,23 +292,89 @@ impl Default for Config {
             providers,
             mcp_servers: BTreeMap::new(),
             web: crate::web::WebConfig::default(),
+            hooks: Default::default(),
+            prompt_suggestions: false,
         }
     }
 }
 
 impl Config {
+    /// Whether next-prompt suggestions start on: `MAKO_PROMPT_SUGGESTIONS`
+    /// (1/true/on or 0/false/off) wins over the `prompt_suggestions` setting.
+    pub fn prompt_suggestions_enabled(&self) -> bool {
+        parse_switch(std::env::var("MAKO_PROMPT_SUGGESTIONS").ok().as_deref())
+            .unwrap_or(self.prompt_suggestions)
+    }
+
+    /// Load an explicit configuration file, or the built-in defaults when
+    /// `path` is `None`. The file is merged over the defaults; see
+    /// [`Config::from_toml`].
     pub fn load(path: Option<&Path>) -> Result<Self> {
         let Some(path) = path else {
             return Ok(Self::default());
         };
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("无法读取配置 {}", path.display()))?;
-        let config: Self = toml::from_str(&text).context("TOML 配置格式错误")?;
+        Self::from_toml(&text).with_context(|| format!("配置 {} 无效", path.display()))
+    }
+
+    /// The configuration a command should use: `--config` when given, else
+    /// the user configuration file when it exists, else the built-in
+    /// defaults. Returns the file actually read, if any.
+    pub fn resolve(explicit: Option<&Path>) -> Result<(Self, Option<PathBuf>)> {
+        if let Some(path) = explicit {
+            return Ok((Self::load(Some(path))?, Some(path.to_owned())));
+        }
+        match user_config_path() {
+            Some(path) if path.is_file() => Ok((Self::load(Some(&path))?, Some(path))),
+            _ => Ok((Self::default(), None)),
+        }
+    }
+
+    /// Parse a configuration file and merge it over the built-in defaults.
+    ///
+    /// Top-level settings replace the defaults one by one. `[providers.<name>]`
+    /// tables are merged per provider: a built-in name keeps every field the
+    /// table does not set (so `model = "..."` alone is enough), a new name
+    /// adds a custom provider and must set `base_url`, `model` and
+    /// `api_key_env`. Built-in providers the file does not mention stay
+    /// available. Field values are replaced, not deep-merged: an
+    /// `extra_body` table replaces the built-in one as a whole.
+    pub fn from_toml(text: &str) -> Result<Self> {
+        let mut table: toml::Table = toml::from_str(text).context("TOML 配置格式错误")?;
+        let overrides = match table.remove("providers") {
+            None => toml::Table::new(),
+            Some(toml::Value::Table(providers)) => providers,
+            Some(_) => bail!("providers 必须是表，例如 [providers.my-gateway]"),
+        };
+        let mut config: Self = toml::Value::Table(table)
+            .try_into()
+            .context("TOML 配置格式错误")?;
+        ensure!(
+            overrides.len() <= MAX_PROVIDERS,
+            "providers 最多 {MAX_PROVIDERS} 个"
+        );
+        for (name, value) in overrides {
+            validate_provider_name(&name)?;
+            let toml::Value::Table(fields) = value else {
+                bail!("providers.{name} 必须是表");
+            };
+            let mut merged = match config.providers.get(&name) {
+                Some(builtin) => toml::Table::try_from(builtin)?,
+                None => toml::Table::new(),
+            };
+            merged.extend(fields);
+            let provider: ProviderConfig = toml::Value::Table(merged)
+                .try_into()
+                .with_context(|| format!("providers.{name} 配置无效"))?;
+            config.providers.insert(name, provider);
+        }
         config.validate()?;
         Ok(config)
     }
 
     pub fn validate(&self) -> Result<()> {
+        crate::hooks::validate_user(&self.hooks)?;
         ensure!(
             (1..=1000).contains(&self.max_steps),
             "max_steps 应在 1..=1000 范围内"
@@ -225,8 +396,14 @@ impl Config {
             self.providers.contains_key(&self.default_provider),
             "默认 provider 不存在"
         );
-        for p in self.providers.values() {
-            p.validate()?;
+        ensure!(
+            self.providers.len() <= MAX_PROVIDERS,
+            "providers 最多 {MAX_PROVIDERS} 个"
+        );
+        for (name, p) in &self.providers {
+            validate_provider_name(name)?;
+            p.validate()
+                .with_context(|| format!("providers.{name} 配置无效"))?;
         }
         ensure!(
             self.mcp_servers.len() <= crate::mcp::config::MAX_SERVERS,
@@ -345,6 +522,20 @@ impl ProviderConfig {
     /// enables thinking with a switch we know how to flip.
     /// Returns whether thinking was turned off. See docs/model-output-limits.
     pub(crate) fn disable_thinking(&self, body: &mut Map<String, Value>) -> bool {
+        if self.protocol == Protocol::Anthropic {
+            // Anthropic Messages: thinking is off unless the body enables it
+            // (`{"type": "enabled"|"adaptive", ...}`); `disabled` turns it off.
+            // https://docs.anthropic.com/en/docs/build-with-claude/extended-thinking
+            let enabled = body
+                .get("thinking")
+                .and_then(|t| t.get("type"))
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kind != "disabled");
+            if enabled {
+                body.insert("thinking".into(), json!({"type": "disabled"}));
+            }
+            return enabled;
+        }
         let host = self.host();
         if self.dashscope() && DASHSCOPE_ALWAYS_THINKING.contains(&self.model.as_str()) {
             // These models reject `enable_thinking: false` with HTTP 400
@@ -391,6 +582,12 @@ impl ProviderConfig {
     /// uses (`max_completion_tokens` for Qwen/MiniMax-style configs), else
     /// the widely supported `max_tokens`.
     pub(crate) fn set_max_output_tokens(&self, body: &mut Map<String, Value>, tokens: u32) {
+        if self.protocol == Protocol::Anthropic {
+            // Anthropic only knows `max_tokens` (and requires it).
+            body.remove("max_completion_tokens");
+            body.insert("max_tokens".into(), json!(tokens));
+            return;
+        }
         let key = if body.contains_key("max_completion_tokens") {
             "max_completion_tokens"
         } else {
@@ -432,13 +629,83 @@ impl ProviderConfig {
                 bail!("extra_body 不能覆盖 {key}");
             }
         }
+        if self.protocol == Protocol::Anthropic && self.extra_body.contains_key("system") {
+            bail!("extra_body 不能覆盖 system");
+        }
+        if let Some(header) = &self.auth_header {
+            let lower = header.to_ascii_lowercase();
+            ensure!(
+                valid_header_name(header) && !RESERVED_HEADERS.contains(&lower.as_str()),
+                "auth_header {header:?} 不是可用的 HTTP 头名称"
+            );
+        }
+        ensure!(self.headers.len() <= 32, "headers 最多 32 个");
+        let auth = self.auth_header_name();
+        for (name, value) in &self.headers {
+            let lower = name.to_ascii_lowercase();
+            ensure!(valid_header_name(name), "headers 中的名称 {name:?} 无效");
+            ensure!(
+                !RESERVED_HEADERS.contains(&lower.as_str()),
+                "headers 不能设置 {name}（由 HTTP 客户端管理）"
+            );
+            ensure!(
+                !CREDENTIAL_HEADERS.contains(&lower.as_str()) && lower != auth,
+                "headers 不能设置 {name}：Key 只能来自 api_key_env 或系统凭证库，用 auth_header 指定放在哪个头"
+            );
+            ensure!(
+                value.len() <= 1024 && value.bytes().all(|b| (0x20..=0x7e).contains(&b)),
+                "headers.{name} 的值必须是不超过 1024 字节的可打印 ASCII"
+            );
+        }
         Ok(())
+    }
+
+    /// Lower-case name of the header that carries the API key.
+    pub fn auth_header_name(&self) -> String {
+        match (&self.auth_header, self.protocol) {
+            (Some(header), _) => header.to_ascii_lowercase(),
+            (None, Protocol::Openai) => "authorization".into(),
+            (None, Protocol::Anthropic) => "x-api-key".into(),
+        }
+    }
+
+    /// Full request URL for this provider's protocol. Anthropic follows the
+    /// official SDKs (`base_url` without `/v1`), but a `base_url` that already
+    /// ends in `/v1` is accepted too.
+    pub fn endpoint(&self) -> String {
+        let base = self.base_url.trim_end_matches('/');
+        match self.protocol {
+            Protocol::Openai => format!("{base}/chat/completions"),
+            Protocol::Anthropic if base.ends_with("/v1") => format!("{base}/messages"),
+            Protocol::Anthropic => format!("{base}/v1/messages"),
+        }
+    }
+}
+
+/// `1/true/on/yes` → on, `0/false/off/no` → off, anything else → unset.
+fn parse_switch(value: Option<&str>) -> Option<bool> {
+    match value?.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod context_budget_tests {
     use super::*;
+
+    #[test]
+    fn prompt_suggestion_switch_parses_env_values() {
+        assert_eq!(parse_switch(Some("1")), Some(true));
+        assert_eq!(parse_switch(Some(" ON ")), Some(true));
+        assert_eq!(parse_switch(Some("false")), Some(false));
+        assert_eq!(parse_switch(Some("maybe")), None);
+        assert_eq!(parse_switch(None), None);
+        let config: Config = toml::from_str("prompt_suggestions = true").unwrap();
+        assert!(config.prompt_suggestions);
+        assert!(!Config::default().prompt_suggestions);
+    }
 
     #[test]
     fn all_official_catalogs_have_current_defaults_and_allow_custom_overrides() {
@@ -587,8 +854,13 @@ mod context_budget_tests {
         assert_eq!(deepseek.context_window(), Some(64_000));
         deepseek.context_window = Some(100);
         assert!(deepseek.validate().is_err());
-        // Every catalog default has a known window.
-        for provider in config.providers.values() {
+        // Every catalog default has a known window (magpie's comes from the
+        // gateway's catalog at start-up).
+        for provider in config
+            .providers
+            .values()
+            .filter(|p| !crate::magpie::is_gateway(p))
+        {
             assert!(provider.context_window().is_some(), "{}", provider.model);
         }
     }
@@ -697,5 +969,135 @@ mod context_budget_tests {
     fn deepseek_preset_raises_its_output_limit() {
         let deepseek = Config::default().select("deepseek").unwrap();
         assert_eq!(deepseek.extra_body["max_tokens"], DEEPSEEK_MAX_TOKENS);
+    }
+}
+
+#[cfg(test)]
+mod custom_provider_tests {
+    use super::*;
+
+    #[test]
+    fn user_file_merges_over_builtins_field_by_field() {
+        let config = Config::from_toml(
+            r#"
+default_provider = "gw"
+[providers.qwen]
+model = "qwen3.8-max"
+[providers.gw]
+base_url = "https://gw.example.com/v1"
+model = "m"
+api_key_env = "GW_KEY"
+"#,
+        )
+        .unwrap();
+        let qwen = &config.providers["qwen"];
+        // Only `model` changed; the rest is still the built-in Qwen preset.
+        assert_eq!(qwen.model, "qwen3.8-max");
+        assert_eq!(qwen.api_key_env, "DASHSCOPE_API_KEY");
+        assert_eq!(qwen.extra_body["enable_thinking"], true);
+        // Built-ins the file does not mention stay available.
+        assert!(config.providers.contains_key("deepseek"));
+        let gw = &config.providers["gw"];
+        assert_eq!(gw.protocol, Protocol::Openai);
+        assert_eq!(gw.endpoint(), "https://gw.example.com/v1/chat/completions");
+        assert_eq!(config.default_provider, "gw");
+        // Untouched top-level settings keep their defaults.
+        assert_eq!(config.max_steps, Config::default().max_steps);
+        // An empty (all-comment) file is the built-in configuration.
+        let empty = Config::from_toml("# nothing\n").unwrap();
+        assert_eq!(empty.providers.len(), Config::default().providers.len());
+    }
+
+    #[test]
+    fn new_providers_must_be_complete_and_well_named() {
+        let error = Config::from_toml("[providers.gw]\nmodel = \"m\"\n").unwrap_err();
+        assert!(format!("{error:#}").contains("providers.gw"), "{error:#}");
+        let error = Config::from_toml(
+            "[providers.\"bad name\"]\nbase_url='https://x.example'\nmodel='m'\napi_key_env='K'\n",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("名称"), "{error}");
+        let error = Config::from_toml(
+            "[providers.gw]\nbase_url='https://x.example'\nmodel='m'\napi_key_env='K'\nprotocol='gemini'\n",
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("providers.gw"), "{error:#}");
+        let error = Config::from_toml("providers = 1\n").unwrap_err();
+        assert!(error.to_string().contains("providers"), "{error}");
+        // Typos are still rejected inside provider tables.
+        let error = Config::from_toml("[providers.qwen]\nmodle = 'x'\n").unwrap_err();
+        assert!(format!("{error:#}").contains("modle"), "{error:#}");
+    }
+
+    fn anthropic(extra: &str) -> Result<Config> {
+        Config::from_toml(&format!(
+            "[providers.c]\nprotocol='anthropic'\nbase_url='https://api.example.com/anthropic'\nmodel='m'\napi_key_env='K'\n{extra}"
+        ))
+    }
+
+    #[test]
+    fn anthropic_endpoint_auth_and_header_rules() {
+        let config = anthropic("").unwrap();
+        let c = &config.providers["c"];
+        assert_eq!(
+            c.endpoint(),
+            "https://api.example.com/anthropic/v1/messages"
+        );
+        assert_eq!(c.auth_header_name(), "x-api-key");
+        let mut v1 = c.clone();
+        v1.base_url = "https://api.example.com/v1/".into();
+        assert_eq!(v1.endpoint(), "https://api.example.com/v1/messages");
+        // OpenAI defaults to Authorization; any header can be chosen.
+        assert_eq!(
+            Config::default().providers["qwen"].auth_header_name(),
+            "authorization"
+        );
+        let custom = anthropic("auth_header = 'Authorization'\n").unwrap();
+        assert_eq!(custom.providers["c"].auth_header_name(), "authorization");
+        // Static headers are fine; credentials and client-managed ones are not.
+        anthropic("headers = { 'anthropic-beta' = 'x', 'X-Title' = 'Mako' }\n").unwrap();
+        for bad in [
+            "headers = { Authorization = 'Bearer k' }",
+            "headers = { 'x-api-key' = 'k' }",
+            "headers = { 'Content-Length' = '1' }",
+            "headers = { 'X-Bad' = \"a\\nb\" }",
+            "headers = { 'bad header' = 'v' }",
+            "auth_header = 'my-key'\nheaders = { 'my-key' = 'v' }",
+            "auth_header = 'Host'",
+            "extra_body = { system = 'x' }",
+        ] {
+            assert!(anthropic(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn anthropic_thinking_switch_and_output_limit() {
+        let config = anthropic("").unwrap();
+        let c = &config.providers["c"];
+        let mut body = json!({"thinking":{"type":"adaptive"},"max_completion_tokens":5})
+            .as_object()
+            .unwrap()
+            .clone();
+        assert!(c.disable_thinking(&mut body));
+        assert_eq!(body["thinking"], json!({"type":"disabled"}));
+        c.set_max_output_tokens(&mut body, 100);
+        assert_eq!(body["max_tokens"], 100);
+        assert!(!body.contains_key("max_completion_tokens"));
+        let mut plain = Map::new();
+        assert!(!c.disable_thinking(&mut plain));
+        assert!(plain.is_empty());
+    }
+
+    #[test]
+    fn serialized_builtins_do_not_mention_new_defaults() {
+        // Round trip through TOML keeps old files and `mako init` output unchanged.
+        let text = toml::to_string(&Config::default()).unwrap();
+        assert!(
+            !text.contains("protocol")
+                && !text.contains("headers")
+                && !text.contains("auth_header")
+        );
+        let back = Config::from_toml(&text).unwrap();
+        assert_eq!(back.providers.len(), Config::default().providers.len());
     }
 }

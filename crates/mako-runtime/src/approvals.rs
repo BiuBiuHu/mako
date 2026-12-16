@@ -141,11 +141,23 @@ impl Approvals {
         }
         true
     }
+    /// The user denied exactly this operation earlier in the run.
+    pub fn was_denied(&self, call: &ToolCall) -> bool {
+        let state = self.state.lock().unwrap();
+        state.denied.contains(&operation_key(
+            &call.function.name,
+            &call.function.arguments,
+        ))
+    }
+    /// `always_ask`: a PreToolUse hook answered "ask", so a session-wide
+    /// grant does not skip the prompt.
+    #[allow(clippy::too_many_arguments)]
     pub async fn request(
         &self,
         call: &ToolCall,
         review: (&Path, Option<Arc<str>>),
         permission: PermissionKind,
+        always_ask: bool,
         cancellation: &CancellationToken,
         emit: &(dyn Fn(ProgressEvent) + Send + Sync),
         actor: Option<&str>,
@@ -157,7 +169,7 @@ impl Approvals {
             if state.denied.contains(&operation_key(name, arguments)) {
                 return false;
             }
-            if state.permissions.allows(permission) {
+            if !always_ask && state.permissions.allows(permission) {
                 return true;
             }
         }
@@ -173,7 +185,7 @@ impl Approvals {
             if state.denied.contains(&operation_key(name, arguments)) {
                 return false;
             }
-            if state.permissions.allows(permission) {
+            if !always_ask && state.permissions.allows(permission) {
                 return true;
             }
             state.next_id += 1;

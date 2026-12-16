@@ -1,0 +1,23 @@
+# 云端会话专用：题目容器保持各自独立的网络（不用 host 网络，避免多道题抢 8080/22 等端口），
+# 所有出站流量经宿主上的 http_shim.py（host.docker.internal:3128）转给出口代理 ${CCR_PROXY}。
+services:
+  main:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /root/.ccr/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro
+      - /root/.ccr/ca-bundle.crt:/etc/ssl/ccr-ca.crt:ro
+    environment:
+      http_proxy: http://host.docker.internal:3128
+      HTTP_PROXY: http://host.docker.internal:3128
+      https_proxy: http://host.docker.internal:3128
+      HTTPS_PROXY: http://host.docker.internal:3128
+      no_proxy: localhost,127.0.0.1,::1
+      NO_PROXY: localhost,127.0.0.1,::1
+      SSL_CERT_FILE: /etc/ssl/ccr-ca.crt
+      REQUESTS_CA_BUNDLE: /etc/ssl/ccr-ca.crt
+      CURL_CA_BUNDLE: /etc/ssl/ccr-ca.crt
+      PIP_CERT: /etc/ssl/ccr-ca.crt
+      NODE_EXTRA_CA_CERTS: /etc/ssl/ccr-ca.crt
+      UV_NATIVE_TLS: "1"
+      GIT_SSL_CAINFO: /etc/ssl/ccr-ca.crt

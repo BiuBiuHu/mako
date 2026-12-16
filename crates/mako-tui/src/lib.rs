@@ -4,6 +4,7 @@ mod commands;
 mod conversation;
 mod credentials;
 mod editor;
+mod keyboard;
 mod models;
 mod sessions;
 mod tool_output;
@@ -90,6 +91,9 @@ struct View {
     paused: bool,
     /// Ctrl+Q pressed once during a run; a second press within 2 s quits.
     quit_armed: Option<std::time::Instant>,
+    /// `editor.edits` when the last run completed. A next-prompt suggestion is
+    /// shown only if the user has not touched the input since (docs/prompt-suggestion).
+    suggestion_edits: Option<u64>,
 }
 
 /// `缓存 85%`: prompt-cache hit rate of the last request, when the provider
@@ -98,6 +102,25 @@ fn cache_label(cache: &mako_runtime::CacheStats) -> Option<String> {
     cache
         .last
         .map(|last| format!("缓存 {}%", last.hit_percent()))
+}
+
+/// Tool-panel line for one suggestion request, so its cost is visible.
+fn suggestion_cost(usage: &serde_json::Value) -> String {
+    let output = usage["completion_tokens"]
+        .as_u64()
+        .or_else(|| usage["output_tokens"].as_u64())
+        .unwrap_or(0);
+    match mako_sdk::PromptCache::from_usage(usage) {
+        Some(cache) => format!(
+            "下一句建议：输入 {} tokens（缓存命中 {}%），输出 {output} tokens",
+            cache.prompt_tokens,
+            cache.hit_percent()
+        ),
+        None => format!(
+            "下一句建议：输入 {} tokens，输出 {output} tokens",
+            usage["prompt_tokens"].as_u64().unwrap_or(0)
+        ),
+    }
 }
 
 /// `上下文 23% · 29k/128k`, yellow when nearing compaction, red at the threshold.
@@ -407,7 +430,10 @@ impl View {
         }
         self.last_sequence = event.sequence;
         // Invalidate the Markdown cache only when messages change below.
-        if !matches!(&event.event, RuntimeEvent::Progress { .. }) {
+        if !matches!(
+            &event.event,
+            RuntimeEvent::Progress { .. } | RuntimeEvent::PromptSuggestion { .. }
+        ) {
             if let Some((width, lines)) = self.rendered.take() {
                 if self.scroll > 0 {
                     self.anchor = Some((width, lines.len()));
@@ -425,6 +451,8 @@ impl View {
                 format!("已切换模型：{provider}/{model}；保留对话上下文。"),
             ),
             RuntimeEvent::Started { prompt } => {
+                self.suggestion_edits = None;
+                self.editor.dismiss_suggestion();
                 self.paused = false;
                 self.started = Some(std::time::Instant::now());
                 self.last_data = self.started;
@@ -484,6 +512,11 @@ impl View {
                         &mut self.tools,
                         format!("连接中断，自动重试 {attempt}/{max_attempts}"),
                     );
+                }
+                ProgressEvent::HookNotice { event, message } => {
+                    self.invalidate();
+                    push(&mut self.messages, format!("Hook · {event}：{message}"));
+                    push(&mut self.tools, format!("hook {event}"));
                 }
                 ProgressEvent::SubagentStarted { name } => {
                     self.invalidate();
@@ -690,6 +723,7 @@ impl View {
                 }
             },
             RuntimeEvent::Completed { result } => {
+                self.suggestion_edits = Some(self.editor.edits);
                 self.flush_thinking();
                 self.partial.clear();
                 if result.steps > 0 && !result.paused {
@@ -754,6 +788,12 @@ impl View {
                 }
             }
             RuntimeEvent::Closed => {}
+            RuntimeEvent::PromptSuggestion { text, usage } => {
+                if self.suggestion_edits.take() == Some(self.editor.edits) && !self.paused {
+                    self.editor.set_suggestion(text);
+                }
+                push(&mut self.tools, suggestion_cost(&usage));
+            }
         }
     }
 
@@ -1020,7 +1060,7 @@ impl View {
                     "选择模式：用鼠标拖选文字复制 · 滚轮 / ↑↓ 滚动对话 · F6 返回".to_owned()
                 } else {
                     format!(
-                        "Enter 发送 · Ctrl+O {}工具详情 · F6 选择复制 · F2 模型 · F3 Key · F4 日志 · Ctrl+Q 退出",
+                        "Enter 发送 · Shift+Enter 换行 · Ctrl+O {}工具详情 · F6 选择复制 · F2 模型 · F3 Key · F4 日志 · Ctrl+Q 退出",
                         if self.expand_tools { "收起" } else { "展开" }
                     )
                 },
@@ -1233,6 +1273,7 @@ fn set_select_mode(view: &mut View, on: bool) -> Result<()> {
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
+        keyboard::disable();
         let _ = execute!(
             io::stdout(),
             DisableBracketedPaste,
@@ -1271,6 +1312,7 @@ where
         EnableBracketedPaste,
         EnableMouseCapture
     )?;
+    keyboard::enable();
     set_select_mode(view, false)?;
     terminal.clear()?;
     match result {
@@ -1355,6 +1397,7 @@ where
     terminal.clear()?;
     let _restore = Restore;
     execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
+    keyboard::enable();
     let mut events = runtime.subscribe();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut view = View::default();
@@ -1522,12 +1565,17 @@ where
                                 },
                                 KeyCode::F(1)=>{view.popup=Some(commands::help());view.popup_scroll=0;},
                                 KeyCode::F(5)=>{view.popup=Some(view.details.iter().cloned().collect::<Vec<_>>().join("\n\n"));view.popup_scroll=0;},
+                                KeyCode::Tab | KeyCode::Right if view.editor.suggestion().is_some() && view.editor.is_empty() => { view.editor.accept_suggestion(); },
+                                KeyCode::Esc if view.editor.suggestion().is_some() => view.editor.dismiss_suggestion(),
                                 KeyCode::Tab if view.editor.text().starts_with('/')=>{let text=view.editor.text();if let Some(name)=commands::NAMES.iter().find(|name|name.starts_with(text.as_str())) {let name=name.to_string();view.editor.clear();view.insert(&format!("{name} "));}},
                                 KeyCode::F(4) => {view.show_tools= !view.show_tools;view.tools_focused=false;},
                                 KeyCode::Tab if view.show_tools => view.tools_focused = !view.tools_focused,
                                 KeyCode::Esc => { if view.editor.text().starts_with('/'){view.editor.clear();}else{runtime.cancel(snapshot.run_id);} },
+                                // New line: Shift+Enter (kitty keyboard protocol / Windows), Alt+Enter,
+                                // Ctrl+J (works in every terminal), or `\` + Enter (docs/multiline-input).
                                 KeyCode::Enter if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) => view.insert("\n"),
                                 KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => view.insert("\n"),
+                                KeyCode::Enter if view.editor.backslash_before_cursor() => view.editor.continue_line(),
                                 KeyCode::Enter if view.editor.is_empty() && view.editor.images.is_empty() && view.paused && snapshot.status != RuntimeStatus::Running => {
                                     if let Err(error) = runtime.continue_run() { view.editor.error = Some(error.to_string()); }
                                 },
@@ -1638,7 +1686,14 @@ where
                                 KeyCode::End if view.editor.is_empty() || key.modifiers.contains(KeyModifiers::CONTROL) => {view.scroll=0;view.tool_scroll=0;},
                                 KeyCode::PageUp => view.scroll_by(true,10,view.tools_focused),
                                 KeyCode::PageDown => view.scroll_by(false,10,view.tools_focused),
-                                _ => view.editor.key(key),
+                                _ => {
+                                    view.editor.key(key);
+                                    // Typing before the suggestion arrived: drop the request.
+                                    if view.suggestion_edits.is_some_and(|edits| edits != view.editor.edits) {
+                                        view.suggestion_edits = None;
+                                        runtime.dismiss_suggestion();
+                                    }
+                                },
                             }
                         },
                         _ => {},

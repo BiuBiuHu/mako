@@ -12,15 +12,31 @@ use tokio_util::sync::CancellationToken;
 struct State {
     snapshot: RuntimeSnapshot,
     active: Option<CancellationToken>,
+    /// The in-flight next-prompt suggestion request, if any. Cancelled whenever
+    /// the conversation moves on (new run, session or model change, shutdown);
+    /// a cancelled request never emits its result. See docs/prompt-suggestion.
+    suggestion: Option<CancellationToken>,
     closed: bool,
+}
+
+impl State {
+    fn cancel_suggestion(&mut self) {
+        if let Some(token) = self.suggestion.take() {
+            token.cancel();
+        }
+    }
 }
 
 struct Inner {
     approvals: Option<Approvals>,
     mcp: Option<Arc<mako_sdk::McpHub>>,
+    hooks: Arc<mako_sdk::Hooks>,
     web_search: Option<mako_sdk::web::SearchStatus>,
     steering: crate::agent::Steering,
     goal_pause: Arc<std::sync::atomic::AtomicBool>,
+    /// The current provider rejected the suggestion request that keeps the
+    /// thinking-history setting; send the plain variant (docs/prompt-suggestion).
+    suggest_plain: std::sync::atomic::AtomicBool,
     agent: tokio::sync::Mutex<Agent>,
     state: Mutex<State>,
     events: broadcast::Sender<EventEnvelope>,
@@ -156,13 +172,16 @@ impl RuntimeHandle {
             inner: Arc::new(Inner {
                 approvals,
                 mcp: agent.mcp(),
+                hooks: agent.hooks(),
                 web_search: agent.web_search_status(),
                 steering: agent.steering_queue(),
                 goal_pause: agent.goal_pause_flag(),
+                suggest_plain: Default::default(),
                 agent: tokio::sync::Mutex::new(agent),
                 state: Mutex::new(State {
                     snapshot: initial,
                     active: None,
+                    suggestion: None,
                     closed: false,
                 }),
                 events,
@@ -288,7 +307,7 @@ impl RuntimeHandle {
         self.inner.emit(
             &mut state,
             RuntimeEvent::Notice {
-                message: "项目 skills / rules / agents / 指令文件已重新加载".into(),
+                message: "项目 skills / rules / agents / 指令文件 / hooks 已重新加载".into(),
             },
         );
         Ok(())
@@ -314,6 +333,7 @@ impl RuntimeHandle {
             !state.closed && state.active.is_none(),
             "请先完成或取消当前任务"
         );
+        state.cancel_suggestion();
         if let Some(path) = resume {
             agent.set_session(path, true)?;
         } else {
@@ -410,6 +430,10 @@ impl RuntimeHandle {
             state.active.is_none(),
             "任务执行中，请先完成或取消任务再切换模型"
         );
+        state.cancel_suggestion();
+        self.inner
+            .suggest_plain
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         agent.switch_model(provider, name, model)?;
         state.snapshot.context = agent.context_usage().ok().map(Arc::new);
         state.snapshot.provider = name.into();
@@ -593,6 +617,7 @@ impl RuntimeHandle {
             let mut state = self.inner.state.lock().unwrap();
             ensure!(!state.closed, "Runtime 已关闭");
             ensure!(state.active.is_none(), "Runtime 正在执行其他任务");
+            state.cancel_suggestion();
             state.snapshot.run_id += 1;
             run_id = state.snapshot.run_id;
             if let Some(approvals) = &self.inner.approvals {
@@ -608,12 +633,14 @@ impl RuntimeHandle {
                 .emit(&mut state, RuntimeEvent::Started { prompt: shown });
         }
         let inner = self.inner.clone();
+        let lifetime = self.lifetime.0.clone();
         executor.spawn(async move {
             let mut agent = inner.agent.lock().await;
             let progress = |event| {
                 let mut state = inner.state.lock().unwrap();
                 inner.emit(&mut state, RuntimeEvent::Progress { event });
             };
+            let goal_run = matches!(job, Job::Goal { .. });
             let outcome = match &job {
                 Job::Prompt(prompt) => {
                     std::panic::AssertUnwindSafe(agent.run_with_control(prompt, &token, &progress))
@@ -658,9 +685,21 @@ impl RuntimeHandle {
             }
             match outcome {
                 Ok(result) => {
+                    // Goal runs continue on their own and paused runs continue with
+                    // Enter, so neither gets a suggestion; nor do runs without a model
+                    // turn (/compact).
+                    let suggest = state.snapshot.prompt_suggestions
+                        && !goal_run
+                        && !result.paused
+                        && result.steps > 0;
                     state.snapshot.status = RuntimeStatus::Completed;
                     state.snapshot.last_result = Some(result.clone());
                     inner.emit(&mut state, RuntimeEvent::Completed { result });
+                    if let Some(request) = suggest.then(|| agent.suggestion_request()).flatten() {
+                        let token = lifetime.child_token();
+                        state.suggestion = Some(token.clone());
+                        tokio::spawn(suggest_next(inner.clone(), request, token));
+                    }
                 }
                 Err(error) if error.downcast_ref::<Cancelled>().is_some() => {
                     state.snapshot.status = RuntimeStatus::Cancelled;
@@ -679,6 +718,23 @@ impl RuntimeHandle {
             }
         });
         Ok(run_id)
+    }
+
+    /// Turn next-prompt suggestions on or off for this runtime (`/suggest`).
+    /// Turning them off also drops a request in flight.
+    pub fn set_prompt_suggestions(&self, enabled: bool) {
+        let mut state = self.inner.state.lock().unwrap();
+        if !enabled {
+            state.cancel_suggestion();
+        }
+        state.snapshot.prompt_suggestions = enabled;
+        self.inner.snapshots.send_replace(state.snapshot.clone());
+    }
+
+    /// Drop the suggestion request in flight, if any: the user started typing,
+    /// so its answer would no longer be shown.
+    pub fn dismiss_suggestion(&self) {
+        self.inner.state.lock().unwrap().cancel_suggestion();
     }
 
     /// Current context usage: computed when idle, otherwise the latest value from the run.
@@ -762,6 +818,7 @@ impl RuntimeHandle {
         {
             let mut state = self.inner.state.lock().unwrap();
             state.closed = true;
+            state.cancel_suggestion();
             if let Some(token) = &state.active {
                 token.cancel();
             } else if state.snapshot.status != RuntimeStatus::Closed {
@@ -782,6 +839,10 @@ impl RuntimeHandle {
     /// MCP server connections, when the tool executor has any.
     pub fn mcp(&self) -> Option<Arc<mako_sdk::McpHub>> {
         self.inner.mcp.clone()
+    }
+    /// Lifecycle hooks, for `/hooks` and trust; see docs/hooks.
+    pub fn hooks(&self) -> Arc<mako_sdk::Hooks> {
+        self.inner.hooks.clone()
     }
 
     /// Which search API web_search uses, when the executor includes web tools.
@@ -864,6 +925,32 @@ impl RuntimeHandle {
                 RuntimeReply::Stopped
             }
         })
+    }
+}
+
+/// Run one suggestion request and emit its result, unless the conversation
+/// moved on meanwhile (the token is cancelled under the state lock, so the
+/// check and the emit cannot race with a new run).
+async fn suggest_next(
+    inner: Arc<Inner>,
+    request: crate::agent::SuggestionRequest,
+    token: CancellationToken,
+) {
+    let outcome = request.run(&token, &inner.suggest_plain).await;
+    let mut state = inner.state.lock().unwrap();
+    if token.is_cancelled() || state.active.is_some() || state.closed {
+        return;
+    }
+    state.suggestion = None;
+    // Failures stay silent: a suggestion is optional and the user did not ask for it.
+    if let Ok(Some(suggestion)) = outcome {
+        inner.emit(
+            &mut state,
+            RuntimeEvent::PromptSuggestion {
+                text: suggestion.text,
+                usage: suggestion.usage,
+            },
+        );
     }
 }
 

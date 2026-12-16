@@ -31,12 +31,14 @@ pub const NAMES: &[&str] = &[
     "/skill",
     "/agent",
     "/mcp",
+    "/hooks",
     "/reload",
     "/theme",
+    "/suggest",
     "/retry",
 ];
 pub fn help() -> String {
-    "# 命令与快捷键\n\n/model · F2　选择厂商/模型\n/key · F3　保存 API Key；系统钥匙串授权使用 Mac 登录密码\n/status　当前项目、模型和权限\n/new　新会话，保留已有会话文件，重置交互授权\n/resume　选择当前项目的历史会话（先用 F2 选择相同模型）\n/undo　撤销本会话最近一次文件写入或编辑\n/compact [重点]　压缩上下文，可指定摘要重点\n/context　查看上下文占用明细\n/image PATH　附加图片（也可拖入图片文件、粘贴图片路径，或 Ctrl+V / Alt+V 粘贴剪贴板截图）；空输入框按 Backspace 删除最后一张\n/plan [任务]　进入计划模式（只读，先出计划）；/plan off 退出\n/approve [补充]　批准计划并开始执行\n/team [任务]　开启团队模式：模型可创建最多 4 个并行队友分工完成；/team status 查看成员和任务，/team off 关闭并解散\n/code　打开 Code Mode（模型写 JavaScript 批量调用工具和 MCP，写操作仍逐次审批）；/code off 关闭\n/goal [--turns N] [--tokens N] 目标　目标模式：自主多轮推进，直到达成、受阻或预算用完\n/goal　查看目标；/goal pause 本轮结束后暂停；/goal resume 继续；/goal clear 清除\n/init [重点]　分析项目并生成/改进 AGENTS.md（写入前审批）\n/history　显示本会话历史\n/search TEXT　搜索对话\n/copy　复制最后一条回答到剪贴板（终端需支持 OSC 52）\n/export PATH.md　导出到工作区新文件\n/tools · F4　切换工具侧栏；F5 完整工具详情\nCtrl+O　展开/收起对话中的工具调用详情（默认折叠为一行）\nF6　选择模式：释放鼠标给终端，拖选即可复制，滚轮仍滚动对话；再按 F6 返回\n/permissions　查看权限；/permissions reset 撤销会话授权\n/project　项目指令与配置来源、诊断\n/skills · /rules · /agents　项目工作流目录\n/skill NAME TASK　显式使用技能\n/agent NAME TASK　运行项目子代理\n/mcp　MCP 服务器与工具状态；/mcp trust 启动项目 .mcp.json 中的服务器（仅本次会话）；/mcp restart [名称] 重连\n/reload　重新读取项目配置\n/theme　切换终端/浅色主题\n/retry　从当前状态继续上一任务（不重发消息）；达到轮数上限暂停后，空输入按 Enter 也可继续\n\nEnter 发送 · Ctrl+J / Alt+Enter / Shift+Enter 换行 · Ctrl+U 清空\n↑↓ 多行编辑/单行历史 · Ctrl+Z 撤销 · Ctrl+R 重做\nPgUp/PgDn/滚轮 阅读 · Ctrl+End 返回最新\nEsc / Ctrl+C 取消运行（保留已输出内容）；空闲时 Ctrl+C 清空草稿 · Ctrl+Q 退出（运行中需按两次）\n审批：1/2/3 选择（默认允许本次），Enter 确认，Esc 拒绝\n".into()
+    "# 命令与快捷键\n\n/model · F2　选择厂商/模型\n/key · F3　保存 API Key；系统钥匙串授权使用 Mac 登录密码\n/status　当前项目、模型和权限\n/new　新会话，保留已有会话文件，重置交互授权\n/resume　选择当前项目的历史会话（先用 F2 选择相同模型）\n/undo　撤销本会话最近一次文件写入或编辑\n/compact [重点]　压缩上下文，可指定摘要重点\n/context　查看上下文占用明细\n/image PATH　附加图片（也可拖入图片文件、粘贴图片路径，或 Ctrl+V / Alt+V 粘贴剪贴板截图）；空输入框按 Backspace 删除最后一张\n/plan [任务]　进入计划模式（只读，先出计划）；/plan off 退出\n/approve [补充]　批准计划并开始执行\n/team [任务]　开启团队模式：模型可创建最多 4 个并行队友分工完成；/team status 查看成员和任务，/team off 关闭并解散\n/code　打开 Code Mode（模型写 JavaScript 批量调用工具和 MCP，写操作仍逐次审批）；/code off 关闭\n/goal [--turns N] [--tokens N] 目标　目标模式：自主多轮推进，直到达成、受阻或预算用完\n/goal　查看目标；/goal pause 本轮结束后暂停；/goal resume 继续；/goal clear 清除\n/init [重点]　分析项目并生成/改进 AGENTS.md（写入前审批）\n/history　显示本会话历史\n/search TEXT　搜索对话\n/copy　复制最后一条回答到剪贴板（终端需支持 OSC 52）\n/export PATH.md　导出到工作区新文件\n/tools · F4　切换工具侧栏；F5 完整工具详情\nCtrl+O　展开/收起对话中的工具调用详情（默认折叠为一行）\nF6　选择模式：释放鼠标给终端，拖选即可复制，滚轮仍滚动对话；再按 F6 返回\n/permissions　查看权限；/permissions reset 撤销会话授权\n/project　项目指令与配置来源、诊断\n/skills · /rules · /agents　项目工作流目录\n/skill NAME TASK　显式使用技能\n/agent NAME TASK　运行项目子代理\n/mcp　MCP 服务器与工具状态；/mcp trust 启动项目 .mcp.json 中的服务器（仅本次会话）；/mcp restart [名称] 重连\n/reload　重新读取项目配置\n/theme　切换终端/浅色主题\n/hooks　查看 hooks（工具调用前后、提交消息、结束前等自动运行的命令）；/hooks trust 启用项目 .mako/settings.json 中的 hooks（仅本次会话）\n/suggest [on|off]　下一句建议：每轮结束后让模型预测你可能要输入的话，灰字显示，Tab / → 采用（每次多一次模型请求，默认关闭）\n/retry　从当前状态继续上一任务（不重发消息）；达到轮数上限暂停后，空输入按 Enter 也可继续\n\nEnter 发送 · Shift+Enter / Ctrl+J / Alt+Enter / 行尾 \\ 后按 Enter 换行 · Ctrl+U 清空\n（Shift+Enter 需终端支持 kitty 键盘协议，如 kitty、Ghostty、WezTerm、iTerm2；其他终端用 Ctrl+J 或 \\+Enter；设 MAKO_DISABLE_KITTY_KEYBOARD=1 可关闭该协议）\n↑↓ 多行编辑/单行历史 · Ctrl+Z 撤销 · Ctrl+R 重做\nPgUp/PgDn/滚轮 阅读 · Ctrl+End 返回最新\nEsc / Ctrl+C 取消运行（保留已输出内容）；空闲时 Ctrl+C 清空草稿 · Ctrl+Q 退出（运行中需按两次）\n审批：1/2/3 选择（默认允许本次），Enter 确认，Esc 拒绝\n".into()
 }
 /// Read-only commands that also work while a task is running.
 pub fn allowed_while_running(text: &str) -> bool {
@@ -48,12 +50,13 @@ pub fn allowed_while_running(text: &str) -> bool {
             | "/context"
             | "/tools"
             | "/theme"
+            | "/suggest"
             | "/search"
             | "/copy"
             | "/image"
             | "/model"
             | "/key"
-    ) || (matches!(command, "/permissions" | "/mcp") && args.trim().is_empty())
+    ) || (matches!(command, "/permissions" | "/mcp" | "/hooks") && args.trim().is_empty())
         || (command == "/team" && args.trim() == "status")
         || (command == "/goal" && matches!(args.trim(), "" | "status" | "pause"))
 }
@@ -65,12 +68,17 @@ pub async fn execute(runtime: &RuntimeHandle, prompt: &str) -> Result<String> {
         "/status" => {
             let s = runtime.snapshot();
             Ok(format!(
-                "工作区：{}\n模型：{}/{}\n状态：{:?} · {}\n写入：{}；Shell：{}；MCP：{}；联网：{}\n联网搜索：{}\n凭证来源：{}\nAPI：{}\n系统钥匙串弹窗需要 Mac 登录密码，API Key 仍在凭证设置页输入。",
+                "工作区：{}\n模型：{}/{}\n状态：{:?} · {}\n下一句建议：{}\n写入：{}；Shell：{}；MCP：{}；联网：{}\n联网搜索：{}\n凭证来源：{}\nAPI：{}\n系统钥匙串弹窗需要 Mac 登录密码，API Key 仍在凭证设置页输入。",
                 s.workspace.display(),
                 s.provider,
                 s.model,
                 s.status,
                 s.phase,
+                if s.prompt_suggestions {
+                    "开（/suggest off 关闭）"
+                } else {
+                    "关（/suggest on 开启）"
+                },
                 s.permissions.write,
                 s.permissions.shell,
                 s.permissions.mcp,
@@ -81,6 +89,21 @@ pub async fn execute(runtime: &RuntimeHandle, prompt: &str) -> Result<String> {
                 s.credential_source,
                 s.endpoint
             ))
+        }
+        "/suggest" => {
+            let enabled = match args.trim() {
+                "" => runtime.snapshot().prompt_suggestions,
+                "on" => true,
+                "off" => false,
+                _ => bail!("用法：/suggest [on|off]"),
+            };
+            runtime.set_prompt_suggestions(enabled);
+            Ok(if enabled {
+                "下一句建议：已开启（本次运行）。\n\n每轮回答结束后，Mako 会用当前模型额外发一次短请求，预测你接下来可能输入的话，灰字显示在输入框里：Tab 或 → 采用（不会直接发送），直接输入或 Esc 忽略。\n\n这次请求复用对话的提示缓存，命中时主要是缓存读取和几十个输出 token；每次的用量记在工具侧栏（F4）。计划模式、目标模式和暂停的任务不出建议。\n\n长期开启：配置文件写 prompt_suggestions = true，或设置环境变量 MAKO_PROMPT_SUGGESTIONS=1。/suggest off 关闭。"
+            } else {
+                "下一句建议：已关闭。/suggest on 开启（每轮多一次模型请求）。"
+            }
+            .into())
         }
         "/reload" => {
             runtime.reload_project()?;
@@ -188,6 +211,21 @@ pub async fn execute(runtime: &RuntimeHandle, prompt: &str) -> Result<String> {
                 _ => bail!("用法：/mcp、/mcp trust、/mcp restart [名称]"),
             }
             lines.push(mcp_text(&hub));
+            Ok(lines.join("\n\n"))
+        }
+        "/hooks" => {
+            let hooks = runtime.hooks();
+            let mut lines = Vec::new();
+            match args.trim() {
+                "" => {}
+                "trust" => {
+                    anyhow::ensure!(!hooks.untrusted().is_empty(), "没有等待信任的项目 hooks");
+                    let count = hooks.trust_project();
+                    lines.push(format!("已启用 {count} 个项目 hooks（仅本次会话有效；/new 或配置文件改动后需要重新信任）"));
+                }
+                _ => bail!("用法：/hooks、/hooks trust"),
+            }
+            lines.push(hooks_text(&hooks));
             Ok(lines.join("\n\n"))
         }
         "/compact" => {
@@ -316,6 +354,46 @@ pub(crate) fn goal_text(goal: &mako_runtime::Goal) -> String {
         mako_runtime::GoalStatus::Complete => "\n/goal 新目标 开始下一个目标；/goal clear 清除。",
         _ => "\n/goal resume [--turns N] [--tokens N] 继续；/goal clear 清除。",
     });
+    text
+}
+
+pub(crate) fn hooks_text(hooks: &mako_sdk::Hooks) -> String {
+    let entries = hooks.entries();
+    let mut text = String::from("# Hooks");
+    if entries.is_empty() {
+        text.push_str("\n\n未配置。用户配置：--config 指定的 TOML 中 [[hooks.事件]]；项目配置：.mako/settings.json 或 .mako/settings.local.json 的 \"hooks\"。格式与 Claude Code 相同，见 docs/hooks。");
+    }
+    for event in mako_sdk::HookEvent::ALL {
+        let matching: Vec<_> = entries.iter().filter(|e| e.event == event).collect();
+        if matching.is_empty() {
+            continue;
+        }
+        text.push_str(&format!("\n\n## {event}"));
+        for entry in matching {
+            let state = if entry.active {
+                ""
+            } else {
+                " · 未信任（/hooks trust 启用）"
+            };
+            text.push_str(&format!(
+                "\n- matcher={} · `{}` · {} 秒 · {}{state}",
+                entry
+                    .matcher
+                    .as_deref()
+                    .filter(|m| !m.is_empty())
+                    .unwrap_or("*"),
+                entry.command,
+                entry.timeout_secs,
+                entry.source,
+            ));
+        }
+    }
+    let warnings = hooks.warnings();
+    if !warnings.is_empty() {
+        text.push_str("\n\n诊断：\n");
+        text.push_str(&warnings.join("\n"));
+    }
+    text.push_str("\n\nhooks 以当前用户身份在工作区运行 shell 命令：退出码 2 阻止操作，其他非 0 只提示；项目 hooks 需要信任才会运行。");
     text
 }
 

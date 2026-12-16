@@ -7,6 +7,9 @@ timeout_secs = 180 # 连接无数据的最长等待秒数（空闲超时），�
 # 上下文 token 预算默认跟随当前模型的官方窗口（内置表，如 deepseek-flash 为 1M），
 # 未知模型按 128000。写上这一项会对所有厂商强制使用同一个预算（例如想省钱时调小）。
 # max_context_tokens = 128000
+# TUI 下一句建议：每轮结束后让模型预测你可能输入的话，灰字显示，Tab 采用。每次多一次模型请求，默认关闭；
+# 环境变量 MAKO_PROMPT_SUGGESTIONS=1/0 优先于这里，也可在 TUI 里用 /suggest on|off 临时切换。
+# prompt_suggestions = true
 
 [providers.deepseek]
 base_url = "https://api.deepseek.com/v1"

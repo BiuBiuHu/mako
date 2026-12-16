@@ -36,7 +36,9 @@
 |---|---|---|
 | Agent 主循环（工具循环、取消、轮数上限、子代理调度） | [agent-loop](agent-loop/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent.rs` |
 | 模型接入、SSE 流式、思考内容、重试、厂商配置 | [model-provider](model-provider/04-engineering/technical-design.md) | `crates/mako-sdk/src/provider.rs`、`provider/streaming.rs`、`config.rs` |
+| 自定义模型供应商：用户级配置、逐字段合并、Anthropic Messages 协议、鉴权头与自定义头 | [custom-providers](custom-providers/04-engineering/technical-design.md) | `crates/mako-sdk/src/config.rs`、`provider/http.rs`、`provider/anthropic.rs` |
 | 千问 Token Plan 接入：订阅制端点、独立 Key 与模型目录、DashScope 思考参数复用 | [qwen-token-plan](qwen-token-plan/04-engineering/technical-design.md) | `crates/mako-sdk/src/config.rs` |
+| 接入 magpie 本机模型网关：内置供应商、免密钥、从 `/v1/models` 取模型与上下文窗口 | [magpie](magpie/04-engineering/technical-design.md) | `crates/mako-sdk/src/magpie.rs`、`apps/mako/src/main.rs`、`apps/mako/src/ui.rs` |
 | 模型输出上限：长回复的字节上限、`max_tokens`、摘要关思考与截断重试 | [model-output-limits](model-output-limits/04-engineering/technical-design.md) | `crates/mako-sdk/src/provider.rs`、`provider/streaming.rs`、`config.rs`、`crates/mako-runtime/src/agent/compaction.rs` |
 | 断流恢复与长思考显示：连接中断自动重试、`/retry` 恢复目标、思考区高度稳定与 64k 上限 | [stream-resilience](stream-resilience/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent.rs`、`crates/mako-sdk/src/provider.rs`、`crates/mako-tui/src/conversation.rs` |
 | Runtime 控制层、事件/快照、`serve` JSONL 协议 | [runtime-control](runtime-control/04-engineering/technical-design.md) | `crates/mako-runtime/src/control.rs`、`events.rs`、`apps/mako/src/bridge.rs` |
@@ -51,6 +53,7 @@
 | 交互审批、会话授权、`/undo` | [interactive-approvals](interactive-approvals/04-engineering/technical-design.md) | `crates/mako-runtime/src/approvals.rs`、`crates/mako-sdk/src/tools/changes.rs` |
 | Code Mode `/code` | [code-mode](code-mode/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/code_mode.rs` |
 | MCP（外部工具服务器） | [mcp](mcp/04-engineering/technical-design.md) | `crates/mako-sdk/src/mcp/` |
+| Hooks：工具调用前后、提交消息、结束前等时机自动运行用户命令（兼容 Claude Code 格式） | [hooks](hooks/04-engineering/technical-design.md) | `crates/mako-sdk/src/hooks.rs`、`crates/mako-runtime/src/agent/hooks.rs` |
 | 联网搜索 `web_search` 与网页读取 `web_fetch` | [web-search](web-search/04-engineering/technical-design.md) | `crates/mako-sdk/src/web/` |
 
 ### 上下文管理
@@ -80,7 +83,9 @@
 |---|---|---|
 | TUI 架构与交互模型（事件循环、输入路由、渲染） | [tui-architecture](tui-architecture/04-engineering/technical-design.md) | `crates/mako-tui/src/lib.rs` |
 | 工具调用折叠、思考过程显示、复制 | [collapsible-tools](collapsible-tools/04-engineering/technical-design.md) | `crates/mako-tui/src/conversation.rs` |
+| 下一句建议：模型预测用户下一句，灰字显示，Tab 采用（`/suggest`） | [prompt-suggestion](prompt-suggestion/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/suggestion.rs`、`control.rs`、`crates/mako-tui/src/editor.rs` |
 | 鼠标滚轮与 F6 选择模式（滚轮始终滚动对话） | [mouse-wheel-scroll](mouse-wheel-scroll/04-engineering/technical-design.md) | `crates/mako-tui/src/lib.rs` |
+| 多行输入（Shift+Enter / Ctrl+J / Alt+Enter / 行尾 `\` 换行，kitty 键盘协议） | [multiline-input](multiline-input/04-engineering/technical-design.md) | `crates/mako-tui/src/keyboard.rs`、`editor.rs`、`lib.rs` |
 | API Key 凭证管理与模型切换 | [credentials-model-switching](credentials-model-switching/04-engineering/technical-design.md) | `apps/mako/src/secrets.rs`、`ui.rs`、`preferences.rs` |
 | 发布、安装与自更新 | [cli-distribution](cli-distribution/04-engineering/technical-design.md) | `apps/mako/src/update.rs`、`install.sh`、`scripts/package_release.py` |
 
@@ -89,6 +94,7 @@
 | 功能 | 技术方案 | 主要代码 |
 |---|---|---|
 | 真实模型冒烟测试 | [real-model-smoke](real-model-smoke/04-engineering/technical-design.md) | `scripts/smoke_real_model.py` |
+| Terminal-Bench 2.0 评测（Harbor 适配器、静态二进制、云端代理）| [terminal-bench](terminal-bench/04-engineering/technical-design.md) | `scripts/terminal-bench/` |
 
 ## 问题复盘文章
 
@@ -101,6 +107,8 @@
 | [03 滚轮为什么会“滑出历史记录”](articles/03-mouse-wheel-scroll.md) | F6 选择模式、DECSET 1007 |
 | [04 给编码 Agent 加联网：难的不是发 HTTP 请求](articles/04-web-search.md) | `web_search` / `web_fetch` |
 | [05 “模型响应超过 16 MiB”](articles/05-model-output-limits.md) | 字节上限、摘要被思考截断 |
+| [06 跑 Terminal-Bench 才发现：Mako 根本跑不了超过两分钟的任务](articles/06-terminal-bench-long-commands.md) | 进程组 `Drop` 杀掉后台任务、命令超时上限、工作区内绝对路径 |
+| [07 Terminal-Bench 全量评测报告：68 道有效题通过 54 道，失败都去哪了](articles/07-terminal-bench-full-run.md) | 基准测试失败归因、评测环境与被测对象的区分 |
 
 ## 待修问题
 
@@ -113,7 +121,9 @@
 | [architecture.md](architecture.md) | 多包架构、依赖边界、MyGo GUI 接入方向 |
 | [runtime-protocol.md](runtime-protocol.md) | `mako serve` JSONL 协议使用手册 |
 | [project-customization.md](project-customization.md) | 项目定制使用手册 |
+| [custom-providers.md](custom-providers.md) | 自定义模型供应商使用手册 |
 | [mcp.md](mcp.md) | MCP 服务器配置手册 |
+| [hooks.md](hooks.md) | Hooks 配置手册 |
 | [web-search.md](web-search.md) | 联网搜索与网页读取使用手册 |
 | [installation.md](installation.md) | 安装说明 |
 | [macos-signing.md](macos-signing.md) | macOS 签名与公证操作 |

@@ -6,7 +6,7 @@ Mako 可以连接 [MCP](https://modelcontextprotocol.io) 服务器，把服务�
 
 ### 用户配置（自动启动）
 
-写在 `--config` 指定的 TOML 里（`mako init` 可生成模板）：
+写在用户配置 `~/.mako/config.toml`（`mako init --user` 生成）或 `--config` 指定的 TOML 里：
 
 ```toml
 # 本地服务器：Mako 启动这条命令，通过 stdin/stdout 通信
