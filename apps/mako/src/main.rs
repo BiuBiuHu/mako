@@ -176,7 +176,7 @@ fn build_agent(
     supplied_key: Option<String>,
 ) -> Result<Agent> {
     let (name, provider_config) = select_provider(config, options)?;
-    let key = match supplied_key {
+    let key = match supplied_key.or_else(|| mako_sdk::magpie::gateway_key(&provider_config)) {
         Some(key) => key,
         None => secrets::resolve_key(
             &secrets::NativeStore,
@@ -230,6 +230,38 @@ fn build_agent(
         agent.set_session(path, options.resume)?;
     }
     Ok(agent)
+}
+
+/// Fill a magpie gateway provider from the gateway's catalog (model list,
+/// context window, vision) before the agent is built. See docs/magpie.
+async fn prepare_magpie(config: &mut Config, options: &RunOptions) -> Result<()> {
+    use mako_sdk::magpie;
+    let name = options
+        .provider
+        .clone()
+        .unwrap_or_else(|| config.default_provider.clone());
+    let Some(mut base) = config
+        .providers
+        .get(&name)
+        .filter(|p| magpie::is_gateway(p))
+        .cloned()
+    else {
+        return Ok(());
+    };
+    if let Some(url) = &options.base_url {
+        base.base_url = url.clone();
+    }
+    match magpie::refresh(&base, options.model.as_deref()).await {
+        Ok(provider) => {
+            config.providers.insert(name, provider);
+        }
+        // Without the catalog there is no model to ask for.
+        Err(error) if base.model == magpie::PLACEHOLDER_MODEL && options.model.is_none() => {
+            return Err(error);
+        }
+        Err(error) => eprintln!("[magpie] 读取模型目录失败，按配置继续：{error:#}"),
+    }
+    Ok(())
 }
 
 /// Non-interactive hosts print what the TUI shows as notices.
@@ -337,7 +369,8 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             goal_tokens,
             mut prompt,
         } => {
-            let config = Config::load(cli.config.as_deref())?;
+            let mut config = Config::load(cli.config.as_deref())?;
+            prepare_magpie(&mut config, &options).await?;
             let agent = build_agent(&config, &options, None)?;
             if prompt == "-" {
                 prompt.clear();
@@ -370,7 +403,8 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             print_result(result?, options.json)?;
         }
         Commands::Chat { options } => {
-            let config = Config::load(cli.config.as_deref())?;
+            let mut config = Config::load(cli.config.as_deref())?;
+            prepare_magpie(&mut config, &options).await?;
             let agent = build_agent(&config, &options, None)?;
             let runtime = RuntimeHandle::new(agent);
             mcp_hints(&runtime, options.allow_mcp);
@@ -472,7 +506,8 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             ask_permissions,
         } => {
             ensure!(!options.json, "serve 已使用 JSONL 协议，不需要 --json");
-            let config = Config::load(cli.config.as_deref())?;
+            let mut config = Config::load(cli.config.as_deref())?;
+            prepare_magpie(&mut config, &options).await?;
             let agent = build_agent(&config, &options, None)?;
             let runtime = if ask_permissions {
                 RuntimeHandle::new_interactive(agent)

@@ -167,7 +167,11 @@ impl Default for Config {
             ("glm", "https://open.bigmodel.cn/api/paas/v4", "glm-5.4", "ZAI_API_KEY"),
             ("kimi", "https://api.moonshot.cn/v1", "kimi-k3.1-pro", "MOONSHOT_API_KEY"),
             ("minimax", "https://api.minimaxi.com/v1", "MiniMax-M4", "MINIMAX_API_KEY"),
-        ].into_iter().map(|(name, url, model, key)| {
+        ].into_iter().map(|(name, url, model, key)| (name, url.to_owned(), model, key))
+        // magpie's local gateway: its port comes from magpie's own settings and
+        // its models from the gateway's catalog at start-up (see docs/magpie).
+        .chain([(crate::magpie::PROVIDER, crate::magpie::local_base_url(), crate::magpie::PLACEHOLDER_MODEL, crate::magpie::KEY_ENV)])
+        .map(|(name, url, model, key)| {
             let extra_body = match name {
                 "qwen" | "qwen-token-plan" => json!({"enable_thinking": true, "preserve_thinking": true, "thinking_display": "summarized", "thinking_budget": 8192, "max_completion_tokens": 32768}).as_object().unwrap().clone(),
                 // DeepSeek's default output limit with thinking on is 64K tokens,
@@ -176,7 +180,7 @@ impl Default for Config {
                 "deepseek" => json!({"max_tokens": DEEPSEEK_MAX_TOKENS}).as_object().unwrap().clone(),
                 _ => Map::new(),
             };
-            (name.into(), ProviderConfig { streaming:true,base_url: url.into(), model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body, vision_models: None, context_window: None })
+            (name.into(), ProviderConfig { streaming:true,base_url: url, model: model.into(), models: Vec::new(), api_key_env: key.into(), extra_body, vision_models: None, context_window: None })
         }).collect();
         Self {
             default_provider: "qwen".into(),
@@ -587,8 +591,13 @@ mod context_budget_tests {
         assert_eq!(deepseek.context_window(), Some(64_000));
         deepseek.context_window = Some(100);
         assert!(deepseek.validate().is_err());
-        // Every catalog default has a known window.
-        for provider in config.providers.values() {
+        // Every catalog default has a known window (magpie's comes from the
+        // gateway's catalog at start-up).
+        for provider in config
+            .providers
+            .values()
+            .filter(|p| !crate::magpie::is_gateway(p))
+        {
             assert!(provider.context_window().is_some(), "{}", provider.model);
         }
     }
