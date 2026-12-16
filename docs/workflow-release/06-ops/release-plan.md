@@ -11,3 +11,5 @@
 独立 clone、日志与产物位于 work/release-0.11.0，没有新增 Git worktree。保留原有 jackal/ 和三个未跟踪 HTML，并核对摘要；公开包验证后同步本机 mako 与 ./mako。
 
 候选 ff49ff41a17d9ee46e567367eb6d678b5749330e，官网 3025e7b5471a2964361b16bf4ff79bfd07b6d9e2。
+
+公开发布、官网上线、下载升级回退及观察完成，见 artifact-evidence.json 和 observation.json。
