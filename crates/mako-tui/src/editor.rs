@@ -57,6 +57,25 @@ impl Editor {
         self.area.insert_str(clean);
         self.error = None;
     }
+    /// True when the character just before the cursor is `\`: Enter then
+    /// continues the line instead of sending (shell-style continuation that
+    /// works in every terminal, see docs/multiline-input).
+    pub fn backslash_before_cursor(&self) -> bool {
+        let (row, col) = self.area.cursor();
+        col > 0
+            && self.area.lines()[row]
+                .chars()
+                .nth(col - 1)
+                .is_some_and(|c| c == '\\')
+    }
+    /// Replace the `\` before the cursor with a line break.
+    pub fn continue_line(&mut self) {
+        if self.backslash_before_cursor() {
+            self.area.delete_char();
+            self.area.insert_newline();
+            self.error = None;
+        }
+    }
     pub fn clear(&mut self) {
         self.area = Self::default().area;
         self.index = None;
@@ -114,9 +133,10 @@ impl Editor {
     pub fn draw(&mut self, frame: &mut Frame, area: Rect, running: bool) {
         let title = self.error.clone().unwrap_or_else(|| {
             if running {
-                " 插话 · Enter 发送（下一步送达）· Ctrl+C 取消当前任务 ".into()
+                " 插话 · Enter 发送（下一步送达）· Shift+Enter / Ctrl+J 换行 · Ctrl+C 取消当前任务 "
+                    .into()
             } else {
-                " 任务 · Enter 发送 · Ctrl+J 换行 · Ctrl+U 清空 ".into()
+                " 任务 · Enter 发送 · Shift+Enter / Ctrl+J / \\+Enter 换行 · Ctrl+U 清空 ".into()
             }
         });
         let mut block = Block::bordered().title(title);
@@ -161,6 +181,29 @@ mod tests {
         assert_eq!(editor.text(), "previous");
         editor.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         assert!(editor.is_empty());
+    }
+
+    #[test]
+    fn backslash_enter_continues_line_only_right_after_backslash() {
+        let mut editor = Editor::default();
+        editor.insert("first \\");
+        assert!(editor.backslash_before_cursor());
+        editor.continue_line();
+        editor.insert("second");
+        assert_eq!(editor.text(), "first \nsecond");
+        assert!(!editor.backslash_before_cursor());
+        // A backslash elsewhere on the line does not count.
+        editor.clear();
+        editor.insert("C:\\dir");
+        assert!(!editor.backslash_before_cursor());
+        // Cursor moved back to just after the backslash: continuation splits there.
+        for _ in 0..3 {
+            editor.key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        }
+        assert!(editor.backslash_before_cursor());
+        editor.continue_line();
+        assert_eq!(editor.text(), "C:\ndir");
+        assert!(!Editor::default().backslash_before_cursor());
     }
 
     #[test]
