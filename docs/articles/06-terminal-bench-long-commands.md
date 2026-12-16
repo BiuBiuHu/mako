@@ -23,8 +23,8 @@
 | caffe-cifar-10 | 中 | ❌ | **超时：编译和训练每次都在 120 秒时被杀** |
 | mteb-leaderboard | 中 | ❌ | 模型判断错了（答案选错），不是 Mako 的问题 |
 | qemu-startup | 中 | ❌（无效） | Mako 已经完成任务，但测试脚本 `apt-get install curl` 时，Debian bullseye-security 的软件包已经下架（404），题目本身失效了 |
-| mcmc-sampling-stan | 难 | 见第 6 节 | |
-| train-fasttext | 难 | 见第 6 节 | |
+| mcmc-sampling-stan | 难 | ✅ | |
+| train-fasttext | 难 | ❌ | 模型的问题：训练时自己做了文本预处理（小写化、拆标点），本地测试达到 0.636；但评测用原始文本，准确率只有 0.216 |
 
 本文讲的是 caffe-cifar-10 暴露出来的问题，以及顺带发现的另一个小问题。
 
@@ -165,7 +165,35 @@ read_file  {"path": "/app/caffe/Makefile.config.example"}
 
 ## 6. 复跑结果
 
-（复跑完成后补充）
+用修复后的二进制，在同一批题上复跑一遍（qemu-startup 题目已失效，不跑）。模型、配置、并发都不变：
+
+| 题目 | 修复前 | 修复后 | 备注 |
+|---|---|---|---|
+| circuit-fibsqrt | ✅ | ✅ | |
+| compile-compcert | ✅ | ✅ | |
+| distribution-search | ✅ | ✅ | |
+| llm-inference-batching-scheduler | ✅ | ✅ | |
+| mcmc-sampling-stan | ✅ | ✅ | |
+| rstan-to-pystan | ✅ | ✅ | |
+| mteb-leaderboard | ❌ | ✅ | 模型这次选对了答案，跟修复无关（模型输出本身有随机性） |
+| caffe-cifar-10 | ❌ | ❌ | **行为变了**，详见下文 |
+| train-fasttext | ❌ | ❌ | 这次是超时：后台训练一切正常，但模型一直在调参和量化实验，60 分钟里始终没先存一个达标的 `model.bin` |
+| **合计（9 道有效题）** | **6** | **7** | |
+
+只跑一轮、只有 9 道题，分数的差别里混着模型的随机性：mteb 那一分就跟修复无关。所以更能说明问题的是**行为上的统计**（从每道题的 `session.json` 统计）：
+
+| 指标（9 道题合计） | 修复前 | 修复后 |
+|---|---|---|
+| 文件工具因为绝对路径被拒的题数 | 7 | **1**（这次是往工作区外的 `/tmp` 写文件，按设计拒绝） |
+| 命令超时（`timed_out: true`）次数 | 5 | **1**（模型自己把 `sleep 180` 塞进了一条 400 秒的命令） |
+| 用 `nohup ... &` 放到后台的调用次数 | 16 | **27**（而且后台任务这次真的跑完了） |
+
+caffe-cifar-10 仍然失败，但失败的方式完全变了：
+
+- 修复前：装依赖、编译、训练全都被 120 秒打断，Caffe 一直没编出来。
+- 修复后：模型一开始就用 `nohup apt-get install ... > apt_install.log &` 在后台装依赖，同时去 clone 代码、修 OpenCV 4 的兼容性问题；然后 `nohup make -j4 > caffe_build.log &`，每隔 1 到 3 分钟用 `sleep 120; tail caffe_build.log` 查看进度，**大约 6 分钟就编译完成**，数据集也准备好了，训练也跑起来了。最后差在两件事上：一是模型同时启动了 `make runtest`（跑 Caffe 全部单元测试），跟训练抢 CPU；二是评测机只有 4 核，同时还在跑另一道题。结果 20 分钟用完时，训练还没到 500 步。这是模型的决策问题加上评测机算力不够，Mako 的工具链已经不再是瓶颈。
+
+另外，mteb-leaderboard 这次消耗了 850 万输入 token（缓存命中 93%），是其他题的好几倍：模型反复抓取网页存档，网页内容整页塞进了上下文。这是下一个值得看的问题（web 内容的上下文成本），留到后续评测。
 
 ## 7. 经验
 
