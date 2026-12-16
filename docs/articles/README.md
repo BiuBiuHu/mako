@@ -14,6 +14,6 @@
 | 03 | [滚轮为什么会“滑出历史记录”](03-mouse-wheel-scroll.md) | F6 选择模式下滚轮变成 ↑/↓；DECSET 1007 | [#37](https://github.com/BiuBiuHu/mako/pull/37) |
 | 04 | [给编码 Agent 加联网：难的不是发 HTTP 请求](04-web-search.md) | `web_search` / `web_fetch` 的权限、SSRF、上下文成本 | [#38](https://github.com/BiuBiuHu/mako/pull/38) |
 | 05 | [“模型响应超过 16 MiB”](05-model-output-limits.md) | 字节上限量错了对象；压缩摘要被思考耗尽输出上限 | [#39](https://github.com/BiuBiuHu/mako/pull/39) |
-| 06 | [跑 Terminal-Bench 才发现：Mako 根本跑不了超过两分钟的任务](06-terminal-bench-long-commands.md) | `run_command` 正常返回也杀整个进程组；超时上限 120 秒；绝对路径被拒 | 本 PR |
+| 06 | [跑 Terminal-Bench 才发现：Mako 根本跑不了超过两分钟的任务](06-terminal-bench-long-commands.md) | `run_command` 正常返回也杀整个进程组；超时上限 120 秒；绝对路径被拒 | [#52](https://github.com/BiuBiuHu/mako/pull/52) |
 
 > 01–05 写于 2026-12-14。相关修复和功能收录于 Mako v0.9.0。06 写于 2026-12-16，来自第一次 Terminal-Bench 2.0 评测。

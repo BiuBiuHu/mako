@@ -1,6 +1,6 @@
 # 跑 Terminal-Bench 才发现：Mako 根本跑不了超过两分钟的任务
 
-> 对应修复：PR（见文末）（2026-12-16）
+> 对应修复：[PR #52](https://github.com/BiuBiuHu/mako/pull/52)（2026-12-16）
 > 评测脚本：[PR #50](https://github.com/BiuBiuHu/mako/pull/50)，[terminal-bench 技术方案](../terminal-bench/04-engineering/technical-design.md)
 > 技术方案：[workspace-tools](../workspace-tools/04-engineering/technical-design.md) §4、§6
 > 关键词：Terminal-Bench、Harbor、进程组、`SIGKILL`、RAII、`std::mem::forget`、`nohup`、绝对路径
