@@ -17,3 +17,5 @@ node tools/screens.cjs /path/to/mako/work
 ```
 
 五篇 v0.9.0 复盘由 node tools/build-recaps.cjs /path/to/mako <frozen-commit> 生成。保留原有 v0.8.0 文章，完整渲染 docs/articles 正文。
+
+两篇评测复盘由 node tools/build-evaluations.cjs /path/to/mako <frozen-commit> 生成，保留完整原文和历史评测口径，不重建原有 30 篇文章。
