@@ -95,7 +95,7 @@ api_key_env = "MAKO_STEERING_FIXTURE_KEY"
         assert "STEER_MARKER" not in terminal.text, "steer stayed in the editor"
         assert len(REQUESTS) == 1, "steering must not start a new request on its own"
         RELEASE.set()
-        terminal.wait(lambda: "COMPLETE_WITH_STEER" in terminal.text)
+        terminal.wait(lambda: "COMPLETE_WITH_STEER" in terminal.text and "┌ 任务" in terminal.text)
         assert "正在生成回复或文件内容" not in terminal.text
         assert "Ctrl+C 取消" not in terminal.text
         assert "你（插话）" in terminal.text and "STEER_MARKER" in terminal.text
