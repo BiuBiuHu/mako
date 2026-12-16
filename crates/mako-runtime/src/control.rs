@@ -18,6 +18,7 @@ struct State {
 struct Inner {
     approvals: Option<Approvals>,
     mcp: Option<Arc<mako_sdk::McpHub>>,
+    hooks: Arc<mako_sdk::Hooks>,
     web_search: Option<mako_sdk::web::SearchStatus>,
     steering: crate::agent::Steering,
     goal_pause: Arc<std::sync::atomic::AtomicBool>,
@@ -156,6 +157,7 @@ impl RuntimeHandle {
             inner: Arc::new(Inner {
                 approvals,
                 mcp: agent.mcp(),
+                hooks: agent.hooks(),
                 web_search: agent.web_search_status(),
                 steering: agent.steering_queue(),
                 goal_pause: agent.goal_pause_flag(),
@@ -288,7 +290,7 @@ impl RuntimeHandle {
         self.inner.emit(
             &mut state,
             RuntimeEvent::Notice {
-                message: "项目 skills / rules / agents / 指令文件已重新加载".into(),
+                message: "项目 skills / rules / agents / 指令文件 / hooks 已重新加载".into(),
             },
         );
         Ok(())
@@ -782,6 +784,10 @@ impl RuntimeHandle {
     /// MCP server connections, when the tool executor has any.
     pub fn mcp(&self) -> Option<Arc<mako_sdk::McpHub>> {
         self.inner.mcp.clone()
+    }
+    /// Lifecycle hooks, for `/hooks` and trust; see docs/hooks.
+    pub fn hooks(&self) -> Arc<mako_sdk::Hooks> {
+        self.inner.hooks.clone()
     }
 
     /// Which search API web_search uses, when the executor includes web tools.

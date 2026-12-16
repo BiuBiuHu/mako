@@ -1,4 +1,5 @@
-//! Workspace-local agent customization. Files are data, never executable hooks.
+//! Workspace-local agent customization. These files are data, never executed;
+//! executable hooks live in `hooks.rs` and need explicit trust.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;

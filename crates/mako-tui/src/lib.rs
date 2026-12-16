@@ -485,6 +485,11 @@ impl View {
                         format!("连接中断，自动重试 {attempt}/{max_attempts}"),
                     );
                 }
+                ProgressEvent::HookNotice { event, message } => {
+                    self.invalidate();
+                    push(&mut self.messages, format!("Hook · {event}：{message}"));
+                    push(&mut self.tools, format!("hook {event}"));
+                }
                 ProgressEvent::SubagentStarted { name } => {
                     self.invalidate();
                     push(

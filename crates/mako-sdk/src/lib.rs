@@ -1,5 +1,6 @@
 //! UI-independent model protocols, provider configuration and extensible tools.
 pub mod config;
+pub mod hooks;
 pub mod image;
 pub mod magpie;
 pub mod mcp;
@@ -16,6 +17,7 @@ pub use provider::{
 };
 pub use tools::{PermissionKind, Permissions, ToolExecutor, WorkspaceTools};
 
+pub use hooks::{HookEvent, HookOutcome, Hooks};
 pub use mcp::{McpHub, McpTools};
 pub use project::{ProjectContext, ProjectItem};
 pub use web::{WebConfig, WebTools};
