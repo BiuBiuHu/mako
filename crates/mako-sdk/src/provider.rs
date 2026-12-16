@@ -1,5 +1,8 @@
+mod anthropic;
 mod cache;
+mod http;
 mod streaming;
+pub use anthropic::AnthropicMessages;
 pub use cache::PromptCache;
 use std::time::Duration;
 
@@ -238,6 +241,11 @@ pub fn wire_messages(messages: &[Message], vision: bool) -> Vec<Value> {
         .iter()
         .map(|message| {
             let mut value = serde_json::to_value(message).unwrap_or(Value::Null);
+            // Anthropic thinking blocks (with signatures) only mean something
+            // to an Anthropic endpoint; OpenAI-compatible APIs never get them.
+            if let Some(object) = value.as_object_mut() {
+                object.remove(anthropic::THINKING_KEY);
+            }
             if message.images.is_empty() {
                 return value;
             }
@@ -278,64 +286,34 @@ pub fn wire_messages(messages: &[Message], vision: bool) -> Vec<Value> {
 
 pub struct OpenAiCompatible {
     config: ProviderConfig,
+    http: http::Http,
+}
+
+/// Build the provider for `config.protocol`. Hosts call this instead of a
+/// concrete constructor so custom providers can pick their wire protocol.
+pub fn build(
+    config: ProviderConfig,
     api_key: String,
-    client: reqwest::Client,
+    timeout_secs: u64,
+) -> Result<Box<dyn ModelProvider>> {
+    Ok(match config.protocol {
+        crate::config::Protocol::Openai => {
+            Box::new(OpenAiCompatible::new(config, api_key, timeout_secs)?)
+        }
+        crate::config::Protocol::Anthropic => {
+            Box::new(AnthropicMessages::new(config, api_key, timeout_secs)?)
+        }
+    })
 }
 
 impl OpenAiCompatible {
     pub fn new(config: ProviderConfig, api_key: String, timeout_secs: u64) -> Result<Self> {
-        config.validate()?;
         ensure!(
-            !api_key.trim().is_empty(),
-            "API Key 为空，请设置 {}",
-            config.api_key_env
+            config.protocol == crate::config::Protocol::Openai,
+            "OpenAiCompatible 只支持 protocol = \"openai\""
         );
-        let client = reqwest::Client::builder()
-            // An idle limit, not a total one: a long streamed answer (thinking plus a
-            // large file write) may take many minutes but keeps sending data. Each
-            // successful read resets the timer; only a silent connection times out.
-            .read_timeout(Duration::from_secs(timeout_secs))
-            .connect_timeout(Duration::from_secs(15))
-            // Long reasoning streams can keep one connection open for minutes.
-            // TCP keepalive stops NAT/proxies from dropping it as idle, and a
-            // short pool idle time avoids reusing a connection the other side
-            // already closed (both surface as "connection abort" mid-body).
-            .tcp_keepalive(Duration::from_secs(30))
-            .pool_idle_timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self {
-            config,
-            api_key,
-            client,
-        })
-    }
-
-    /// A failed `send()`. Connection-level failures (refused, reset, timed
-    /// out, TLS) are [`StreamInterrupted`] so the agent can retry; an invalid
-    /// request is not.
-    pub(crate) fn send_error(&self, error: reqwest::Error, prefix: &str) -> anyhow::Error {
-        let builder = error.is_builder();
-        let message = format!(
-            "{prefix}{}",
-            self.redact(&error_chain(&error.without_url()))
-        );
-        if builder {
-            anyhow::anyhow!(message)
-        } else {
-            StreamInterrupted { message }.into()
-        }
-    }
-
-    /// The response body broke off after the request was accepted.
-    pub(crate) fn body_error(&self, error: reqwest::Error, prefix: &str) -> anyhow::Error {
-        StreamInterrupted {
-            message: format!(
-                "{prefix}{}",
-                self.redact(&error_chain(&error.without_url()))
-            ),
-        }
-        .into()
+        let http = http::Http::new(&config, api_key, timeout_secs, &[])?;
+        Ok(Self { config, http })
     }
 
     pub fn request_body(&self, messages: &[Message], tools: &[Value]) -> Value {
@@ -370,10 +348,6 @@ impl OpenAiCompatible {
             self.config.set_max_output_tokens(object, tokens);
         }
         body
-    }
-
-    fn redact(&self, value: &str) -> String {
-        value.replace(&self.api_key, "[REDACTED]")
     }
 }
 
@@ -421,59 +395,14 @@ impl ModelProvider for OpenAiCompatible {
         tools: &[Value],
         options: &RequestOptions,
     ) -> Result<Completion> {
-        let endpoint = format!(
-            "{}/chat/completions",
-            self.config.base_url.trim_end_matches('/')
-        );
         let body = self.request_body_with(messages, tools, options);
-        for attempt in 0..3u32 {
-            let response = self
-                .client
-                .post(&endpoint)
-                .bearer_auth(&self.api_key)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| self.send_error(e, "模型连接失败: "))?;
-            let status = response.status();
-            if (status.as_u16() == 429 || status.is_server_error()) && attempt < 2 {
-                let retry_secs = response
-                    .headers()
-                    .get("retry-after")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|s| s.parse::<u64>().ok());
-                tokio::time::sleep(Duration::from_secs(
-                    retry_secs.unwrap_or(1 << attempt).min(30),
-                ))
-                .await;
-                continue;
-            }
-            // Bound response memory even when the server does not send Content-Length.
-            let mut response = response;
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .map_err(|e| self.body_error(e, "读取模型响应失败: "))?
-            {
-                ensure!(
-                    bytes.len() + chunk.len() <= MAX_RESPONSE_BYTES,
-                    response_too_large()
-                );
-                bytes.extend_from_slice(&chunk);
-            }
-            if !status.is_success() {
-                let detail = self.redact(&String::from_utf8_lossy(&bytes));
-                bail!(
-                    "模型 API HTTP {}: {}",
-                    status.as_u16(),
-                    crate::tools::truncate(&detail, 2000)
-                );
-            }
-            let value: Value = serde_json::from_slice(&bytes).context("模型未返回有效 JSON")?;
-            return parse_completion(value);
+        let mut sent = self.http.post(&self.config.endpoint(), &body).await?;
+        let bytes = self.http.read_body(&mut sent.response).await?;
+        if !sent.status.is_success() {
+            return Err(self.http.status_error(sent.status, &bytes));
         }
-        unreachable!()
+        let value: Value = serde_json::from_slice(&bytes).context("模型未返回有效 JSON")?;
+        parse_completion(value)
     }
 }
 

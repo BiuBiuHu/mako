@@ -8,7 +8,6 @@ use mako_runtime::{
 };
 use mako_sdk::{
     config::{Config, ProviderConfig},
-    provider::OpenAiCompatible,
     tools::{Permissions, WorkspaceTools},
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
@@ -23,7 +22,7 @@ mod update;
 #[derive(Parser)]
 #[command(version, about = "Rust coding agent，默认使用 Qwen4-Max")]
 struct Cli {
-    /// 配置路径；不指定时使用内置配置，不自动加载工作区配置
+    /// 配置路径；不指定时读取 ~/.mako/config.toml（可用 MAKO_HOME 改目录），没有则用内置配置；从不自动加载工作区配置
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -36,10 +35,14 @@ enum Commands {
     Update(update::Options),
     /// 生成 TOML 配置模板（不会覆盖已有文件）
     Init {
-        #[arg(long, default_value = "mako.toml")]
-        path: PathBuf,
+        /// 模板路径；默认 mako.toml
+        #[arg(long, conflicts_with = "user")]
+        path: Option<PathBuf>,
+        /// 生成用户配置 ~/.mako/config.toml，之后每次启动自动加载
+        #[arg(long)]
+        user: bool,
     },
-    /// 列出 provider、模型及所需环境变量（不会显示密钥）
+    /// 列出 provider、协议、模型及所需环境变量（不会显示密钥）
     Providers,
     /// 执行一次编码任务；prompt 使用 - 时从 stdin 读取
     Run {
@@ -154,6 +157,11 @@ impl RunOptions {
     }
 }
 
+/// `mako init` template. Everything is commented out: an empty file means
+/// "built-in defaults", and only what the user uncomments overrides them, so
+/// later releases can still update the built-in catalog.
+const CONFIG_TEMPLATE: &str = include_str!("config_template.toml");
+
 fn select_provider(config: &Config, options: &RunOptions) -> Result<(String, ProviderConfig)> {
     let name = options
         .provider
@@ -192,7 +200,7 @@ fn build_agent(
         })?,
     };
     let model = provider_config.model.clone();
-    let provider = OpenAiCompatible::new(provider_config, key, config.timeout_secs)?;
+    let provider = mako_sdk::provider::build(provider_config, key, config.timeout_secs)?;
     let workspace = WorkspaceTools::new(
         &options.workspace,
         Permissions {
@@ -213,7 +221,7 @@ fn build_agent(
     let steps = options.max_steps.unwrap_or(config.max_steps);
     ensure!((1..=1000).contains(&steps), "max_steps 应为 1..=1000");
     let mut agent = Agent::new(
-        Box::new(provider),
+        provider,
         tools,
         &name,
         &model,
@@ -307,25 +315,45 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
     };
     match command {
         Commands::Update(options) => update::run(options).await?,
-        Commands::Init { path } => {
-            let text = format!(
-                "# API Key 使用环境变量或 TUI 保存的系统凭证；配置文件不保存 Key。base_url/model 请按实际服务修改。\n{}",
-                toml::to_string_pretty(&Config::default())?
-            );
+        Commands::Init { path, user } => {
+            let path = if user {
+                let path = mako_sdk::config::user_config_path()
+                    .context("找不到用户主目录，请设置 MAKO_HOME 或使用 --path")?;
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)
+                        .with_context(|| format!("无法创建目录 {}", dir.display()))?;
+                }
+                path
+            } else {
+                path.unwrap_or_else(|| PathBuf::from("mako.toml"))
+            };
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&path)
                 .context("无法创建配置（可能已存在）")?;
-            file.write_all(text.as_bytes())?;
+            file.write_all(CONFIG_TEMPLATE.as_bytes())?;
             println!("配置已生成：{}", path.display());
         }
         Commands::Providers => {
-            let config = Config::load(cli.config.as_deref())?;
+            let (config, source) = Config::resolve(cli.config.as_deref())?;
+            match &source {
+                Some(path) => println!("配置：{}（已合并内置厂商）", path.display()),
+                None => println!("配置：内置（可用 mako init --user 生成用户配置）"),
+            }
+            let defaults = Config::default();
             for (name, p) in &config.providers {
+                let kind = if defaults.providers.contains_key(name) {
+                    ""
+                } else {
+                    "  自定义"
+                };
                 println!(
-                    "{name:16} {:20} {}  [{}]",
-                    p.model, p.base_url, p.api_key_env
+                    "{name:16} {:9} {:20} {}  [{}]{kind}",
+                    p.protocol.as_str(),
+                    p.model,
+                    p.base_url,
+                    p.api_key_env
                 );
             }
         }
@@ -337,7 +365,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             goal_tokens,
             mut prompt,
         } => {
-            let config = Config::load(cli.config.as_deref())?;
+            let config = Config::resolve(cli.config.as_deref())?.0;
             let agent = build_agent(&config, &options, None)?;
             if prompt == "-" {
                 prompt.clear();
@@ -370,7 +398,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             print_result(result?, options.json)?;
         }
         Commands::Chat { options } => {
-            let config = Config::load(cli.config.as_deref())?;
+            let config = Config::resolve(cli.config.as_deref())?.0;
             let agent = build_agent(&config, &options, None)?;
             let runtime = RuntimeHandle::new(agent);
             mcp_hints(&runtime, options.allow_mcp);
@@ -464,7 +492,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             select_model,
         } => {
             ensure!(!options.json, "TUI 不使用 --json，请使用 serve");
-            let config = Config::load(cli.config.as_deref())?;
+            let config = Config::resolve(cli.config.as_deref())?.0;
             ui::launch(config, options, configure_key, select_model, shutdown).await?;
         }
         Commands::Serve {
@@ -472,7 +500,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             ask_permissions,
         } => {
             ensure!(!options.json, "serve 已使用 JSONL 协议，不需要 --json");
-            let config = Config::load(cli.config.as_deref())?;
+            let config = Config::resolve(cli.config.as_deref())?.0;
             let agent = build_agent(&config, &options, None)?;
             let runtime = if ask_permissions {
                 RuntimeHandle::new_interactive(agent)

@@ -15,6 +15,10 @@ mako
 
 首次启动时，按提示配置模型和 API Key。进入后可用 `/help` 查看命令，或用 `/model` 切换模型。
 
+## 自定义模型供应商
+
+除了内置的千问、DeepSeek、GLM、Kimi、MiniMax，还可以接入任意 OpenAI 兼容或 Anthropic 兼容的服务。运行 `mako init --user` 生成 `~/.mako/config.toml`，按示例加一个 `[providers.名字]`（`base_url`、`protocol`、`api_key_env`、`model`），之后每次启动自动加载，F2 里就能选。`mako providers` 查看结果。详见[使用手册](docs/custom-providers.md)。
+
 ## 工作区会话
 
 - `/new` 开始空白会话。`/resume` 列出当前项目最近 50 个其他非空会话，按 ↑↓ 选择、Enter 恢复、Esc 取消。不同模型先按 F2 切换。自定义目录中的会话仍用 `mako tui --session 路径 --resume` 恢复。
@@ -46,6 +50,7 @@ mako
 
 - [技术文档索引与学习路线](docs/README.md)：每个功能的详细技术方案
 - [项目指令、Skills、Rules 和 Subagents](docs/project-customization.md)
+- [自定义模型供应商](docs/custom-providers.md)
 - [MCP 服务器](docs/mcp.md)
 - [联网搜索与网页读取](docs/web-search.md)
 - [架构与 Runtime 协议](docs/runtime-protocol.md)

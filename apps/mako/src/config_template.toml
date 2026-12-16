@@ -1,0 +1,41 @@
+# Mako 配置文件
+#
+# 加载顺序：--config 指定的文件 > ~/.mako/config.toml（MAKO_HOME 可改目录）> 内置配置。
+# 文件只写你要改的部分，其余沿用内置值；内置厂商（qwen、qwen-token-plan、deepseek、
+# glm、kimi、minimax）始终可用。工作区里的文件从不自动加载。
+# API Key 不写在这里：用 api_key_env 指定环境变量，或在 TUI 里输入后存进系统凭证库。
+# `mako providers` 查看合并后的结果。
+
+# default_provider = "qwen"
+# max_steps = 100
+# timeout_secs = 180
+
+# ---- 改内置厂商：只写要改的字段 ----
+# [providers.qwen]
+# model = "qwen3.8-max"
+
+# ---- 自定义 OpenAI 兼容厂商（POST {base_url}/chat/completions）----
+# [providers.my-gateway]
+# base_url = "https://gateway.example.com/v1"
+# model = "my-model"
+# models = ["my-model", "my-model-mini"]   # F2 模型选择器里列出的模型
+# api_key_env = "MY_GATEWAY_API_KEY"
+# context_window = 128000                   # 模型上下文窗口（token），不写则按 128000
+# vision_models = ["my-model"]              # 支持图片输入的模型；["*"] 表示全部
+# extra_body = { temperature = 0.2 }        # 合并进请求体的厂商参数
+# headers = { "X-Title" = "Mako" }          # 不含密钥的固定请求头
+# auth_header = "api-key"                   # Key 放在哪个头；默认 Authorization: Bearer
+
+# ---- 自定义 Anthropic 兼容厂商（POST {base_url}/v1/messages）----
+# [providers.claude-gateway]
+# protocol = "anthropic"
+# base_url = "https://api.example.com/anthropic"
+# model = "my-claude-compatible-model"
+# api_key_env = "MY_ANTHROPIC_KEY"           # 默认放在 x-api-key 头
+# extra_body = { max_tokens = 32000, thinking = { type = "enabled", budget_tokens = 8000 } }
+
+# ---- 本机服务（只有 localhost / 127.0.0.1 / [::1] 允许 http）----
+# [providers.local]
+# base_url = "http://127.0.0.1:11434/v1"
+# model = "qwen3:32b"
+# api_key_env = "LOCAL_API_KEY"             # 本机服务不校验时设成任意非空值

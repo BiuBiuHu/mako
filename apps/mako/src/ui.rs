@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use mako_runtime::{CancellationToken, Cancelled, RuntimeHandle};
-use mako_sdk::{Config, OpenAiCompatible, ProviderConfig};
+use mako_sdk::{Config, ProviderConfig};
 use mako_tui::{ModelPreset, SettingsKind};
 use std::{
     collections::BTreeMap,
@@ -237,8 +237,8 @@ pub async fn launch(
                 return Ok(None);
             };
             let model = provider.model.clone();
-            let client = OpenAiCompatible::new(provider.clone(), key, config.timeout_secs)?;
-            runtime.switch_model(Box::new(client), &choice.provider, &model)?;
+            let client = mako_sdk::provider::build(provider.clone(), key, config.timeout_secs)?;
+            runtime.switch_model(client, &choice.provider, &model)?;
             runtime.connection_info(&source, &provider.base_url);
             providers
                 .lock()

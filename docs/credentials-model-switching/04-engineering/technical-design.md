@@ -177,7 +177,7 @@ self.provider = provider; self.session = session;                // 再生效
 ## 8. 边界与已知限制
 
 - 不支持 OAuth/订阅登录，只支持 API Key。
-- 没有用户级全局配置目录，`--config` 是唯一的配置文件入口。
+- 配置文件入口：`--config`，否则用户级 `~/.mako/config.toml`（`MAKO_HOME` 可改），见 [custom-providers](../../custom-providers/04-engineering/technical-design.md)。凭证仍只在环境变量和系统凭证库，配置文件不存 Key。
 - Linux 无 Secret Service（如纯 SSH 服务器、CI 容器）时只能用环境变量或“仅本次使用”；`scripts/acceptance_tui.py` 在云端环境因此失败，属于环境问题。
 - 没有 Key 有效性预检。
 

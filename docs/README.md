@@ -36,6 +36,7 @@
 |---|---|---|
 | Agent 主循环（工具循环、取消、轮数上限、子代理调度） | [agent-loop](agent-loop/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent.rs` |
 | 模型接入、SSE 流式、思考内容、重试、厂商配置 | [model-provider](model-provider/04-engineering/technical-design.md) | `crates/mako-sdk/src/provider.rs`、`provider/streaming.rs`、`config.rs` |
+| 自定义模型供应商：用户级配置、逐字段合并、Anthropic Messages 协议、鉴权头与自定义头 | [custom-providers](custom-providers/04-engineering/technical-design.md) | `crates/mako-sdk/src/config.rs`、`provider/http.rs`、`provider/anthropic.rs` |
 | 千问 Token Plan 接入：订阅制端点、独立 Key 与模型目录、DashScope 思考参数复用 | [qwen-token-plan](qwen-token-plan/04-engineering/technical-design.md) | `crates/mako-sdk/src/config.rs` |
 | 模型输出上限：长回复的字节上限、`max_tokens`、摘要关思考与截断重试 | [model-output-limits](model-output-limits/04-engineering/technical-design.md) | `crates/mako-sdk/src/provider.rs`、`provider/streaming.rs`、`config.rs`、`crates/mako-runtime/src/agent/compaction.rs` |
 | 断流恢复与长思考显示：连接中断自动重试、`/retry` 恢复目标、思考区高度稳定与 64k 上限 | [stream-resilience](stream-resilience/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent.rs`、`crates/mako-sdk/src/provider.rs`、`crates/mako-tui/src/conversation.rs` |
@@ -113,6 +114,7 @@
 | [architecture.md](architecture.md) | 多包架构、依赖边界、MyGo GUI 接入方向 |
 | [runtime-protocol.md](runtime-protocol.md) | `mako serve` JSONL 协议使用手册 |
 | [project-customization.md](project-customization.md) | 项目定制使用手册 |
+| [custom-providers.md](custom-providers.md) | 自定义模型供应商使用手册 |
 | [mcp.md](mcp.md) | MCP 服务器配置手册 |
 | [web-search.md](web-search.md) | 联网搜索与网页读取使用手册 |
 | [installation.md](installation.md) | 安装说明 |
