@@ -19,6 +19,10 @@ pub use changes::FileChange;
 const MAX_FILE: u64 = 2 * 1024 * 1024;
 const MAX_OUTPUT: usize = 32_000;
 const PIPE_GRACE: Duration = Duration::from_secs(2);
+/// Upper bound for one blocking `run_command`. Builds, test suites and model
+/// training regularly take several minutes; anything longer should run in the
+/// background (see docs/workspace-tools, §6.3).
+pub const MAX_COMMAND_TIMEOUT_SECS: u64 = 600;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Permissions {
@@ -204,7 +208,7 @@ impl WorkspaceTools {
             tools.push(schema("edit_file", "Replace exactly one occurrence of old_text with new_text. Fails if old_text is absent, empty or ambiguous. Read the file first.", json!({"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}}), &["path","old_text","new_text"]));
         }
         if self.permissions.shell {
-            tools.push(schema("run_command", "Run a shell command in the workspace. timeout_secs: 1..=120 (default 30). Output is bounded. This grants full user-level execution, not filesystem isolation.", json!({"command":{"type":"string"},"timeout_secs":{"type":"integer","minimum":1,"maximum":120}}), &["command"]));
+            tools.push(schema("run_command", "Run a shell command in the workspace. timeout_secs: 1..=600 (default 30); raise it for builds, installs and tests. For work that may take longer, start it in the background with its output redirected to a file, e.g. `nohup make > build.log 2>&1 &`, then poll the log in later calls: background processes that do not hold this command's output keep running after it returns (also after a timeout of a later call). On timeout the command and its process group are killed. Output is bounded. This grants full user-level execution, not filesystem isolation.", json!({"command":{"type":"string"},"timeout_secs":{"type":"integer","minimum":1,"maximum":MAX_COMMAND_TIMEOUT_SECS}}), &["command"]));
         }
         tools
     }
@@ -495,7 +499,10 @@ impl WorkspaceTools {
                 let args: Run = serde_json::from_str(arguments)?;
                 ensure!(!args.command.trim().is_empty(), "command 不能为空");
                 let secs = args.timeout_secs.unwrap_or(30);
-                ensure!((1..=120).contains(&secs), "timeout_secs 应为 1..=120");
+                ensure!(
+                    (1..=MAX_COMMAND_TIMEOUT_SECS).contains(&secs),
+                    "timeout_secs 应为 1..={MAX_COMMAND_TIMEOUT_SECS}；更久的任务请用 nohup ... > log 2>&1 & 放到后台"
+                );
                 self.run_command(&args.command, secs).await
             }
             _ => bail!("未知工具: {name}"),
@@ -525,7 +532,7 @@ impl WorkspaceTools {
             wrapped.spawn().context("无法启动 Windows 命令作业")?
         };
         #[cfg(unix)]
-        let _group = ProcessGroup(child.id().context("进程没有 PID")? as i32);
+        let group = ProcessGroup(child.id().context("进程没有 PID")? as i32);
         #[cfg(windows)]
         let native_child = child.inner_mut();
         #[cfg(not(windows))]
@@ -553,7 +560,7 @@ impl WorkspaceTools {
             Err(_) => {
                 background_terminated = status.is_some();
                 #[cfg(unix)]
-                _group.kill();
+                group.kill();
                 #[cfg(windows)]
                 {
                     let _ = child.start_kill();
@@ -570,6 +577,15 @@ impl WorkspaceTools {
                 }
             }
         };
+        // The shell exited and every process still alive has let go of our
+        // pipes: those are deliberate background jobs (`nohup cmd > log &`,
+        // daemons). Leave them running instead of killing the group on drop.
+        // Timeouts, cancellation (the future is dropped before this point) and
+        // pipe holders above still end the whole group.
+        #[cfg(unix)]
+        if status.is_some() && !background_terminated {
+            group.release();
+        }
         let (stdout, stderr) = match joined {
             Some(joined) => joined??,
             None => (String::new(), "[无法读取剩余输出]".to_owned()),
@@ -578,12 +594,12 @@ impl WorkspaceTools {
             Some(status) => {
                 let mut result = json!({"exit_code":status.code(),"timed_out":false,"stdout":stdout,"stderr":stderr});
                 if background_terminated {
-                    result["note"] = json!("命令已结束；仍占用输出的后台进程已被终止");
+                    result["note"] = json!("命令已结束；仍占用输出的后台进程已被终止。要让后台任务继续运行，请把它的输出重定向到文件，例如 nohup cmd > cmd.log 2>&1 &");
                 }
                 Ok(result)
             }
             None => Ok(
-                json!({"exit_code":null,"timed_out":true,"stdout":stdout,"stderr":stderr,"error":format!("命令超过 {secs} 秒，已终止") }),
+                json!({"exit_code":null,"timed_out":true,"stdout":stdout,"stderr":stderr,"error":format!("命令超过 {secs} 秒，已终止（含其子进程）。耗时更久的任务请调大 timeout_secs（最多 {MAX_COMMAND_TIMEOUT_SECS}），或用 nohup cmd > cmd.log 2>&1 & 放到后台再轮询日志") }),
             ),
         }
     }
@@ -593,8 +609,19 @@ impl WorkspaceTools {
 /// Windows' trailing dot/space trimming, alternate data streams and the 8.3 short name.
 /// Workspace path validation shared by file tools and `view_image`.
 pub fn resolve_in(root: &Path, path: &str, writing: bool) -> Result<PathBuf> {
-    let relative = Path::new(path);
-    ensure!(!relative.is_absolute(), "禁止绝对路径");
+    let mut relative = Path::new(path);
+    if relative.is_absolute() {
+        // Models often pass absolute paths taken from the task text or from
+        // command output (`/app/src/main.c`). Inside the workspace they name the
+        // same file as the relative form, so accept them; everything outside
+        // stays off limits for file tools. See docs/articles/06.
+        relative = relative.strip_prefix(root).map_err(|_| {
+            anyhow::anyhow!(
+                "绝对路径必须位于工作区 {} 内；工作区外的文件请用 run_command 读写",
+                root.display()
+            )
+        })?;
+    }
     let mut result = root.to_path_buf();
     for component in relative.components() {
         match component {
@@ -652,6 +679,11 @@ pub(crate) async fn capture(mut reader: impl AsyncRead + Unpin) -> std::io::Resu
 pub(crate) struct ProcessGroup(pub(crate) i32);
 #[cfg(unix)]
 impl ProcessGroup {
+    /// Stop owning the group: dropping it no longer kills the processes.
+    pub(crate) fn release(self) {
+        std::mem::forget(self);
+    }
+
     pub(crate) fn kill(&self) {
         // Only this child's dedicated process group is targeted.
         unsafe {
