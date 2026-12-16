@@ -23,7 +23,17 @@ async def upstream_connect(host, port):
     if b" 200" not in status: raise IOError(status.decode(errors="replace").strip())
     return r, w
 
+def allowed(peer):
+    # 只服务本机和 Docker 网桥（172.16.0.0/12）上的容器
+    ip = peer[0] if peer else ""
+    if ip.startswith("::ffff:"): ip = ip[7:]
+    if ip == "127.0.0.1" or ip == "::1": return True
+    parts = ip.split(".")
+    return len(parts) == 4 and parts[0] == "172" and 16 <= int(parts[1]) <= 31
+
 async def handle(cr, cw):
+    if not allowed(cw.get_extra_info("peername")):
+        return cw.close()
     try:
         line = await cr.readline()
         if not line: return cw.close()
@@ -55,6 +65,7 @@ async def handle(cr, cw):
 
 async def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 3128
-    s = await asyncio.start_server(handle, "127.0.0.1", port)
+    host = sys.argv[3] if len(sys.argv) > 3 else "127.0.0.1"
+    s = await asyncio.start_server(handle, host, port)
     async with s: await s.serve_forever()
 asyncio.run(main())
