@@ -746,6 +746,7 @@ mod tests {
         let options = RequestOptions {
             disable_thinking: true,
             max_output_tokens: Some(2048),
+            ..Default::default()
         };
         let body = p.request_body_with(&history(), &[], &options);
         assert_eq!(body["thinking"], json!({"type":"disabled"}));
