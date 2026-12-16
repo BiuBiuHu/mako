@@ -47,6 +47,9 @@ pub struct Config {
     /// Built-in web_fetch / web_search (see docs/web-search).
     #[serde(skip_serializing_if = "is_default_web")]
     pub web: crate::web::WebConfig,
+    /// Lifecycle hooks from the user's own file; always active (see docs/hooks).
+    #[serde(skip_serializing_if = "crate::hooks::HookSettings::is_empty")]
+    pub hooks: crate::hooks::HookSettings,
 }
 
 fn is_default_web(web: &crate::web::WebConfig) -> bool {
@@ -187,6 +190,7 @@ impl Default for Config {
             providers,
             mcp_servers: BTreeMap::new(),
             web: crate::web::WebConfig::default(),
+            hooks: Default::default(),
         }
     }
 }
@@ -204,6 +208,7 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
+        crate::hooks::validate_user(&self.hooks)?;
         ensure!(
             (1..=1000).contains(&self.max_steps),
             "max_steps 应在 1..=1000 范围内"

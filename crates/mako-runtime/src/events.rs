@@ -25,6 +25,12 @@ pub enum ProgressEvent {
         delay_secs: u64,
         error: String,
     },
+    /// A lifecycle hook reported something for the user: `systemMessage`,
+    /// a failure that was ignored, or why the agent continues. See docs/hooks.
+    HookNotice {
+        event: String,
+        message: String,
+    },
     SubagentStarted {
         name: String,
     },

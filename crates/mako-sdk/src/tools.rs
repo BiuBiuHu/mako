@@ -628,7 +628,7 @@ fn is_git_dir_name(part: &std::ffi::OsStr) -> bool {
     name == ".git" || name == "git~1"
 }
 
-async fn capture(mut reader: impl AsyncRead + Unpin) -> std::io::Result<String> {
+pub(crate) async fn capture(mut reader: impl AsyncRead + Unpin) -> std::io::Result<String> {
     let mut output = Vec::new();
     let mut buffer = [0; 8192];
     let mut truncated = false;

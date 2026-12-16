@@ -112,6 +112,9 @@ struct RunOptions {
     /// 启动工作区 .mcp.json / .mako/mcp.json 中的 MCP 服务器（会在本机执行其中的命令）
     #[arg(long)]
     trust_project_mcp: bool,
+    /// 启用工作区 .mako/settings.json / .mako/settings.local.json 中的 hooks（会在本机执行其中的命令）
+    #[arg(long)]
+    trust_project_hooks: bool,
     /// 打开 Code Mode：模型写 JavaScript 批量调用工具和 MCP（交互中用 /code、/code off 切换）
     #[arg(long)]
     code_mode: bool,
@@ -144,6 +147,7 @@ impl RunOptions {
             allow_mcp: false,
             allow_web: false,
             trust_project_mcp: false,
+            trust_project_hooks: false,
             code_mode: false,
             max_steps: None,
             session: None,
@@ -203,6 +207,7 @@ fn build_agent(
         },
     )?;
     // Servers connect in the background; each run waits until they are ready.
+    let root = workspace.root().to_owned();
     let hub = mako_sdk::McpHub::new(
         workspace.root(),
         &config.mcp_servers,
@@ -224,12 +229,33 @@ fn build_agent(
     if let Some(tokens) = config.max_context_tokens {
         agent.set_max_context_tokens(tokens);
     }
+    agent.set_hooks(std::sync::Arc::new(mako_sdk::Hooks::load(
+        &root,
+        &config.hooks,
+        options.trust_project_hooks,
+        true,
+    )));
     agent.set_team_mode(options.team);
     agent.set_code_mode(options.code_mode);
     if let Some(path) = &options.session {
         agent.set_session(path, options.resume)?;
     }
     Ok(agent)
+}
+
+/// Project hooks never run silently; non-interactive hosts can only point at the flag.
+fn hook_hints(runtime: &RuntimeHandle) {
+    let hooks = runtime.hooks();
+    for warning in hooks.warnings() {
+        eprintln!("[hooks] {warning}");
+    }
+    let untrusted = hooks.untrusted();
+    if !untrusted.is_empty() {
+        eprintln!(
+            "[hooks] 未启用项目 hooks（{} 个，来自 .mako/settings*.json）；确认可信后加 --trust-project-hooks",
+            untrusted.len()
+        );
+    }
 }
 
 /// Non-interactive hosts print what the TUI shows as notices.
@@ -354,6 +380,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                 .collect::<Result<Vec<_>>>()?;
             let runtime = RuntimeHandle::new(agent);
             mcp_hints(&runtime, options.allow_mcp);
+            hook_hints(&runtime);
             let result = if goal {
                 let limits = mako_runtime::GoalLimits {
                     max_turns: goal_turns,
@@ -374,6 +401,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             let agent = build_agent(&config, &options, None)?;
             let runtime = RuntimeHandle::new(agent);
             mcp_hints(&runtime, options.allow_mcp);
+            hook_hints(&runtime);
             eprintln!("输入任务；/exit 退出，/help 查看帮助。");
             let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
             let result: Result<()> = async { loop {
@@ -480,6 +508,7 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
                 RuntimeHandle::new(agent)
             };
             mcp_hints(&runtime, options.allow_mcp || ask_permissions);
+            hook_hints(&runtime);
             let result = bridge::serve(&runtime, shutdown).await;
             runtime.shutdown().await;
             result?;
@@ -585,6 +614,9 @@ async fn wait_run(
                 } => eprintln!(
                     "[连接中断] {error}；{delay_secs} 秒后自动重试（{attempt}/{max_attempts}），本轮未执行任何工具"
                 ),
+                RuntimeEvent::Progress {
+                    event: ProgressEvent::HookNotice { event, message },
+                } => eprintln!("[hook {event}] {message}"),
                 RuntimeEvent::Progress {
                     event: ProgressEvent::TodosUpdated { todos },
                 } => {

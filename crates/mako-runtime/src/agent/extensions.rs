@@ -28,6 +28,7 @@ impl Agent {
         let project = ProjectContext::discover(self.tools.root())?;
         project.prompt()?; // Validate before replacing a usable context.
         self.project = project;
+        self.hooks.reload_project();
         self.refresh_system()
     }
     pub(crate) fn extension_definitions(&self) -> Vec<Value> {
@@ -158,6 +159,10 @@ impl Agent {
             team_owner: None,
             team_seat: None,
             event_sink: None,
+            hooks: self.hooks.clone(),
+            hook_session_id: self.hook_session_id.clone(),
+            session_start_source: None,
+            hook_halt: Default::default(),
         }
     }
 
@@ -212,6 +217,8 @@ impl Agent {
         if let Some(hub) = self.mcp() {
             hub.reset_session_trust();
         }
+        self.hooks.reset_session_trust();
+        self.take_halt();
         self.steering.lock().unwrap().clear();
         self.dissolve_team();
         if let Some(approvals) = &self.approvals {
@@ -240,6 +247,8 @@ impl Agent {
         }
         self.session = candidate;
         self.session_path = path;
+        self.hook_session_id = super::new_hook_session_id();
+        self.session_start_source = Some("clear");
         Ok(())
     }
 }

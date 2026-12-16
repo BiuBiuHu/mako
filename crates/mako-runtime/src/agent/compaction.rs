@@ -89,6 +89,8 @@ impl Agent {
         cancellation: &CancellationToken,
         emit: &(dyn Fn(ProgressEvent) + Send + Sync),
     ) -> Result<CompactionReport> {
+        self.pre_compact_hooks(manual, focus, cancellation, emit)
+            .await?;
         let before_tokens = self.estimated_tokens(definitions)?;
         let original = self.session.clone();
         let mut candidate = original.clone();

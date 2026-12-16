@@ -174,6 +174,7 @@ pub async fn launch(
     if let Some(hub) = runtime.mcp() {
         announce_mcp(&runtime, hub);
     }
+    announce_hooks(&runtime);
     if let Some(warning) = preference_warning {
         runtime.notice(warning);
     }
@@ -281,6 +282,25 @@ pub async fn launch(
         eprintln!("工作区偏好保存失败；已有会话文件保留，可通过 --session / --resume 恢复。");
     }
     result
+}
+
+/// Project hooks never run silently: say they exist and how to enable them.
+fn announce_hooks(runtime: &RuntimeHandle) {
+    let hooks = runtime.hooks();
+    let warnings = hooks.warnings();
+    if !warnings.is_empty() {
+        runtime.notice(format!(
+            "hooks 配置有问题，已跳过出错的条目：\n{}",
+            warnings.join("\n")
+        ));
+    }
+    let untrusted = hooks.untrusted();
+    if !untrusted.is_empty() {
+        runtime.notice(format!(
+            "发现项目 hooks：{} 个（.mako/settings*.json）。它们会在本机执行命令，输入 /hooks 查看，确认可信后输入 /hooks trust 启用（仅本次会话）。",
+            untrusted.len()
+        ));
+    }
 }
 
 /// Project servers never start silently; configured ones report when ready.
