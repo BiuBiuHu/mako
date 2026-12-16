@@ -427,17 +427,30 @@ async fn detached_daemon_started_right_before_exit_keeps_running() {
     .await;
     assert_eq!(result["ok"], true, "{result}");
     tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
-    assert!(dir.path().join("daemon").exists(), "setsid 启动的守护进程被杀掉了");
+    assert!(
+        dir.path().join("daemon").exists(),
+        "setsid 启动的守护进程被杀掉了"
+    );
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn long_timeouts_up_to_ten_minutes_are_accepted() {
     let (_dir, tools) = workspace(false, true);
-    let ok = call(&tools, "run_command", json!({"command":"echo hi","timeout_secs":600})).await;
+    let ok = call(
+        &tools,
+        "run_command",
+        json!({"command":"echo hi","timeout_secs":600}),
+    )
+    .await;
     assert_eq!(ok["ok"], true, "{ok}");
     assert_eq!(ok["result"]["stdout"], "hi\n");
-    let too_long = call(&tools, "run_command", json!({"command":"echo hi","timeout_secs":601})).await;
+    let too_long = call(
+        &tools,
+        "run_command",
+        json!({"command":"echo hi","timeout_secs":601}),
+    )
+    .await;
     assert_eq!(too_long["ok"], false, "{too_long}");
     assert!(too_long.to_string().contains("nohup"), "{too_long}");
 }
@@ -458,7 +471,12 @@ async fn absolute_paths_inside_workspace_are_accepted() {
     assert_eq!(written["ok"], true, "{written}");
     let read = call(&tools, "read_file", json!({"path": file.to_str().unwrap()})).await;
     assert_eq!(read["ok"], true, "{read}");
-    let listed = call(&tools, "list_files", json!({"path": root.to_str().unwrap()})).await;
+    let listed = call(
+        &tools,
+        "list_files",
+        json!({"path": root.to_str().unwrap()}),
+    )
+    .await;
     assert_eq!(listed["ok"], true, "{listed}");
 }
 

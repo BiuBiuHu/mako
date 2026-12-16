@@ -178,7 +178,8 @@ impl Editor {
     pub fn draw(&mut self, frame: &mut Frame, area: Rect, running: bool) {
         let title = self.error.clone().unwrap_or_else(|| {
             if running {
-                " 插话 · Enter 发送（下一步送达）· Shift+Enter / Ctrl+J 换行 · Ctrl+C 取消当前任务 ".into()
+                " 插话 · Enter 发送（下一步送达）· Shift+Enter / Ctrl+J 换行 · Ctrl+C 取消当前任务 "
+                    .into()
             } else if self.suggestion.is_some() && self.is_empty() {
                 " 任务 · Tab / → 采用建议 · 直接输入忽略 · Shift+Enter / Ctrl+J 换行 ".into()
             } else {

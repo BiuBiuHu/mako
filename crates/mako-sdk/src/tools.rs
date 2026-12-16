@@ -594,7 +594,9 @@ impl WorkspaceTools {
             Some(status) => {
                 let mut result = json!({"exit_code":status.code(),"timed_out":false,"stdout":stdout,"stderr":stderr});
                 if background_terminated {
-                    result["note"] = json!("命令已结束；仍占用输出的后台进程已被终止。要让后台任务继续运行，请把它的输出重定向到文件，例如 nohup cmd > cmd.log 2>&1 &");
+                    result["note"] = json!(
+                        "命令已结束；仍占用输出的后台进程已被终止。要让后台任务继续运行，请把它的输出重定向到文件，例如 nohup cmd > cmd.log 2>&1 &"
+                    );
                 }
                 Ok(result)
             }
