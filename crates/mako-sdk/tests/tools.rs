@@ -419,10 +419,16 @@ async fn background_job_with_redirected_output_keeps_running() {
 #[tokio::test]
 async fn detached_daemon_started_right_before_exit_keeps_running() {
     let (dir, tools) = workspace(false, true);
+    // macOS has setsid(2), but does not ship the Linux setsid executable.
+    let launcher = if cfg!(target_os = "macos") {
+        "/usr/bin/perl -MPOSIX -e 'setsid() >= 0 or die $!; exec @ARGV' sh -c 'sleep 1; touch daemon'"
+    } else {
+        "setsid sh -c 'sleep 1; touch daemon'"
+    };
     let result = call(
         &tools,
         "run_command",
-        json!({"command":"(setsid sh -c 'sleep 1; touch daemon' </dev/null >/dev/null 2>&1 &); echo ok"}),
+        json!({"command":format!("({launcher} </dev/null >/dev/null 2>&1 &); echo ok")}),
     )
     .await;
     assert_eq!(result["ok"], true, "{result}");
