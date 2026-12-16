@@ -122,15 +122,35 @@ pub enum ProgressEvent {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RuntimeEvent {
-    Notice { message: String },
+    Notice {
+        message: String,
+    },
     SessionReset,
-    ModelChanged { provider: String, model: String },
-    Started { prompt: String },
-    Progress { event: ProgressEvent },
-    Completed { result: RunResult },
-    Failed { error: String },
+    ModelChanged {
+        provider: String,
+        model: String,
+    },
+    Started {
+        prompt: String,
+    },
+    Progress {
+        event: ProgressEvent,
+    },
+    Completed {
+        result: RunResult,
+    },
+    Failed {
+        error: String,
+    },
     Cancelled,
     Closed,
+    /// A next-prompt suggestion for the run that just completed, shown as
+    /// grey text in the input box (see docs/prompt-suggestion). `usage` is the
+    /// suggestion request's own usage object.
+    PromptSuggestion {
+        text: String,
+        usage: Value,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -198,6 +218,9 @@ pub struct RuntimeSnapshot {
     /// The current goal, if any (see docs/goal-mode).
     #[serde(default)]
     pub goal: Option<Arc<crate::session::Goal>>,
+    /// Next-prompt suggestions are on (`/suggest`, see docs/prompt-suggestion).
+    #[serde(default)]
+    pub prompt_suggestions: bool,
 }
 
 impl Default for RuntimeSnapshot {
@@ -225,6 +248,7 @@ impl Default for RuntimeSnapshot {
             team_mode: false,
             team: None,
             goal: None,
+            prompt_suggestions: false,
         }
     }
 }

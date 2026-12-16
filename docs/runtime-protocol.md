@@ -107,6 +107,8 @@ mako serve --workspace /absolute/path/to/repo --allow-write \
 
 团队模式（agent team，新增命令文本、事件与快照字段，`protocol_version` 仍为 1）：用 `submit` 提交 `/team`、`/team 任务`、`/team status`、`/team off`；`serve --team` 启动即开启。`/team`、`/team off`、`/team status` 不调用模型，以 `steps: 0` 的 `completed` 返回说明文字。事件：`progress` / `team_mode_changed {enabled}`；`team_updated {team}`（完整团队状态：`members[] {name, agent?, status: idle|working|stopped}`、`tasks[] {id, title, details?, status, assignee?, depends_on?}`）；`team_message {from, to, text}`（成员消息，`to` 为 `lead` 的是队友汇报）；`teammate_activity {name, text}`（队友工具活动）。队友的审批请求照常以 `approval_requested` 发出，`request.actor` 为队友名；多个队友的审批排队，任一时刻最多一个待处理。快照新增 `team_mode` 与 `team`。详见 [Agent Team 技术方案](agent-team/04-engineering/technical-design.md)。
 
+下一句建议（新增事件与快照字段，`protocol_version` 仍为 1）：宿主调用 `RuntimeHandle::set_prompt_suggestions(true)` 后，每个普通任务 `completed` 之后 Runtime 可能再发一条 `{"type":"prompt_suggestion","text":"运行测试确认一下","usage":{...}}`，`text` 是模型预测的用户下一句话，`usage` 是这次额外请求的用量。新任务开始、切换会话或模型时，未完成的建议会被丢弃，不会再发出。快照新增 `prompt_suggestions`（是否开启）。`serve` 默认关闭，JSONL v1 暂无开关命令。详见 [下一句建议技术方案](prompt-suggestion/04-engineering/technical-design.md)。
+
 终止类型为 `completed`、`failed`、`cancelled`；Runtime 关闭时还有 `closed` 事件。终止事件只表示任务生命周期，工具执行成功或命令退出码应读取 `tool_finished.result`。模型 token 级文本增量尚未实现。
 
 事件和请求响应可能交错；用请求 id 配对响应，用 run_id 归属任务，不要假设二者的固定先后。`sequence` 在一个子进程内递增，进程重启后从头开始。

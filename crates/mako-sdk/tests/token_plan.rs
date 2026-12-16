@@ -21,6 +21,7 @@ fn token_plan_compaction_request_respects_model_thinking_restrictions() {
             &RequestOptions {
                 disable_thinking: true,
                 max_output_tokens: Some(32768),
+                ..RequestOptions::default()
             },
         );
         assert_eq!(

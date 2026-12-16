@@ -161,6 +161,12 @@ pub struct RequestOptions {
     pub disable_thinking: bool,
     /// Output token limit for this request, overriding the configured one.
     pub max_output_tokens: Option<u32>,
+    /// With `disable_thinking`: keep the setting that makes the provider read
+    /// earlier `reasoning_content` back (DashScope `preserve_thinking`). It
+    /// decides how the history is rendered, so removing it changes the prompt
+    /// from the first answer on and the prompt cache misses. Used by
+    /// next-prompt suggestions, which reuse the conversation's cached prefix.
+    pub keep_thinking_history: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -365,6 +371,11 @@ impl OpenAiCompatible {
         let object = body.as_object_mut().unwrap();
         if options.disable_thinking {
             self.config.disable_thinking(object);
+            if options.keep_thinking_history {
+                if let Some(value) = self.config.extra_body.get("preserve_thinking") {
+                    object.insert("preserve_thinking".into(), value.clone());
+                }
+            }
         }
         if let Some(tokens) = options.max_output_tokens {
             self.config.set_max_output_tokens(object, tokens);
@@ -543,6 +554,49 @@ mod image_tests {
         );
         // Plain messages keep their string content.
         assert_eq!(body["messages"][0]["content"], "sys");
+    }
+
+    #[test]
+    fn suggestion_requests_turn_thinking_off_but_keep_the_history_format() {
+        let messages = [Message::text("user", "hi")];
+        let qwen = provider("qwen4-max");
+        let main = qwen.request_body(&messages, &[]);
+        assert_eq!(main["preserve_thinking"], true);
+        let summary = qwen.request_body_with(
+            &messages,
+            &[],
+            &RequestOptions {
+                disable_thinking: true,
+                ..RequestOptions::default()
+            },
+        );
+        assert!(summary.get("preserve_thinking").is_none());
+        let suggestion = qwen.request_body_with(
+            &messages,
+            &[],
+            &RequestOptions {
+                disable_thinking: true,
+                max_output_tokens: Some(2048),
+                keep_thinking_history: true,
+            },
+        );
+        assert_eq!(suggestion["enable_thinking"], false);
+        assert_eq!(suggestion["preserve_thinking"], true);
+        assert!(suggestion.get("thinking_budget").is_none());
+        // Providers without the setting get nothing added.
+        let mut config = crate::Config::default().select("deepseek").unwrap();
+        config.model = "deepseek-flash".into();
+        let deepseek = OpenAiCompatible::new(config, "k".into(), 10).unwrap();
+        let body = deepseek.request_body_with(
+            &messages,
+            &[],
+            &RequestOptions {
+                disable_thinking: true,
+                keep_thinking_history: true,
+                ..RequestOptions::default()
+            },
+        );
+        assert!(body.get("preserve_thinking").is_none());
     }
 
     #[test]
