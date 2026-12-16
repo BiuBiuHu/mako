@@ -101,6 +101,7 @@
 | [03 滚轮为什么会“滑出历史记录”](articles/03-mouse-wheel-scroll.md) | F6 选择模式、DECSET 1007 |
 | [04 给编码 Agent 加联网：难的不是发 HTTP 请求](articles/04-web-search.md) | `web_search` / `web_fetch` |
 | [05 “模型响应超过 16 MiB”](articles/05-model-output-limits.md) | 字节上限、摘要被思考截断 |
+| [06 跑 Terminal-Bench 才发现：Mako 根本跑不了超过两分钟的任务](articles/06-terminal-bench-long-commands.md) | 进程组 `Drop` 杀掉后台任务、命令超时上限、工作区内绝对路径 |
 
 ## 待修问题
 

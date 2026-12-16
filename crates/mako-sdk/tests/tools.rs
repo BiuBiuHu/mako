@@ -395,3 +395,92 @@ async fn search_and_list_skip_unreadable_entries() {
         assert_eq!(list["result"]["skipped"], 1);
     }
 }
+
+// Terminal-Bench（docs/articles/06）：`nohup cmd > log 2>&1 &` 是 agent 跑长任务的标准做法，
+// 命令返回后后台任务必须继续运行；以前进程组在 drop 时被整体 SIGKILL。
+#[cfg(unix)]
+#[tokio::test]
+async fn background_job_with_redirected_output_keeps_running() {
+    let (dir, tools) = workspace(false, true);
+    let result = call(
+        &tools,
+        "run_command",
+        json!({"command":"nohup sh -c 'sleep 1; touch survived' > job.log 2>&1 & echo started"}),
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["result"]["stdout"], "started\n");
+    assert!(result["result"]["note"].is_null(), "{result}");
+    tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
+    assert!(dir.path().join("survived").exists(), "后台任务被杀掉了");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn detached_daemon_started_right_before_exit_keeps_running() {
+    let (dir, tools) = workspace(false, true);
+    let result = call(
+        &tools,
+        "run_command",
+        json!({"command":"(setsid sh -c 'sleep 1; touch daemon' </dev/null >/dev/null 2>&1 &); echo ok"}),
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+    tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
+    assert!(dir.path().join("daemon").exists(), "setsid 启动的守护进程被杀掉了");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn long_timeouts_up_to_ten_minutes_are_accepted() {
+    let (_dir, tools) = workspace(false, true);
+    let ok = call(&tools, "run_command", json!({"command":"echo hi","timeout_secs":600})).await;
+    assert_eq!(ok["ok"], true, "{ok}");
+    assert_eq!(ok["result"]["stdout"], "hi\n");
+    let too_long = call(&tools, "run_command", json!({"command":"echo hi","timeout_secs":601})).await;
+    assert_eq!(too_long["ok"], false, "{too_long}");
+    assert!(too_long.to_string().contains("nohup"), "{too_long}");
+}
+
+// Terminal-Bench（docs/articles/06）：题目和命令输出里的路径都是绝对路径（/app/...），
+// 模型照抄后文件工具直接报“禁止绝对路径”，白白浪费一轮。
+#[tokio::test]
+async fn absolute_paths_inside_workspace_are_accepted() {
+    let (dir, tools) = workspace(true, false);
+    let root = dir.path().canonicalize().unwrap();
+    let file = root.join("sub").join("a.txt");
+    let written = call(
+        &tools,
+        "write_file",
+        json!({"path": file.to_str().unwrap(), "content": "hi\n"}),
+    )
+    .await;
+    assert_eq!(written["ok"], true, "{written}");
+    let read = call(&tools, "read_file", json!({"path": file.to_str().unwrap()})).await;
+    assert_eq!(read["ok"], true, "{read}");
+    let listed = call(&tools, "list_files", json!({"path": root.to_str().unwrap()})).await;
+    assert_eq!(listed["ok"], true, "{listed}");
+}
+
+#[tokio::test]
+async fn absolute_paths_outside_workspace_are_still_rejected() {
+    let (_dir, tools) = workspace(true, false);
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("x.txt");
+    let result = call(
+        &tools,
+        "write_file",
+        json!({"path": target.to_str().unwrap(), "content": "x"}),
+    )
+    .await;
+    assert_eq!(result["ok"], false, "{result}");
+    assert!(result.to_string().contains("run_command"), "{result}");
+    assert!(!target.exists());
+    let git = call(
+        &tools,
+        "write_file",
+        json!({"path": _dir.path().canonicalize().unwrap().join(".git/config").to_str().unwrap(), "content": "x"}),
+    )
+    .await;
+    assert_eq!(git["ok"], false, "{git}");
+}
