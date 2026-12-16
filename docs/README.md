@@ -85,6 +85,7 @@
 | 工具调用折叠、思考过程显示、复制 | [collapsible-tools](collapsible-tools/04-engineering/technical-design.md) | `crates/mako-tui/src/conversation.rs` |
 | 下一句建议：模型预测用户下一句，灰字显示，Tab 采用（`/suggest`） | [prompt-suggestion](prompt-suggestion/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/suggestion.rs`、`control.rs`、`crates/mako-tui/src/editor.rs` |
 | 鼠标滚轮与 F6 选择模式（滚轮始终滚动对话） | [mouse-wheel-scroll](mouse-wheel-scroll/04-engineering/technical-design.md) | `crates/mako-tui/src/lib.rs` |
+| 多行输入（Shift+Enter / Ctrl+J / Alt+Enter / 行尾 `\` 换行，kitty 键盘协议） | [multiline-input](multiline-input/04-engineering/technical-design.md) | `crates/mako-tui/src/keyboard.rs`、`editor.rs`、`lib.rs` |
 | API Key 凭证管理与模型切换 | [credentials-model-switching](credentials-model-switching/04-engineering/technical-design.md) | `apps/mako/src/secrets.rs`、`ui.rs`、`preferences.rs` |
 | 发布、安装与自更新 | [cli-distribution](cli-distribution/04-engineering/technical-design.md) | `apps/mako/src/update.rs`、`install.sh`、`scripts/package_release.py` |
 

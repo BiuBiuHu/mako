@@ -4,6 +4,7 @@ mod commands;
 mod conversation;
 mod credentials;
 mod editor;
+mod keyboard;
 mod models;
 mod sessions;
 mod tool_output;
@@ -1059,7 +1060,7 @@ impl View {
                     "选择模式：用鼠标拖选文字复制 · 滚轮 / ↑↓ 滚动对话 · F6 返回".to_owned()
                 } else {
                     format!(
-                        "Enter 发送 · Ctrl+O {}工具详情 · F6 选择复制 · F2 模型 · F3 Key · F4 日志 · Ctrl+Q 退出",
+                        "Enter 发送 · Shift+Enter 换行 · Ctrl+O {}工具详情 · F6 选择复制 · F2 模型 · F3 Key · F4 日志 · Ctrl+Q 退出",
                         if self.expand_tools { "收起" } else { "展开" }
                     )
                 },
@@ -1272,6 +1273,7 @@ fn set_select_mode(view: &mut View, on: bool) -> Result<()> {
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
+        keyboard::disable();
         let _ = execute!(
             io::stdout(),
             DisableBracketedPaste,
@@ -1310,6 +1312,7 @@ where
         EnableBracketedPaste,
         EnableMouseCapture
     )?;
+    keyboard::enable();
     set_select_mode(view, false)?;
     terminal.clear()?;
     match result {
@@ -1394,6 +1397,7 @@ where
     terminal.clear()?;
     let _restore = Restore;
     execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
+    keyboard::enable();
     let mut events = runtime.subscribe();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut view = View::default();
@@ -1567,8 +1571,11 @@ where
                                 KeyCode::F(4) => {view.show_tools= !view.show_tools;view.tools_focused=false;},
                                 KeyCode::Tab if view.show_tools => view.tools_focused = !view.tools_focused,
                                 KeyCode::Esc => { if view.editor.text().starts_with('/'){view.editor.clear();}else{runtime.cancel(snapshot.run_id);} },
+                                // New line: Shift+Enter (kitty keyboard protocol / Windows), Alt+Enter,
+                                // Ctrl+J (works in every terminal), or `\` + Enter (docs/multiline-input).
                                 KeyCode::Enter if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) => view.insert("\n"),
                                 KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => view.insert("\n"),
+                                KeyCode::Enter if view.editor.backslash_before_cursor() => view.editor.continue_line(),
                                 KeyCode::Enter if view.editor.is_empty() && view.editor.images.is_empty() && view.paused && snapshot.status != RuntimeStatus::Running => {
                                     if let Err(error) = runtime.continue_run() { view.editor.error = Some(error.to_string()); }
                                 },
