@@ -306,6 +306,9 @@ pub fn build(
     })
 }
 
+/// Sent with every request so gateways such as magpie can tell Mako's calls apart.
+pub const USER_AGENT: &str = concat!("Mako/", env!("CARGO_PKG_VERSION"));
+
 impl OpenAiCompatible {
     pub fn new(config: ProviderConfig, api_key: String, timeout_secs: u64) -> Result<Self> {
         ensure!(

@@ -48,6 +48,7 @@ impl Http {
             .pool_idle_timeout(Duration::from_secs(30))
             // Never follow redirects: the key header must not reach another host.
             .redirect(reqwest::redirect::Policy::none())
+            .user_agent(super::USER_AGENT)
             .build()?;
         let mut headers = HeaderMap::new();
         for (name, value) in extra {

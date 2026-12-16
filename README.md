@@ -19,6 +19,10 @@ mako
 
 除了内置的千问、DeepSeek、GLM、Kimi、MiniMax，还可以接入任意 OpenAI 兼容或 Anthropic 兼容的服务。运行 `mako init --user` 生成 `~/.mako/config.toml`，按示例加一个 `[providers.名字]`（`base_url`、`protocol`、`api_key_env`、`model`），之后每次启动自动加载，F2 里就能选。`mako providers` 查看结果。详见[使用手册](docs/custom-providers.md)。
 
+## 通过 magpie 使用模型
+
+已安装并运行 [magpie](https://github.com/yetone/magpie) 时，`mako --provider magpie` 直接使用 magpie 里的模型，不用写配置、不用填 Key：模型列表和上下文窗口从本机网关读取，F2 可以切换。详见[技术方案](docs/magpie/04-engineering/technical-design.md)。
+
 ## 工作区会话
 
 - `/new` 开始空白会话。`/resume` 列出当前项目最近 50 个其他非空会话，按 ↑↓ 选择、Enter 恢复、Esc 取消。不同模型先按 F2 切换。自定义目录中的会话仍用 `mako tui --session 路径 --resume` 恢复。

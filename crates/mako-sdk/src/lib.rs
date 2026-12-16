@@ -1,6 +1,7 @@
 //! UI-independent model protocols, provider configuration and extensible tools.
 pub mod config;
 pub mod image;
+pub mod magpie;
 pub mod mcp;
 pub mod project;
 pub mod provider;
