@@ -88,6 +88,11 @@ pub struct Config {
     /// Lifecycle hooks from the user's own file; always active (see docs/hooks).
     #[serde(skip_serializing_if = "crate::hooks::HookSettings::is_empty")]
     pub hooks: crate::hooks::HookSettings,
+    /// Next-prompt suggestions in the TUI (grey text, Tab to accept). Off by
+    /// default: each suggestion is one extra model request. `MAKO_PROMPT_SUGGESTIONS`
+    /// overrides it; see docs/prompt-suggestion.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub prompt_suggestions: bool,
 }
 
 fn is_default_web(web: &crate::web::WebConfig) -> bool {
@@ -288,11 +293,19 @@ impl Default for Config {
             mcp_servers: BTreeMap::new(),
             web: crate::web::WebConfig::default(),
             hooks: Default::default(),
+            prompt_suggestions: false,
         }
     }
 }
 
 impl Config {
+    /// Whether next-prompt suggestions start on: `MAKO_PROMPT_SUGGESTIONS`
+    /// (1/true/on or 0/false/off) wins over the `prompt_suggestions` setting.
+    pub fn prompt_suggestions_enabled(&self) -> bool {
+        parse_switch(std::env::var("MAKO_PROMPT_SUGGESTIONS").ok().as_deref())
+            .unwrap_or(self.prompt_suggestions)
+    }
+
     /// Load an explicit configuration file, or the built-in defaults when
     /// `path` is `None`. The file is merged over the defaults; see
     /// [`Config::from_toml`].
@@ -669,9 +682,30 @@ impl ProviderConfig {
     }
 }
 
+/// `1/true/on/yes` → on, `0/false/off/no` → off, anything else → unset.
+fn parse_switch(value: Option<&str>) -> Option<bool> {
+    match value?.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod context_budget_tests {
     use super::*;
+
+    #[test]
+    fn prompt_suggestion_switch_parses_env_values() {
+        assert_eq!(parse_switch(Some("1")), Some(true));
+        assert_eq!(parse_switch(Some(" ON ")), Some(true));
+        assert_eq!(parse_switch(Some("false")), Some(false));
+        assert_eq!(parse_switch(Some("maybe")), None);
+        assert_eq!(parse_switch(None), None);
+        let config: Config = toml::from_str("prompt_suggestions = true").unwrap();
+        assert!(config.prompt_suggestions);
+        assert!(!Config::default().prompt_suggestions);
+    }
 
     #[test]
     fn all_official_catalogs_have_current_defaults_and_allow_custom_overrides() {

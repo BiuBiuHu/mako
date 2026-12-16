@@ -6,6 +6,7 @@ mod hooks;
 mod init;
 mod planning;
 mod steering;
+mod suggestion;
 mod team;
 mod usage;
 pub use code_mode::NESTED_MARK as CODE_CALL_MARK;
@@ -20,6 +21,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub(crate) use steering::{MAX_QUEUED, MAX_STEER_BYTES, Steering};
+pub use suggestion::{Suggestion, SuggestionRequest};
 pub use team::{EventSink, MemberStatus, MemberView, TeamSnapshot, TeamTask};
 pub use usage::{CacheStats, ContextUsage, ToolResultSize};
 

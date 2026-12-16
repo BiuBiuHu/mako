@@ -9,8 +9,8 @@ pub mod session;
 
 pub use agent::{
     Agent, CODE_CALL_MARK, CacheStats, Cancelled, CompactionReport, ContextUsage, EventSink,
-    GoalAction, GoalLimits, MemberStatus, MemberView, RunResult, TeamSnapshot, TeamTask,
-    ToolResultSize, parse_goal_command,
+    GoalAction, GoalLimits, MemberStatus, MemberView, RunResult, Suggestion, SuggestionRequest,
+    TeamSnapshot, TeamTask, ToolResultSize, parse_goal_command,
 };
 pub use approvals::{ApprovalDecision, ApprovalRequest};
 pub use control::RuntimeHandle;

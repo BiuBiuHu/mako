@@ -233,6 +233,7 @@ pub async fn launch(
     options.base_url = Some(provider.base_url.clone());
     let agent = build_agent(&config, &options, Some(key))?;
     let runtime = RuntimeHandle::new_interactive(agent);
+    runtime.set_prompt_suggestions(config.prompt_suggestions_enabled());
     runtime.connection_info(&source, &provider.base_url);
     if let Some(hub) = runtime.mcp() {
         announce_mcp(&runtime, hub);
