@@ -20,6 +20,7 @@ Run: work/qa-venv/bin/python scripts/acceptance_prompt_suggestion.py --binary ta
 import argparse
 import json
 import os
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
@@ -76,14 +77,24 @@ class Handler(BaseHTTPRequestHandler):
                    "usage": {"prompt_tokens": 3030, "completion_tokens": 7,
                              "prompt_tokens_details": {"cached_tokens": 3000}}}
         data = json.dumps(payload, ensure_ascii=False).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
         try:
+            # A cancelled request can close before the first write; observe
+            # EOF directly instead of relying on which write sees BrokenPipe.
+            if suggestions == 2:
+                try:
+                    if self.connection.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b"":
+                        DROPPED.append(suggestions)
+                        return
+                except BlockingIOError:
+                    pass
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
-            DROPPED.append(suggestions)  # the client cancelled this request
+            DROPPED.append(suggestions)
+
 
 
 def check_prefix(main, suggestion):
@@ -151,6 +162,7 @@ api_key_env = "MAKO_SUGGEST_FIXTURE_KEY"
         user = REQUESTS[2]["messages"][-1]
         assert user["role"] == "user" and user["content"] == SUGGESTION_1, user
         # 4: the second suggestion is slow; typing first keeps it hidden.
+        terminal.wait(lambda: sum(not r.get("stream") for r in REQUESTS) == 2)
         terminal.send(b"x")
         terminal.pump(3)
         assert SUGGESTION_2 not in terminal.text, "late suggestion shown after typing"
