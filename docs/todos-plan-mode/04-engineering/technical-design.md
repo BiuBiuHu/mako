@@ -5,6 +5,7 @@
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
 | v0.1 | 2026-12-11 | 初版：`update_todos` 工具、待办持久化与注入、`/plan` 计划模式与 `/approve` |
+| v1.0 | 2026-12-24 | 补充关键代码路径与测试对照 |
 
 ## 1. 结论
 
@@ -133,12 +134,59 @@ pub todos: Vec<Todo>,
 | 模型在计划模式下不调用 `present_plan`，直接用文字回答 | 也可以：文字回答同样会正常结束任务，用户看了以后可以 `/approve` |
 | 清单注入占用上下文 | 最多 50 项、每项 200 字，上限约 10K 字；正常情况下只有几百字 |
 
-## 7. 测试计划
+## 7. 关键代码路径
+
+全部在 `crates/mako-runtime/src/agent/planning.rs`，`agent.rs` 只在固定位置调用它。
+
+### 7.1 待办清单
+
+```text
+模型调用 update_todos
+  → parse_todos()：最多 50 项，每项最多 200 字符，最多一项 in_progress
+  → 不合格：返回工具错误，旧清单不变
+  → 合格：session.todos = 新清单
+        → 发出事件，界面刷新
+        → refresh_system()：planning_prompt() 把清单写进系统提示词
+```
+
+清单进入系统提示词，所以压缩和恢复都不会丢，这是它的价值所在。**代价是缓存**：系统提示词在请求的最前面，清单一变，后面的内容都无法命中厂商的提示词缓存。目前接受这个代价，见 [cache-hit-rate](../../cache-hit-rate/04-engineering/technical-design.md)。
+
+### 7.2 计划模式
+
+| 函数 | 做什么 |
+|---|---|
+| `mode_command` | 在本地解析 `/plan`、`/plan off`、`/plan 任务`、`/approve [补充]`。返回直接回复，或改写后的提示词 |
+| `blocked_by_plan_mode` | 唯一的判断依据：需要权限的工具（联网除外）、`run_subagent`，以及除查看和等待之外的团队工具 |
+| `tool_definitions`（`agent.rs`） | 用它过滤工具清单，模型看不到被禁止的工具 |
+| `model_loop`（`agent.rs`） | 执行前再用它检查一次，拦住模型凭空写出的调用 |
+| `parse_plan` | 校验 `present_plan` 的内容，计划文本成为本次任务的回答 |
+
+隐藏和拦截使用同一个函数，避免出现“看不到但能执行”的漏洞。新增工具时只要正确声明 `required_permission`，就会自动遵守计划模式。
+
+联网例外，是因为查资料属于调查，而且仍要逐次审批。MCP 没有例外：服务器自己声明的“只读”不可信。
+
+`/approve` 退出计划模式后发起一个新任务，提示词要求按上面的计划逐步实施。调查过程和计划都还在对话里，所以不需要重新传一遍计划。
+
+## 8. 测试
+
+测试名就是需求清单，可以对照源码阅读：
+
+| 测试 | 覆盖 |
+|---|---|
+| `todos_are_stored_emitted_and_injected_into_the_next_request` | 保存、事件、进入下一次请求 |
+| `invalid_todos_return_a_tool_error_and_keep_the_old_list` | 不合格时保留旧清单 |
+| `todos_survive_resume_and_old_sessions_still_load` | 恢复，以及兼容没有该字段的旧会话 |
+| `plan_toggle_is_local_and_does_not_call_the_model` | 切换模式不花钱 |
+| `plan_mode_hides_and_blocks_side_effects_then_approve_implements` | 隐藏和拦截都生效，批准后恢复 |
+| `present_plan_outside_plan_mode_is_an_error` | 计划模式之外不能提交计划 |
+| `new_conversation_clears_todos` | `/new` 清空清单 |
+| `todo_constraints` | 单元测试：清单约束 |
+| `command_args_requires_word_boundary` | 单元测试：`/planning` 不会被当成 `/plan` |
+
+**覆盖要点**
 
 - 清单：工具调用会更新会话并发出事件；违反约束（两项进行中、超过 50 项）时返回工具错误且清单不变；清单会出现在下一轮的 system 提示中；保存后 `--resume` 可以恢复。
 - 计划模式：`/plan` 只切换模式、不调用模型；发给模型的工具定义里没有写入和 shell 工具；即使模型强行调用 `write_file`，文件也不会被创建；`present_plan` 结束任务并返回计划；`/approve` 退出模式并开始执行，写入工具重新可用；`/plan off` 退出。
 - 子代理：工具列表中没有 `update_todos`，system 提示里也没有清单说明（现有子代理白名单测试覆盖）。
 - `/new`：新会话的 system 提示里不再出现旧清单。
 - 回归：`cargo test --workspace` 和 PTY 验收脚本全部通过。
-
-测试代码：`crates/mako-runtime/tests/planning.rs`（7 个集成测试）和 `agent/planning.rs` 内的单元测试。

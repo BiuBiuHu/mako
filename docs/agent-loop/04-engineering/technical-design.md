@@ -5,6 +5,7 @@
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
 | v1.0 | 2026-12-13 | 初版：按 0.7.0 main 分支代码补写，面向学习 |
+| v1.1 | 2026-12-24 | 增加 5.7：0.8 至 0.11 新增功能在循环中的位置 |
 
 > 阅读前提：知道“大模型 + 工具调用（function calling）”的基本概念即可。本文是整个 Mako 的“心脏”，建议在读其他技术方案之前先读它。
 
@@ -198,6 +199,47 @@ sequenceDiagram
 
 子代理是“同一个 Agent 结构、全新的对话”：克隆 provider、tools、审批控制器，`depth = 1`，`max_steps ≤ 8`，`allowed_tools` 白名单只能比父级更窄，`session_path = None`（不落盘），不能再委派（`depth == 0` 检查）。子代理在父代理的循环里**同步**跑完（`Box::pin(child.run_with_control(...)).await`），结果作为 `run_subagent` 工具的返回值交给父代理。详细规则见 [项目定制技术方案](../../project-customization/04-engineering/technical-design.md)。
 
+### 5.7 0.8 至 0.11 加入的挂接点
+
+前面几节按 0.7.0 编写，主干至今没有变。后来的功能都挂在固定的位置上，一轮的完整顺序现在是：
+
+```text
+model_loop 的一轮
+ 1. deliver_steering()                      插话
+ 2. deliver_team_mail()                     队友消息
+ 3. 用量 ≥ 80% 且压缩不足 3 次 → compact()     PreCompact hook
+ 4. 字节预算检查                              最后一道硬上限
+ 5. complete_with_retry()                   只对 StreamInterrupted 重试，间隔 1 秒、3 秒
+ 6. record_usage()、emit_context_usage()
+ 7a. 没有工具调用：
+      空回答重试一次 → 保存 → 有插话？有队友在工作？Stop hook 阻止？→ 继续
+      都没有 → 结束
+ 7b. 有工具调用：
+      先校验整批（最多 32 个、ID 不重复）
+      逐个分派：控制类工具 → 各自的分支
+               execute_code → 脚本，内部再走 execute_tool_call
+               其余 → execute_tool_call
+      追加 view_image 的图片 → 保存 → 检查取消、hook 要求停止、计划已提交
+```
+
+`execute_tool_call` 是**所有真正执行的工具的唯一入口**，顺序固定：
+
+```text
+子代理白名单 → PreToolUse hook → 团队文件归属 → 审批 → 执行 → PostToolUse hook
+```
+
+Code Mode 脚本、子代理和队友都经过这里，所以新功能不需要各自重写权限检查。这也是读懂后来各篇方案的关键：先找到它挂在上面哪一步。
+
+| 挂接点 | 功能 | 技术方案 |
+|---|---|---|
+| 第 1 步 | 运行中插话 | [mid-run-steering](../../mid-run-steering/04-engineering/technical-design.md) |
+| 第 2 步、7a | 团队 | [agent-team](../../agent-team/04-engineering/technical-design.md) |
+| 第 3 步 | 压缩 | [context-compaction](../../context-compaction/04-engineering/technical-design.md) |
+| 第 5 步 | 断流重试 | [stream-resilience](../../stream-resilience/04-engineering/technical-design.md) |
+| 7a、`execute_tool_call` | Hooks | [hooks](../../hooks/04-engineering/technical-design.md) |
+| 7b | Code Mode | [code-mode](../../code-mode/04-engineering/technical-design.md) |
+| `model_loop` 外层 | 目标模式：反复调用 `model_loop` | [goal-mode](../../goal-mode/04-engineering/technical-design.md) |
+
 ## 6. 关键设计决策汇总
 
 | 决策 | 原因 | 放弃的方案 |
@@ -213,8 +255,8 @@ sequenceDiagram
 
 - 没有并行工具执行，也没有并行子代理（子代理串行，单任务最多 4 次）。
 - 取消不回滚副作用。
-- 轮数、压缩次数、字节预算都是硬编码或配置项，没有“按花费”控制（goal mode PR 引入了 token 预算）。
-- `/plan`、`/approve`、`/skill`、`/agent`、`/compact` 目前仍以字符串前缀的形式进入 Agent（`mode_command`、`strip_prefix`），这是交互复盘中指出的“三层解析”问题的残留；goal mode PR 开始改用类型化的 `RuntimeCommand`。
+- 轮数、压缩次数、字节预算都是硬编码或配置项，普通任务没有“按花费”控制；[目标模式](../../goal-mode/04-engineering/technical-design.md)可以设置 token 预算。
+- `/plan`、`/approve`、`/skill`、`/agent`、`/compact` 目前仍以字符串前缀的形式进入 Agent（`mode_command`、`strip_prefix`），这是交互复盘中指出的“三层解析”问题的残留；目标模式已改用类型化的 `RuntimeCommand`。
 
 ## 8. 测试
 

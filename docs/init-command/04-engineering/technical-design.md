@@ -5,6 +5,7 @@
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
 | v0.1 | 2026-12-11 | 初版：`/init [重点]` 由模型分析仓库并生成或改进根目录指令文件 |
+| v1.0 | 2026-12-24 | 补充关键代码路径与测试对照 |
 
 ## 1. 结论
 
@@ -92,7 +93,43 @@ Mako 在同一目录只加载一个指令文件，并且 `AGENTS.md` 的优先�
 | 新文件过大，占用上下文 | 提示限制篇幅；加载时已有 256 KiB 上限 |
 | 模型把文件写到别的路径 | 提示给出明确路径；写到别处的文件不会被当作根目录指令加载，用户在审批时也能看到路径 |
 
-## 7. 测试计划
+## 7. 关键代码路径
+
+全部在 `crates/mako-runtime/src/agent/init.rs`。
+
+```text
+run_with_control：识别 /init（command_args 要求完整单词，/initial 不算）
+  → run_init(focus)
+      ├─ 计划模式？没有写权限且没有审批？ → 返回说明，不调用模型
+      ├─ instruction_target() → (文件名, 是否已存在)
+      ├─ init_prompt(focus)   → 固定的分析要求 + 目标文件 + 重点
+      ├─ run_inner(prompt)    → 和普通任务完全相同的循环、审批和 /undo
+      └─ 文件写成功了吗？
+           ├─ 是 → reload_project()，下一条消息就能用上新内容
+           └─ 否 → 说明文件没有生成（例如用户拒绝了审批）
+```
+
+| 函数 | 要点 |
+|---|---|
+| `instruction_target` | 按 `INSTRUCTION_FILES` 的优先级找出**当前生效**的文件。这个顺序必须和 `project.rs` 发现文件的顺序一致，否则会改到一个不生效的文件 |
+| `init_prompt` | 不把仓库内容塞进提示词，只说明要查什么，由模型用工具去读 |
+| `run_init` | 只在主代理（`depth == 0`）可用 |
+
+`/init` 本身只有不到一百行，因为它没有引入新的执行方式：它是“一段写得好的提示词 + 前置检查 + 完成后重新加载”。权限、审批、撤销、取消都由已有机制负责。
+
+## 8. 测试
+
+测试名就是需求清单，可以对照源码阅读：
+
+| 测试 | 覆盖 |
+|---|---|
+| `init_creates_agents_md_and_reloads_the_project` | 新建文件并立即生效 |
+| `init_improves_the_file_already_in_effect` | 只有 `CLAUDE.md` 时改它，不新建 |
+| `init_reports_when_no_file_was_written` | 没有写成时如实说明 |
+| `init_refuses_without_write_access_or_in_plan_mode` | 前置检查 |
+| `similar_text_is_not_the_init_command` | 相似文本不误判 |
+
+**覆盖要点**
 
 - 没有指令文件时：提示指向 `AGENTS.md`；模型写入后项目配置自动重新加载，下一轮 system 提示包含新内容。
 - 只有 `CLAUDE.md` 时：提示指向 `CLAUDE.md`，不会新建 `AGENTS.md`。

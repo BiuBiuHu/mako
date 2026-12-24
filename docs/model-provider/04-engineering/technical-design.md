@@ -5,10 +5,11 @@
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
 | v1.0 | 2026-12-13 | 初版：按 0.7.0 main 分支代码补写，覆盖 provider 抽象、OpenAI 兼容协议、SSE 解析、思考内容、重试与超时、厂商配置 |
+| v1.1 | 2026-12-24 | 更正协议数量、提示词缓存与断流重试的说明 |
 
 ## 1. 一句话结论
 
-Mako 用一个 trait `ModelProvider` 抽象“给我消息和工具定义，还我一条 assistant 消息”，目前只有一个实现 `OpenAiCompatible`，通过**配置**（而不是代码）接入通义千问、DeepSeek、智谱 GLM、Kimi、MiniMax 五家国内厂商。流式输出用手写的 SSE 解析器 `Accumulator` 逐块拼出最终消息，同时把正文和思考内容分别实时推给界面。只有收到完整的 `[DONE]` 和合法的 `finish_reason` 才认为这一轮成功，否则**宁可报错也不执行半截工具调用**。
+Mako 用一个 trait `ModelProvider` 抽象“给我消息和工具定义，还我一条 assistant 消息”，有两个实现：`OpenAiCompatible` 和 `AnthropicMessages`，由 `provider::build` 按配置里的 `protocol` 选择。新厂商通过**配置**（而不是代码）接入。本文讲抽象本身和 OpenAI 兼容路径，Anthropic 路径见 [custom-providers](../../custom-providers/04-engineering/technical-design.md)。流式输出用手写的 SSE 解析器 `Accumulator` 逐块拼出最终消息，同时把正文和思考内容分别实时推给界面。只有收到完整的 `[DONE]` 和合法的 `finish_reason` 才认为这一轮成功，否则**宁可报错也不执行半截工具调用**。
 
 ## 2. 要解决的问题
 
@@ -185,8 +186,9 @@ Qwen 的默认 `extra_body`（`crates/mako-sdk/src/config.rs` 的 `Config::defau
 ## 8. 边界与已知限制
 
 - 内置实现 OpenAI Chat Completions 和 Anthropic Messages 两种协议（后者见 [custom-providers](../../custom-providers/04-engineering/technical-design.md)）；OpenAI Responses、Gemini 原生协议需要新的 `ModelProvider` 实现。HTTP 重试、限长、SSE 分帧已抽到 `provider/http.rs` 供各协议共用。
-- 不做 prompt cache 控制、不做多候选（`n` 被禁止覆盖）。
-- 流中途断开不会自动续传。
+- OpenAI 兼容路径不做 prompt cache 控制，依赖厂商的自动缓存；Anthropic 路径会加 `cache_control` 标记。
+- 不做多候选（`n` 被禁止覆盖）。
+- 流中途断开时，SDK 只返回可识别的 `StreamInterrupted` 错误，不续传已收到的部分。由 Agent 用相同的对话整轮重试，见 [stream-resilience](../../stream-resilience/04-engineering/technical-design.md)。
 - `usage` 字段原样保存为 `serde_json::Value`，不同厂商结构不同，上层只读取 `prompt_tokens`。
 
 ## 9. 测试

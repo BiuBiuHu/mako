@@ -1,6 +1,41 @@
-# Mako 技术文档索引
+# Mako 文档
 
-本目录收录 Mako 每个已实现功能的技术方案。每篇方案都按同一结构编写，方便对照学习：
+文档分四层，从会用到会改。每一层都可以单独读，需要时再往下走：
+
+| 层次 | 回答什么 | 适合谁 | 入口 |
+|---|---|---|---|
+| 1. 使用手册 | 怎么做 | 所有用户 | [guide/](guide/README.md) |
+| 2. 原理 | 为什么是这样 | 想用得更好、更放心的用户 | [concepts/](concepts/README.md) |
+| 3. 参考手册 | 某项功能的全部细节 | 需要配置或接入的用户 | [见下表](#参考手册) |
+| 4. 技术方案 | 代码怎么实现，为什么这样设计 | 开发者 | [见下文](#技术方案) |
+
+## 按目的选择
+
+| 我想 | 建议顺序 |
+|---|---|
+| 尽快用起来 | [快速上手](guide/getting-started.md) → [配置模型](guide/models.md) → [常见任务怎么做](guide/workflows.md) |
+| 弄懂原理 | [Mako 是怎么工作的](concepts/how-mako-works.md) → [上下文与费用](concepts/context.md) → [权限与安全](concepts/permissions-and-safety.md) |
+| 给团队配置 | [扩展机制怎么选](concepts/extending.md) → [项目定制](project-customization.md) → [Hooks](hooks.md) |
+| 放进脚本或 CI | [脚本与自动化](guide/automation.md) → [权限与安全](concepts/permissions-and-safety.md) |
+| 参与开发 | [多包架构](architecture.md) → [学习路线](#学习路线推荐顺序) |
+| 解决报错 | [常见问题](guide/troubleshooting.md) |
+
+## 参考手册
+
+| 文档 | 内容 |
+|---|---|
+| [installation.md](installation.md) | 安装、升级、回退、卸载 |
+| [custom-providers.md](custom-providers.md) | 自定义模型供应商的全部字段 |
+| [project-customization.md](project-customization.md) | 指令、规则、技能、子代理 |
+| [mcp.md](mcp.md) | 接入外部工具服务器 |
+| [hooks.md](hooks.md) | 固定时机自动运行的命令 |
+| [web-search.md](web-search.md) | 联网搜索与网页读取 |
+| [runtime-protocol.md](runtime-protocol.md) | `mako serve` 的 JSONL 协议 |
+| [guide/configuration.md](guide/configuration.md) | 配置项、环境变量、文件位置 |
+
+## 技术方案
+
+每个已实现的功能都有一篇技术方案，放在 `docs/<功能>/04-engineering/technical-design.md`，按同一结构编写：
 
 1. **一句话结论**：这个功能是什么、核心思路是什么
 2. **要解决的问题**：为什么需要它、难点在哪
@@ -10,11 +45,11 @@
 6. **边界与已知限制**
 7. **测试**：哪些测试覆盖了它，测试名本身就是需求清单
 
-> 约定：每个功能的技术方案放在 `docs/<功能>/04-engineering/technical-design.md`。新功能在同一个 PR 中提交技术方案。
+> 约定：新功能在同一个 PR 中提交技术方案，并更新本页。改变了用户能看到的行为时，同时更新使用手册；改变了工作原理时，同时更新 concepts。
 
-## 学习路线（推荐顺序）
+### 学习路线（推荐顺序）
 
-如果你想从零理解 Mako 是怎么工作的，按下面的顺序读，每一步都建立在上一步之上：
+先读一遍[原理](concepts/README.md)建立整体印象，再按下面的顺序对照源码读，每一步都建立在上一步之上：
 
 | 步骤 | 读什么 | 读完能回答 |
 |---|---|---|
@@ -28,9 +63,9 @@
 | 8 | [TUI 架构与交互模型](tui-architecture/04-engineering/technical-design.md) | 终端界面怎么做到流畅且不丢状态 |
 | 9 | 按兴趣读下面的功能方案 | |
 
-## 全部技术方案
+### 全部技术方案
 
-### 核心执行
+#### 核心执行
 
 | 功能 | 技术方案 | 主要代码 |
 |---|---|---|
@@ -44,7 +79,7 @@
 | Runtime 控制层、事件/快照、`serve` JSONL 协议 | [runtime-control](runtime-control/04-engineering/technical-design.md) | `crates/mako-runtime/src/control.rs`、`events.rs`、`apps/mako/src/bridge.rs` |
 | 会话持久化、恢复、`/new`、`/resume` | [session-persistence](session-persistence/04-engineering/technical-design.md) | `crates/mako-runtime/src/session.rs`、`history.rs` |
 
-### 工具与安全
+#### 工具与安全
 
 | 功能 | 技术方案 | 主要代码 |
 |---|---|---|
@@ -56,7 +91,7 @@
 | Hooks：工具调用前后、提交消息、结束前等时机自动运行用户命令（兼容 Claude Code 格式） | [hooks](hooks/04-engineering/technical-design.md) | `crates/mako-sdk/src/hooks.rs`、`crates/mako-runtime/src/agent/hooks.rs` |
 | 联网搜索 `web_search` 与网页读取 `web_fetch` | [web-search](web-search/04-engineering/technical-design.md) | `crates/mako-sdk/src/web/` |
 
-### 上下文管理
+#### 上下文管理
 
 | 功能 | 技术方案 | 主要代码 |
 |---|---|---|
@@ -66,7 +101,7 @@
 | 提示词缓存命中率（状态栏与 `/context`） | [cache-hit-rate](cache-hit-rate/04-engineering/technical-design.md) | `crates/mako-sdk/src/provider/cache.rs`、`crates/mako-runtime/src/agent/usage.rs` |
 | 图片多模态输入 | [image-input](image-input/04-engineering/technical-design.md) | `crates/mako-sdk/src/image.rs` |
 
-### 任务组织与项目定制
+#### 任务组织与项目定制
 
 | 功能 | 技术方案 | 主要代码 |
 |---|---|---|
@@ -77,7 +112,7 @@
 | 项目定制（AGENTS.md、rules、skills、subagents） | [project-customization](project-customization/04-engineering/technical-design.md) | `crates/mako-sdk/src/project.rs`、`crates/mako-runtime/src/agent/extensions.rs` |
 | `/init` 生成项目指令文件 | [init-command](init-command/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent/init.rs` |
 
-### 界面与宿主
+#### 界面与宿主
 
 | 功能 | 技术方案 | 主要代码 |
 |---|---|---|
@@ -89,7 +124,7 @@
 | API Key 凭证管理与模型切换 | [credentials-model-switching](credentials-model-switching/04-engineering/technical-design.md) | `apps/mako/src/secrets.rs`、`ui.rs`、`preferences.rs` |
 | 发布、安装与自更新 | [cli-distribution](cli-distribution/04-engineering/technical-design.md) | `apps/mako/src/update.rs`、`install.sh`、`scripts/package_release.py` |
 
-### 质量保障
+#### 质量保障
 
 | 功能 | 技术方案 | 主要代码 |
 |---|---|---|
@@ -114,19 +149,14 @@
 
 - [2026-12-15 macOS 试用问题与截图](triage/2026-12-15-macos-preview/README.md)：响应中断、思考区抖动与显示上限、100 轮暂停。
 
-## 其它文档
+## 开发与发布资料
 
 | 文档 | 内容 |
 |---|---|
-| [architecture.md](architecture.md) | 多包架构、依赖边界、MyGo GUI 接入方向 |
-| [runtime-protocol.md](runtime-protocol.md) | `mako serve` JSONL 协议使用手册 |
-| [project-customization.md](project-customization.md) | 项目定制使用手册 |
-| [custom-providers.md](custom-providers.md) | 自定义模型供应商使用手册 |
-| [mcp.md](mcp.md) | MCP 服务器配置手册 |
-| [hooks.md](hooks.md) | Hooks 配置手册 |
-| [web-search.md](web-search.md) | 联网搜索与网页读取使用手册 |
-| [installation.md](installation.md) | 安装说明 |
+| [architecture.md](architecture.md) | 多包架构、依赖边界、GUI 接入方向 |
 | [macos-signing.md](macos-signing.md) | macOS 签名与公证操作 |
 | `*/04-engineering/implementation-plan.md`、`code-review.md` | 早期功能的实施计划与评审记录 |
 | `*/05-testing/` | 测试策略与测试报告 |
 | `*/06-ops/` | 发布计划、发布说明、对账记录 |
+
+最后三类是当时的记录，不随代码更新。了解现状请看技术方案。

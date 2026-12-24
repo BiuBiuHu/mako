@@ -5,6 +5,7 @@
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
 | v0.1 | 2026-12-11 | 初版：插话队列、步骤边界注入、`steer` 协议命令、TUI 运行中 Enter 发送 |
+| v1.0 | 2026-12-24 | 补充时序、关键代码路径与测试对照 |
 
 ## 1. 结论
 
@@ -109,7 +110,63 @@
 | 宿主状态过期，插话送进了别的任务 | 必须带 `run_id`，不匹配时拒绝 |
 | 插话过多撑满上下文 | 每个任务最多 8 条、每条最多 16 KiB；自动压缩仍然生效 |
 
-## 7. 测试计划
+## 7. 关键代码路径
+
+### 7.1 数据结构
+
+```rust
+// crates/mako-runtime/src/agent/steering.rs
+type Steering = Arc<Mutex<VecDeque<String>>>;
+const MAX_QUEUED: usize = 8;
+const MAX_STEER_BYTES: usize = 16 * 1024;
+```
+
+`Agent` 和 `RuntimeHandle` 各持有一份 `Arc`，指向同一个队列。这是整个设计的核心：任务运行时 `Agent` 被独占，界面拿不到它的锁，但可以只锁住这个很小的队列。
+
+### 7.2 时序
+
+```mermaid
+sequenceDiagram
+  participant U as 用户
+  participant H as RuntimeHandle::steer
+  participant Q as 队列
+  participant L as model_loop
+  L->>L: 第 N 轮：正在执行工具
+  U->>H: 输入文字，Enter
+  H->>H: 检查长度、run_id、任务是否在运行
+  H->>Q: push_back
+  H-->>U: SteeringQueued 事件
+  L->>L: 第 N 轮的工具全部执行完，结果写入对话
+  L->>Q: 第 N+1 轮开头 deliver_steering()：drain
+  L->>L: 追加为 user 消息，前面带说明
+  L-->>U: SteeringDelivered 事件
+  L->>L: 请求模型，此时能看到新消息
+```
+
+### 7.3 关键函数
+
+| 函数 | 位置 | 要点 |
+|---|---|---|
+| `RuntimeHandle::steer` | `control.rs` | 持有 `state` 锁时检查 `run_id`，再入队。两步在同一把锁内完成，任务不会在检查之后、入队之前结束 |
+| `deliver_steering` | `agent/steering.rs` | 只在每轮开头调用，此时对话以用户消息或完整的工具结果结尾，插入不会破坏配对 |
+| `has_steering` | 同上 | 模型给出最终回答时检查，不为空就再来一轮，而不是结束任务 |
+| 任务收尾 | `control.rs` | `drain` 剩余消息，通过 `SteeringDropped` 还给用户 |
+
+锁的顺序固定为先 `state` 后 `steering`；`Agent` 一侧只取 `steering`，不会形成死锁。持锁期间没有 `.await`，所以用标准库的 `Mutex` 即可。
+
+## 8. 测试
+
+测试名就是需求清单，可以对照源码阅读：
+
+| 测试 | 覆盖 |
+|---|---|
+| `steering_during_a_tool_step_arrives_after_the_tool_results` | 位置正确，会话仍然合法 |
+| `steering_during_the_final_answer_extends_the_run` | 最后一刻的插话不会丢 |
+| `steering_is_validated` | 空内容、过长、错误的 `run_id`、超过 8 条 |
+| `undelivered_steering_is_returned_and_never_leaks_into_the_next_run` | 没送达的交还，不混进下一个任务 |
+| `steering_while_planning_revises_the_plan` | 计划模式下继续修改计划 |
+
+**覆盖要点**
 
 - 在工具执行期间插话：下一次模型请求包含该消息，并且位于工具结果之后；会话校验通过。
 - 在最后一次模型调用期间插话：任务不结束，多一轮来回应；结果是第二次回答。

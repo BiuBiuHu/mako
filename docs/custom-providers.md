@@ -1,5 +1,7 @@
 # 自定义模型供应商
 
+> 第一次配置？[配置模型](guide/models.md)有分步说明，包括怎么填密钥。想知道地址、协议、Key 各起什么作用，见[模型、协议和密钥](concepts/models-and-protocols.md)。本文是完整参考。
+
 Mako 内置了通义千问、千问 Token Plan、DeepSeek、智谱 GLM、Kimi、MiniMax。要接入其他服务（公司网关、OpenRouter 之类的聚合平台、各家的 Anthropic 兼容端点、本机的 Ollama/vLLM），在用户配置里加一个供应商即可，不用改代码。技术细节见[技术方案](custom-providers/04-engineering/technical-design.md)。
 
 ## 1. 生成用户配置
@@ -50,6 +52,7 @@ extra_body = { max_tokens = 32000, thinking = { type = "enabled", budget_tokens 
 ## 4. 鉴权头和固定请求头
 
 ```toml
+[providers.my-gateway]                 # 写在供应商小节里，其他字段同上
 auth_header = "api-key"                # Key 放在哪个头；默认 OpenAI 用 Authorization: Bearer，Anthropic 用 x-api-key
 headers = { "X-Title" = "Mako" }       # 不含密钥的固定头
 ```
@@ -96,3 +99,37 @@ api_key_env = "LOCAL_API_KEY"
 | `headers` | 否 | 固定请求头，最多 32 个，不能含凭证 |
 
 供应商名字只能用字母、数字、`-`、`_`、`.`，最长 64 个字符。配置写错时 Mako 会报错并指出文件和字段，不会悄悄退回内置配置。
+
+### 几个容易混淆的字段
+
+**`context_window` 和 `max_context_tokens`**：前者描述某个模型的实际能力，写在供应商里；后者是你给所有模型设的统一上限，写在文件顶层，优先级更高。想修正错误的窗口用前者，想省钱用后者。
+
+**`model` 和 `models`**：`model` 是默认值，`models` 只影响 F2 里列出什么。不在列表里的 ID 也可以手动输入。
+
+**`api_key_env` 和 `auth_header`**：前者决定 Key **从哪里读**，后者决定 Key **放在请求的哪里**。
+
+**`extra_body` 和 `headers`**：前者加进请求的 JSON 内容，后者加进 HTTP 头。厂商文档里的参数大多属于前者。
+
+## 8. 验证一个新供应商
+
+按顺序检查，每一步只验证一件事：
+
+| 步骤 | 命令 | 通过说明 |
+|---|---|---|
+| 1 | `mako providers` | 配置文件的格式正确，已经加载 |
+| 2 | `mako run --provider 名字 "回复 ok"` | 地址、协议、Key、模型 ID 都对 |
+| 3 | `mako run --provider 名字 "列出当前目录的文件"` | 模型会使用工具。输出里应有 `[工具] list_files` |
+| 4 | `mako run --provider 名字 --image a.png "图里是什么"` | 图片可用。需要先配置 `vision_models` |
+
+第 3 步最容易被忽略。能聊天不代表能用工具，而没有工具，Mako 就读不了文件也改不了代码。
+
+第 2 步失败时，可以用 `curl` 排除 Mako 的因素：
+
+```sh
+curl https://gateway.example.com/v1/chat/completions \
+  -H "Authorization: Bearer $MY_GATEWAY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"my-model","messages":[{"role":"user","content":"ok"}]}'
+```
+
+`curl` 也失败，就是地址、Key 或服务的问题；`curl` 成功而 Mako 失败，请对照 `/status` 里显示的地址。报错的含义见[常见问题](guide/troubleshooting.md#模型连接)。

@@ -5,6 +5,7 @@
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
 | v0.1 | 2026-12-11 | 初版：按 token 估算触发、两阶段压缩、`/compact`、归档与事件 |
+| v1.0 | 2026-12-24 | 补充关键代码路径与测试对照；更正默认预算和已完成的后续项 |
 
 ## 1. 结论
 
@@ -94,7 +95,7 @@ coding agent 的上下文主要被工具输出占满（读文件、测试日志�
 
 ### 5.1 配置
 
-`Config` 新增字段 `max_context_tokens`，默认 128,000，取值不能小于 4,096。已有配置文件不需要修改。
+`Config` 新增字段 `max_context_tokens`，取值不能小于 4,096。不写时跟随当前模型的窗口，窗口未知时按 128,000（`Agent::context_budget`）。已有配置文件不需要修改。
 
 ### 5.2 Runtime 流程
 
@@ -135,7 +136,95 @@ JSONL 新增 progress 事件 `{"type":"context_compacted", ...}`。这是新增�
 | Qwen 推理密文必须原样回传 | 只删除被摘要掉的消息，保留的尾部消息不动，其中的 `extra` 字段原样保留 |
 | 子代理 | 子代理有独立会话，同样适用这套逻辑，不需要额外处理 |
 
-## 7. 测试计划
+## 7. 关键代码路径
+
+代码集中在 `crates/mako-runtime/src/agent/compaction.rs`，触发点在 `agent.rs` 的 `model_loop`。
+
+### 7.1 常量
+
+| 常量 | 值 | 含义 |
+|---|---|---|
+| `COMPACT_RATIO` | 0.8 | 用量达到预算的多少时触发 |
+| `MAX_AUTO_COMPACTIONS` | 3 | 单次任务最多自动压缩几次 |
+| `KEEP_RECENT_TOOL_RESULTS` | 8 | 裁剪时保留最近几条工具结果 |
+| `PRUNE_MIN_BYTES` | 1000 | 小于这个字节数的结果不裁剪，裁了也省不下多少 |
+| `PRUNE_HEAD_CHARS` | 400 | 被裁剪的结果保留开头多少字符 |
+| `TAIL_RATIO` | 0.3 | 摘要后保留多大比例的最近原文 |
+| `SUMMARY_MAX_OUTPUT_TOKENS` | 32768 | 摘要请求的输出上限 |
+
+### 7.2 用量怎么算：`estimated_tokens`
+
+```text
+有厂商报告：上次的 prompt_tokens + 之后新增消息的估算
+没有报告：  全部消息和工具定义的估算
+估算规则：  estimate_tokens(bytes) = ceil(bytes / 3)，每张图片另加 1500
+```
+
+`record_usage` 在每次模型返回后记下 `(prompt_tokens, 当时的消息条数)`，下次只需要估算新增的部分，误差不会累积。切换模型时这个基线会清空，因为不同模型的分词方式不同。
+
+### 7.3 一次压缩的调用顺序
+
+```mermaid
+sequenceDiagram
+  participant L as model_loop
+  participant C as compact()
+  participant P as ModelProvider
+  participant F as 会话文件
+  L->>L: estimated_tokens >= compact_threshold ?
+  L->>C: compact(manual = false)
+  C->>C: PreCompact hooks（只通知）
+  C->>C: 克隆 session，在副本上操作
+  C->>C: prune_tool_results()
+  alt 手动触发，或裁剪后仍超过阈值
+    C->>C: cut_point() 选切点
+    C->>P: summarize()：不带工具、关闭思考
+    P-->>C: 摘要
+    opt 输出被截断（OutputTruncated）
+      C->>P: retry_cut() 缩小范围，只重试一次
+    end
+    C->>C: 摘要 + 尾部原文
+  end
+  C->>C: validate()
+  C->>F: 原会话归档为 .compact-N.json
+  C->>F: 新会话替换 self.session 并 checkpoint
+  C-->>L: ContextCompacted 事件
+```
+
+**在副本上操作**是这段代码最重要的性质：摘要失败、校验失败、用户取消时直接返回错误，`self.session` 从未被改动，用户不会丢失对话。
+
+### 7.4 关键函数
+
+| 函数 | 做什么 | 要点 |
+|---|---|---|
+| `prune_tool_results` | 从后往前数，跳过最近 8 条工具结果，其余大结果只留开头 | 消息条数和 `tool_call_id` 不变，所以对话仍然合法 |
+| `cut_point` | 从末尾累计字节，让保留的尾部约占**预算**的 30% | 切点不能落在 `tool` 消息上，否则工具结果会失去对应的调用 |
+| `render_transcript` | 把要总结的消息转成纯文本，每条最多 2000 字符 | 总长限制在预算的一半，超出时丢弃中间部分，但**保留第一条用户消息**，那是任务的由来 |
+| `summarize` | 发一次独立请求 | 不带工具，避免模型去干活；关闭思考，避免思考占满输出 |
+| `retry_cut` | 摘要被截断时只总结较早的一半 | 只有一轮对话、无处可切时不重试 |
+| `archive_path` | 找到第一个未占用的 `.compact-N.json` | 不覆盖已有归档 |
+| `manual_compact` | `/compact [重点]` 的入口 | 不看阈值，直接进入摘要这一步，重点拼进摘要要求里。对话太短、没有可切的位置时不改动 |
+
+摘要并入尾部的第一条用户消息；如果尾部不是以用户消息开头，就单独作为一条用户消息插入。
+
+## 8. 测试
+
+测试名就是需求清单，可以对照源码阅读：
+
+| 测试 | 覆盖 |
+|---|---|
+| `pruning_old_tool_output_is_enough_and_needs_no_summary_call` | 只裁剪就够时，不发摘要请求 |
+| `manual_compact_summarizes_with_focus_and_archives_the_original` | `/compact 重点`：重点进入请求，原对话有归档 |
+| `automatic_compaction_stops_after_three_attempts` | 第 4 次不再压缩，避免反复花钱 |
+| `short_conversation_is_left_untouched_by_manual_compact` | 对话太短时不改动 |
+| `summary_request_turns_thinking_off_and_sets_its_own_output_limit` | 摘要请求关闭思考，单独设置输出上限 |
+| `truncated_summary_is_retried_once_over_less_history` | 被截断后缩小范围重试一次 |
+| `summary_truncated_twice_leaves_the_session_unchanged` | 两次都失败时会话不变 |
+| `single_turn_summary_that_is_truncated_is_not_retried` | 无处可切时不重试 |
+| `cut_point_never_splits_tool_results` | 单元测试：切点不拆开调用和结果 |
+| `prune_keeps_recent_and_small_results` | 单元测试：最近的和小的结果不裁剪 |
+| `transcript_drops_oldest_middle_but_keeps_first_request` | 单元测试：转录稿保留第一条请求 |
+
+**覆盖要点**
 
 - 单元/集成测试（本地模拟模型）：
   - 超过阈值后自动裁剪旧工具输出，任务继续完成，并且不调用摘要。
@@ -147,8 +236,8 @@ JSONL 新增 progress 事件 `{"type":"context_compacted", ...}`。这是新增�
   - 配置中 `max_context_tokens` 的默认值和校验。
 - 回归：`cargo test --workspace` 全部通过。
 
-## 8. 后续
+## 9. 后续
 
-- 在 TUI 状态栏显示上下文占用（类似 Claude Code 的 `/context`）。
+- ~~在 TUI 状态栏显示上下文占用~~：已实现，见 [context-usage](../../context-usage/04-engineering/technical-design.md)。
 - 项目指令里的“压缩说明”段落自动并入摘要提示。
 - P2 的检查点功能复用 `.compact-N.json` 归档。

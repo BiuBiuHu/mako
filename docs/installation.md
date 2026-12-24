@@ -1,71 +1,129 @@
 # 安装与升级
 
-当前发行版仅支持 macOS Apple Silicon（M 系列芯片，macOS 11+）。终端用户无需 Rust、Cargo、Python 或源码。请先从 [Releases](https://github.com/BiuBiuHu/mako/releases) 选择正式版本。
+目前提供 Apple 芯片 Mac 的安装包，需要 macOS 11 或更高版本。不需要安装 Rust、Python，也不需要登录 GitHub。Intel Mac、Linux 和 Windows 暂无安装包。
 
-## 官网公开下载
-
-从 [Mako 官网](https://biubiuhu.github.io/mako/) 或公开的 [GitHub Releases](https://github.com/BiuBiuHu/mako/releases) 下载，不需要登录。
-
-推荐在终端中直接安装，脚本会验证 SHA-256 后安装同一正式程序：
+## 安装
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL \
   https://biubiuhu.github.io/mako/install-mako.sh | sh
 ```
 
-安装到 ~/.local/bin，并为默认用户 shell 配置 PATH；重新打开终端执行 mako。自定义目录与 MAKO_NO_MODIFY_PATH 变量同下文安装器。
+重新打开终端，确认安装成功：
 
-也可手动下载压缩包到“下载”目录后执行：
+```sh
+mako --version
+```
+
+不想直接运行网上的脚本，可以先下载，看过内容再执行：
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://biubiuhu.github.io/mako/install-mako.sh -o install-mako.sh
+less install-mako.sh
+sh install-mako.sh
+```
+
+### 安装脚本做了什么
+
+1. 检查系统是不是 Apple 芯片的 Mac。
+2. 从 GitHub Releases 下载程序和摘要文件。
+3. 核对 SHA-256，再核对 Mako 的开发者签名。任何一项不符就停止，**不会运行下载的程序**。
+4. 试运行一次，确认能启动、版本正确。
+5. 放到 `~/.local/bin/mako`。
+6. 如果这个目录不在 `PATH` 里，在 `.zshrc`（或 `.bashrc`、`.profile`）末尾加一行。
+
+SHA-256 能发现下载损坏，但它和程序来自同一处，不能证明来源；签名才能证明程序确实由 Mako 的开发者发布。
+
+全程不需要管理员权限，也不修改系统安全设置。重复运行就是升级到最新版本。
+
+### 安装选项
+
+| 环境变量 | 作用 | 默认值 |
+|---|---|---|
+| `MAKO_INSTALL_DIR` | 安装目录 | `~/.local/bin` |
+| `MAKO_VERSION` | 安装指定版本，如 `0.10.0` | 最新版本 |
+| `MAKO_NO_MODIFY_PATH` | 设为 `1` 时不修改 shell 配置 | 不设 |
+
+变量要传给 `sh`，而不是 `curl`：
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://biubiuhu.github.io/mako/install-mako.sh \
+  | MAKO_INSTALL_DIR="$HOME/tools/bin" sh
+```
+
+使用自定义目录时，脚本不会修改 `PATH`，只提示你怎么添加。
+
+### 手动安装
+
+在 [Releases](https://github.com/BiuBiuHu/mako/releases) 下载 `mako-版本-aarch64-apple-darwin.tar.gz`，然后：
 
 ```sh
 mkdir -p "$HOME/.local/bin"
-tar -xzf "$HOME/Downloads/mako-0.6.0-aarch64-apple-darwin.tar.gz" \
+tar -xzf "$HOME/Downloads/mako-0.11.0-aarch64-apple-darwin.tar.gz" \
   -C "$HOME/.local/bin" mako
-"$HOME/.local/bin/mako"
+"$HOME/.local/bin/mako" --version
 ```
 
-0.6.0 使用 Developer ID 签名，浏览器下载的程序首次启动时可能需要联网验证。先核对来源与 SHA-256，再按系统提示在“系统设置 → 隐私与安全性”中确认是否允许打开。安装器不修改系统安全设置；未自动移除浏览器下载的 quarantine 标记。
+把 `0.11.0` 换成你下载的版本。浏览器下载的程序带有隔离标记，首次启动时 macOS 可能要联网验证。如果被拦下，确认来源无误后，在“系统设置 → 隐私与安全性”里允许。
 
-如下载目录不同，替换上面的压缩包路径。可将 ~/.local/bin 加入 PATH，以后直接运行 mako。首次启动在界面配置模型 API Key。
-
-要升级，可以从官网覆盖安装新版本。安装前会校验 SHA-256。
-
-## 名称兼容
-
-正式命令为 `mako`；源码启动脚本 `./han-agent` 会转发到 `./mako`。旧版 `.han-agent/` 项目配置、模型偏好、会话与系统凭证保留；新项目使用 `.mako/`。旧 HAN_AGENT_INSTALL_DIR / HAN_AGENT_VERSION / HAN_AGENT_NO_MODIFY_PATH 安装变量继续兼容，新的 MAKO_* 优先。仓库地址现为 [BiuBiuHu/mako](https://github.com/BiuBiuHu/mako)。
-
-## 启动与升级
-
-重新打开终端后执行：
+## 升级
 
 ```sh
-mako                 # 直接进入 TUI
-mako tui --workspace /path/to/project
-mako --version
-mako update --check   # 仅显示本地和发布版本
-mako update           # 校验并升级当前二进制，无需编译
-mako update --version 0.5.1 --force  # 示例：显式回滚至上一个版本
+mako update --check     # 只查看有没有新版本
+mako update             # 升级
 ```
 
-更新不会删除会话、模型偏好或系统凭证。下载失败、摘要不符、目标不支持、版本无法启动时保留当前程序。当前版本相同不会重复下载，低版本需要 `--force`。不要从源码构建目录使用 update，建议更新安装目录中的副本；包管理器安装的程序应由对应管理器更新。安装器可重复运行以更新。
+升级同样会核对摘要和签名，全部通过之后才替换当前程序。中途失败时，旧版本保持不变。会话、模型偏好和保存的 Key 都会保留。
 
-macOS 默认安装到 `~/.local/bin`；缺少 PATH 时为 zsh/bash/其它 shell 的 `.zshrc`/`.bashrc`/`.profile` 增加一行，当前终端需重新加载；自定义目录只显示 PATH 指引。无需管理员权限。
+正在运行的 Mako 不受影响，重新启动后使用新版本。
+
+### 回退到旧版本
 
 ```sh
-MAKO_INSTALL_DIR="$HOME/tools/bin" sh install.sh
-MAKO_VERSION=0.6.0 MAKO_NO_MODIFY_PATH=1 sh install.sh
+mako update --version 0.10.0 --force
 ```
 
-## 平台与依赖
-
-唯一发行 target 为 `aarch64-apple-darwin`，需要 Apple Silicon Mac 和 macOS 11+。Intel Mac、Linux、Windows 暂不提供发行包；历史平台代码与安装脚本不代表当前支持承诺。使用原生 arm64 终端安装，Rosetta x86_64 终端会被拒绝。
-
-公开的 0.5.1 及更早版本使用临时签名。首次切换到 Developer ID 签名版时，macOS 可能要求重新授权读取旧条目 `han-agent.api-key`。确认是自己启动的可信 Mako 后，可以输入登录钥匙串密码并选「始终允许」。选择「允许」只对本次读取生效。不同厂商或 API 地址的条目需要分别授权。
-
-自 0.6.0 起使用固定标识 `io.github.biubiuhu.mako` 和同一开发团队。钥匙串锁定或访问策略变更时，仍可能需要确认。Mako 不修改钥匙串访问控制。代码签名与 Apple 公证是独立步骤，公证状态以各版本发布说明为准。
-
-Release 的 `.tar.gz` 包含二进制、LICENSE 和 README；`.bin` 独立资产供安装器与 updater 使用。`release-manifest.json` 记录源码提交、平台、摘要与大小，`SHA256SUMS` 覆盖所有发布文件。摘要提供下载完整性校验，信任根是维护者的 GitHub 仓库和 HTTPS，不把同源摘要等同于独立数字签名。
+`--force` 表示你确实想安装更低的版本。旧版本可能无法识别新版本写入的会话或配置。
 
 ## 卸载
 
-删除安装目录中的 `mako`，并按需移除安装器增加的 PATH 项。项目 `.mako/` 会话和系统凭证默认保留，由用户决定是否清理。
+```sh
+rm ~/.local/bin/mako
+```
+
+其余内容按需清理：
+
+| 内容 | 位置 |
+|---|---|
+| shell 配置里的 `PATH` | `~/.zshrc` 等文件里 `# Mako` 下面的一行 |
+| 用户配置 | `~/.mako/` |
+| 会话、图片、上次使用的模型 | 各项目的 `.mako/` 下。注意其中的 `rules/`、`skills/` 可能是团队共享的 |
+| 保存的 API Key | “钥匙串访问”里名为 `han-agent.api-key` 的条目 |
+
+## 常见问题
+
+**`command not found: mako`**
+
+重新打开终端。仍然不行时，运行 `echo $PATH`，看有没有 `~/.local/bin` 的完整路径。
+
+**提示仅支持 macOS Apple Silicon**
+
+系统不受支持，或者终端正以 Rosetta 方式运行。运行 `uname -m`，应当显示 `arm64`。
+
+**升级后 macOS 又要求访问钥匙串**
+
+钥匙串按程序的签名授权。0.5.1 及更早版本使用临时签名，换到之后的版本时要重新确认一次。弹窗要的是**登录密码**，选“始终允许”后不再询问；只选“允许”则每次都会问。不同厂商、不同地址的 Key 是不同的条目，要分别授权。
+
+**下载很慢或失败**
+
+设置 `HTTPS_PROXY` 后重试，或者用浏览器下载后手动安装。
+
+**从源码构建的副本能用 `mako update` 吗**
+
+不建议，它会覆盖构建目录里的文件。请把安装的副本和源码分开。
+
+## 名称兼容
+
+Mako 原名 Han Agent。旧的 `.han-agent/` 项目配置、会话和已保存的 Key 仍然可用，新项目使用 `.mako/`。安装脚本也接受旧的 `HAN_AGENT_*` 变量，与 `MAKO_*` 同时存在时以后者为准。
+
+打包、签名和升级的实现见[技术方案](cli-distribution/04-engineering/technical-design.md)。

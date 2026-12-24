@@ -56,7 +56,7 @@ Hooks 让用户在 Agent 循环的固定位置自动运行自己的 shell 命令
 - `http` / `prompt` / `agent` / `mcp_tool` 类型的 handler：只支持 `command`。
 - `SessionEnd`、`Notification`、`PermissionRequest`、`PostToolUseFailure` 等其它事件。
 - 异步 hook（`async`）、`if` 条件、`once`、`onFailure`。
-- 用户级全局配置目录（Mako 目前没有 `~/.mako`，用户配置只能通过 `--config`）。
+- ~~用户级全局配置目录~~：本方案编写时还没有。之后由 [custom-providers](../../custom-providers/04-engineering/technical-design.md) 加入了 `~/.mako/config.toml`，用户 hooks 可以写在里面。
 - 读取 `.claude/settings.json`：理由见 4.6。
 
 ## 4. 架构与数据流

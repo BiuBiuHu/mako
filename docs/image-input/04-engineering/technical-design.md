@@ -5,6 +5,7 @@
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
 | v0.1 | 2026-12-13 | 初版：消息图片附件、OpenAI 兼容 `image_url` 序列化、`view_image` 工具、TUI 粘贴/拖入/剪贴板附图、`run --image`、模型视觉能力判断 |
+| v1.0 | 2026-12-24 | 补充关键代码路径与测试对照 |
 
 ## 1. 结论
 
@@ -132,7 +133,69 @@ OpenAI Chat Completions 的 `tool` 消息内容只能是文字（多数兼容厂
 | `mako-tui` | 附件状态、Ctrl+V/Alt+V、拖入路径、`/image`、Backspace 删除、提示 |
 | `apps/mako` | `run --image`（可重复） |
 
-## 6. 验证
+## 6. 关键代码路径
+
+### 6.1 一张图片的完整路径
+
+```mermaid
+flowchart LR
+  A[拖入路径 / Ctrl+V / --image] --> B[ImageRef::from_file<br/>from_bytes]
+  B --> C[sniff：按文件头识别格式<br/>检查 5 MiB]
+  C --> D[提交任务]
+  D --> E[store_images → persist<br/>.mako/images/sha256.ext]
+  E --> F[Message::user_with_images<br/>会话里只有引用]
+  F --> G[wire_messages<br/>发送前展开为 data URL]
+  H[view_image 工具] --> I[read_workspace_image<br/>路径检查]
+  I --> E
+```
+
+### 6.2 关键函数
+
+| 位置 | 函数 | 要点 |
+|---|---|---|
+| `crates/mako-sdk/src/image.rs` | `sniff` | 只看文件头的几个字节。改了扩展名的文件不会被误判，也不会把任意文件当成图片发出去 |
+| 同上 | `ImageRef::persist` | 文件名是内容的 SHA-256，同一张图只存一份，重复写入没有副作用 |
+| 同上 | `ImageRef::data` | 先用内存缓存，再读文件并**重新计算哈希**。文件被替换时返回错误，不会发送另一张图 |
+| 同上 | `pasted_image_paths` | 识别拖放产生的各种写法：引号、反斜杠转义、`file://`、百分号编码。只要有一项不是图片，就按普通文字处理 |
+| 同上 | `read_workspace_image` | 复用 `resolve_in`，和 `read_file` 的路径规则一致 |
+| `crates/mako-sdk/src/provider.rs` | `wire_messages` | 发送前的唯一转换点，见下 |
+| `crates/mako-sdk/src/config.rs` | `supports_images` | 配置优先，其次内置名单 |
+| `crates/mako-runtime/src/agent.rs` | `view_image` | 图片先放进 `viewed`，整批工具执行完后再作为一条用户消息追加 |
+| `crates/mako-tui/src/lib.rs` | `View::attach` | 当前模型不支持时直接拒绝，不进入对话 |
+
+### 6.3 `wire_messages`：保证旧图片不会毁掉会话
+
+它把每张图片变成下面两种结果之一：
+
+```text
+能发送   → {"type":"image_url", …}
+不能发送 → 在文字里注明原因：当前模型不支持 / 较早的图片已省略 / 文件已不可用
+```
+
+任何情况下都不报错。原因是图片存在历史里：如果某张图片让请求失败，那么之后的**每一次**请求都会失败。降级成一行文字，对话就能继续。
+
+“最近 20 张”在这里计算，不修改会话本身。因此切回支持图片的模型后，历史图片又能看到。
+
+Anthropic 协议也先经过 `wire_messages`，再由 `provider/anthropic.rs` 的 `image_block` 把 data URL 改写成它的 `image` 块，所以两种协议的降级规则完全一致。
+
+## 7. 测试
+
+测试名就是需求清单，可以对照源码阅读：
+
+| 测试 | 覆盖 |
+|---|---|
+| `attached_images_are_sent_saved_and_restored` | 发送、保存、恢复 |
+| `non_vision_models_refuse_attachments_and_hide_view_image` | 不支持的模型拒绝附图，不提供工具 |
+| `view_image_adds_the_image_as_a_following_user_message` | 图片在工具结果之后的用户消息里 |
+| `images_count_toward_the_context_estimate` | 计入上下文估算 |
+| `protocol_submit_accepts_image_paths` | `serve` 协议 |
+| `refused_attachments_never_reach_a_later_message` | 被拒绝的附件不会混进下一条 |
+| `only_the_most_recent_images_are_sent` | 单元测试：最近 20 张 |
+| `missing_image_files_degrade_to_text` | 单元测试：文件丢失时降级 |
+| `persists_by_content_and_detects_changed_files` | 单元测试：发现文件被改动 |
+| `recognizes_dragged_and_quoted_paths` | 单元测试：各种拖放写法 |
+
+**覆盖要点**
 
 - 单元测试：格式识别、大小限制、data URL、content parts 序列化、非视觉模型降级、最近 20 张限制、sha 校验失败降级、会话保存恢复后图片可用、`view_image` 路径校验、能力判断规则。
 - 端到端（`scripts/acceptance_image_input.py`）：本地 mock OpenAI 兼容服务记录请求体；在 PTY 里运行真实 `mako` 二进制：
@@ -141,7 +204,7 @@ OpenAI Chat Completions 的 `tool` 消息内容只能是文字（多数兼容厂
   3. 切到不支持视觉的模型配置，断言附图被拒绝并有提示。
 - `mako run --image` 用同一个 mock 服务验证。
 
-## 7. 已知限制
+## 8. 已知限制
 
 - 剪贴板读取依赖系统工具；SSH 远程会话里读的是远端机器的剪贴板，这时请用拖入路径或 `/image`。
 - 内置视觉模型名单只核实了百炼；其他厂商需要用户配置 `vision_models`。

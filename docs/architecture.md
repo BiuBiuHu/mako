@@ -33,7 +33,7 @@ SDK 和 Runtime 不依赖 TUI、Clap、MyGo，不向 stdout/stderr 打印业务�
 
 ### SDK
 
-公开 `ModelProvider`、`Message`、`Completion`、`Config`、`ProviderConfig`、`ToolExecutor`、`WorkspaceTools` 和 `Permissions`。新增 OpenAI 兼容厂商主要改配置；不同协议实现 `ModelProvider`。自定义工具集合实现 `ToolExecutor`，Runtime 不绑定默认文件工具。
+公开 `ModelProvider`、`Message`、`Completion`、`Config`、`ProviderConfig`、`ToolExecutor`、`WorkspaceTools` 和 `Permissions`。OpenAI 兼容和 Anthropic 兼容的厂商只需要改配置；其他协议实现 `ModelProvider`。自定义工具集合实现 `ToolExecutor`，Runtime 不绑定默认文件工具。
 
 当前配置、HTTP 适配器、文件工具仍在同一 SDK crate 内，便于首版使用。如果后续需要更小的依赖集，可再将模型厂商和工具实现拆为插件 crate，公共 trait 保持在 SDK。
 
@@ -53,7 +53,7 @@ SDK 和 Runtime 不依赖 TUI、Clap、MyGo，不向 stdout/stderr 打印业务�
 
 事件包含任务开始、模型轮次开始、工具开始/结束、完成、失败、取消、关闭。每条事件携带 `run_id` 和 Runtime 内递增的 `sequence`。
 
-事件缓冲区保存最近 256 条。慢消费者不会阻塞执行；发生滞后时客户端读取快照恢复当前状态。快照用于状态恢复，不是完整事件历史，也不包含完整聊天记录。0.3 新增 ModelTextDelta 事件；OpenAI 兼容 provider 可用 SSE，旧 provider 的默认实现继续返回完整 Completion。只有收到正常结束标识才执行工具，流中断会报错。
+事件缓冲区保存最近 256 条。慢消费者不会阻塞执行；发生滞后时客户端读取快照恢复当前状态。快照用于状态恢复，不是完整事件历史，也不包含完整聊天记录。正文和思考内容通过 `ModelTextDelta`、`ReasoningDelta` 事件实时推送；不支持流式的 provider 由默认实现返回完整 Completion。只有收到正常结束标识才执行工具，流中断时自动重试整轮，仍失败才报错。
 
 执行取消时，正在等待的模型/工具 future 会被取消。对已返回的整组工具调用，Runtime 为中止和未执行项补齐失败结果后保存会话，使工具 ID 保持成对。已经产生的文件或外部副作用不回滚。Unix shell 的进程组清理由 SDK 工具负责。
 
@@ -61,7 +61,7 @@ SDK 和 Runtime 不依赖 TUI、Clap、MyGo，不向 stdout/stderr 打印业务�
 
 ### 权限审批
 
-`RuntimeHandle::new_interactive(agent)` 启用内存中的审批控制器；默认 `new` 保留预授权 CLI 行为。模型可见写入/Shell schema，运行时在副作用前根据 `ToolExecutor::required_permission` 阻塞，生成带 run/id 的审批请求。TUI / JSONL 宿主展示完整参数并调用 `approve`；批准后仅对该调用使用 `execute_approved`，SDK 路径、符号链接、.git 等校验继续生效。会话授权按 Write/Shell/Mcp capability 分开，仅保存在 Runtime 内存中。MCP 工具由 `mako_sdk::McpTools` 包装 `WorkspaceTools` 提供，见 [MCP 技术方案](mcp/04-engineering/technical-design.md)。
+`RuntimeHandle::new_interactive(agent)` 启用内存中的审批控制器；默认 `new` 保留预授权 CLI 行为。模型可见写入/Shell schema，运行时在副作用前根据 `ToolExecutor::required_permission` 阻塞，生成带 run/id 的审批请求。TUI / JSONL 宿主展示完整参数并调用 `approve`；批准后仅对该调用使用 `execute_approved`，SDK 路径、符号链接、.git 等校验继续生效。会话授权按 Write/Shell/Mcp/Web capability 分开，仅保存在 Runtime 内存中。MCP 工具由 `mako_sdk::McpTools` 包装 `WorkspaceTools` 提供，见 [MCP 技术方案](mcp/04-engineering/technical-design.md)。
 
 ```mermaid
 sequenceDiagram

@@ -35,7 +35,7 @@ sequenceDiagram
     participant UI as TUI / serve 客户端
     participant T as ToolExecutor
     M->>T: prepare_change(name, args) → FileChange(before, after)
-    M->>T: required_permission(name) → Write / Shell / Mcp
+    M->>T: required_permission(name) → Write / Shell / Mcp / Web
     M->>AP: request(call, (workspace, before), permission, token, emit, actor)
     alt 曾被拒绝的相同操作
         AP-->>M: false（不弹框）
@@ -104,7 +104,7 @@ let decision = tokio::select! {
 | 决定 | 效果 | 生命周期 |
 |---|---|---|
 | `AllowOnce`（默认选项） | 只执行这一次 | 这一次调用 |
-| `AllowSession` | `permissions.grant(kind)`，之后同类能力（Write / Shell / Mcp）不再询问 | 到 `/new`、`/resume`、`/permissions reset` 或进程退出 |
+| `AllowSession` | `permissions.grant(kind)`，之后同类能力（Write / Shell / Mcp / Web）不再询问 | 到 `/new`、`/resume`、`/permissions reset` 或进程退出 |
 | `Deny` | 不执行；记入 `denied` | 本任务（`start_run` 时清空） |
 
 **默认选中“仅本次允许”**是 2026-12-12 交互复盘时用户的决定：参数完整显示在屏幕上，按 Enter 是有意识的操作；而“会话允许”影响范围大，必须显式选择。

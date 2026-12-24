@@ -5,6 +5,7 @@
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
 | v0.1 | 2026-12-11 | 初版：`ContextUsage` 统计、状态栏百分比、`/context` 明细、`context_usage` 事件 |
+| v1.0 | 2026-12-24 | 补充关键代码路径与测试对照 |
 
 ## 1. 结论
 
@@ -110,7 +111,44 @@ pub struct ToolResultSize { pub name: String, pub summary: String, pub tokens: u
 | 每次模型返回都序列化整个会话，增加开销 | 与压缩判断本来就需要的计算相同；10 万 token 级别的会话序列化只需毫秒级 |
 | 快照变大 | `ContextUsage` 只有十几个数字和最多 5 条摘要 |
 
-## 7. 测试计划
+## 7. 关键代码路径
+
+| 位置 | 函数 | 做什么 |
+|---|---|---|
+| `crates/mako-runtime/src/agent/usage.rs` | `Agent::context_usage` | 按消息角色分别估算，汇总成 `ContextUsage`。总数直接调用压缩模块的 `estimated_tokens`，保证状态栏和自动压缩用的是同一个数字 |
+| 同上 | `summarize` | 从工具参数里取 `path`、`command`、`pattern`、`name` 或 `query`，最多 60 个字符，用来标明“这是哪次调用的结果” |
+| 同上 | `emit_context_usage` | 发出 `ProgressEvent::ContextUsage`。子代理（`depth > 0`）不发，否则状态栏会在主、子代理的数字之间跳动 |
+| 同上 | `CacheStats::record` | 累计缓存命中，见 [cache-hit-rate](../../cache-hit-rate/04-engineering/technical-design.md) |
+| `agent.rs` | `model_loop` | 每次模型返回和每次压缩之后各发一次 |
+| `control.rs` | `RuntimeHandle::context_usage` | 空闲时直接计算；`/context` 走这里 |
+| `crates/mako-tui/src/commands.rs` | `context_text` | 把 `ContextUsage` 排成 `/context` 的文字 |
+
+数据从产生到显示只有两条路：
+
+```text
+运行中：模型返回 → record_usage → context_usage() → 事件 → 快照 context → 状态栏
+/context：RuntimeHandle::context_usage() → try_lock(agent)
+           成功（空闲）→ 直接计算
+           失败（运行中）→ 返回快照里最近一次的数字
+```
+
+用 `try_lock` 而不是 `lock`，是因为任务运行时 `Agent` 一直被占用，等锁会让界面卡到任务结束。
+
+**为什么总数和分项之和对不上？** 总数以厂商报告的真实值为基准，分项只能按字节估算。没有强行按比例缩放分项，是因为那会让一个估算值看起来像精确值。`/context` 的标题里注明了“估算”。
+
+## 8. 测试
+
+测试名就是需求清单，可以对照源码阅读：
+
+| 测试 | 覆盖 |
+|---|---|
+| `breakdown_matches_the_conversation` | 分项与消息角色一致；最大结果按大小排序 |
+| `provider_reported_tokens_take_precedence` | 有厂商数据时优先使用 |
+| `runtime_events_and_snapshot_track_usage` | 事件和快照同步更新 |
+| `cache_hits_accumulate_and_reset_with_the_conversation` | 缓存统计随会话累计和清零 |
+| `model_switch_drops_old_prompt_baseline_but_keeps_session_cache_totals` | 切换模型后丢弃旧基线 |
+
+**覆盖要点**
 
 - 统计：分项与消息角色对应正确；最大工具结果按大小排序，最多 5 条，摘要包含路径或命令；估算值与压缩判断使用的数字一致；厂商报告了 `prompt_tokens` 时优先使用。
 - 事件：一次运行中每个模型返回后都有 `context_usage` 事件，快照的 `context` 随之更新。

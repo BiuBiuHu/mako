@@ -46,7 +46,7 @@ sequenceDiagram
     Note over L,T: 启动：keyboard::enable() → CSI > 1 u
     U->>T: Shift+Enter
     alt 终端支持 kitty 协议
-        T->>C: CSI 13;2u
+        T->>C: CSI 13#59;2u
         C->>L: Key(Enter, SHIFT)
         L->>E: insert("\n")
     else 不支持（忽略了 CSI > 1 u）
