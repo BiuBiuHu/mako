@@ -15,7 +15,7 @@ mako
 
 首次启动时，按提示填写 API Key。进入后可用 `/help` 查看命令，或用 `/model` 切换模型。
 
-**[使用手册](docs/guide/README.md)**：[快速上手](docs/guide/getting-started.md) · [配置模型、API 地址和密钥](docs/guide/models.md) · [日常使用](docs/guide/daily-use.md) · [工作模式](docs/guide/modes.md) · [脚本与自动化](docs/guide/automation.md) · [常见问题](docs/guide/troubleshooting.md)
+**[使用手册](docs/guide/README.md)**：[快速上手](docs/guide/getting-started.md) · [配置模型、API 地址和密钥](docs/guide/models.md) · [常见任务](docs/guide/workflows.md) · [日常使用](docs/guide/daily-use.md) · [工作模式](docs/guide/modes.md) · [脚本与自动化](docs/guide/automation.md) · [常见问题](docs/guide/troubleshooting.md)
 
 ## 自定义模型供应商
 
@@ -55,7 +55,8 @@ mako
 ## 文档
 
 - [使用手册](docs/guide/README.md)：安装、配置模型、日常使用、常见问题
-- [技术文档索引与学习路线](docs/README.md)：每个功能的详细技术方案
+- [原理](docs/concepts/README.md)：Mako 怎么工作、费用从哪来、权限管到哪里
+- [文档总览与学习路线](docs/README.md)：全部文档，以及每个功能的详细技术方案
 - [项目指令、Skills、Rules 和 Subagents](docs/project-customization.md)
 - [自定义模型供应商](docs/custom-providers.md)
 - [MCP 服务器](docs/mcp.md)

@@ -5,6 +5,7 @@
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
 | v1.0 | 2026-12-13 | 初版：按 0.7.0 main 分支代码补写 |
+| v1.1 | 2026-12-24 | 更正用户级配置和 hooks 的说明 |
 
 > 用户使用手册见 [project-customization.md](../../project-customization.md)；`/init` 自动生成指令文件见 [init-command 方案](../../init-command/04-engineering/technical-design.md)。
 
@@ -140,10 +141,11 @@ skill 目录下的 `scripts/`、`references/` 不会被自动执行或加载，�
 
 ## 6. 安全边界小结
 
-- 只读工作区内的文件；任何一段符号链接都拒绝；没有全局 `~/.mako` 配置（工作区就是信任边界）。
-- 文件是数据：不执行 hooks、不运行脚本、不读取 `settings.json` 之类的权限配置。
+- 只读工作区内的文件；任何一段符号链接都拒绝；没有对所有项目生效的全局指令文件（工作区就是信任边界）。用户级的 `~/.mako/config.toml` 只管模型、MCP 和 hooks 等程序配置，不参与这里的发现过程。
+- 文件是数据：加载时不运行其中的任何脚本。项目里的 hooks（`.mako/settings.json`）和 MCP 服务器会执行程序，因此走另一条需要用户信任的通道，见 [hooks](../../hooks/04-engineering/technical-design.md) 和 [mcp](../../mcp/04-engineering/technical-design.md)。
 - 不能授权：权限只来自启动参数和用户审批。
-- 不支持 hooks、plugins（截至 0.7.0）。
+- 不支持插件包（plugins）。
+- 系统提示词里仍留有一句“Explicit $name selects a skill”，但 `$name` 触发早已移除，实际只认 `/skill` 和 `activate_skill`。
 
 ## 7. 测试
 

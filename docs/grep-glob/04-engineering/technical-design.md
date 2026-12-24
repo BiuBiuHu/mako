@@ -5,6 +5,7 @@
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
 | v0.1 | 2026-12-11 | 初版：新增 `grep`、`glob` 工具，`search` 退为兼容别名 |
+| v1.0 | 2026-12-24 | 补充关键代码路径与测试对照 |
 
 ## 1. 结论
 
@@ -143,7 +144,61 @@ glob:                    {files:[path], total_matched, skipped, truncated}
 | 现有提示词或文档里引用了 `search` | README 与项目定制文档一起更新；`search` 仍可执行 |
 | 修改时间排序在不同平台上精度不同 | 时间相同时按路径排序，保证结果稳定 |
 
-## 7. 测试计划
+## 7. 关键代码路径
+
+全部在 `crates/mako-sdk/src/tools/finder.rs`，两个工具共用同一套遍历规则。
+
+### 7.1 限制
+
+| 限制 | 值 | 防的是什么 |
+|---|---|---|
+| `MAX_SCANNED` | 20,000 个条目 | 在超大目录里遍历不完 |
+| `MAX_READ_BYTES` | 64 MiB | 读取大量大文件 |
+| 编译后的正则 | 1 MiB | `(a{1000}){1000}` 之类的表达式耗尽内存 |
+| 单行 | 300 个字符 | 压缩过的 JS 一行就有几 MB |
+
+任何一项触发都会返回 `truncated: true`，模型据此缩小范围，而不是误以为“没有更多了”。
+
+### 7.2 `grep` 的流程
+
+```text
+解析参数 GrepArgs（deny_unknown_fields）
+  → 编译正则（literal 时先转义）和 glob 过滤器
+  → resolve(path)：和 read_file 相同的路径检查
+  → walk()：遵守 .gitignore，跳过隐藏文件和符号链接
+      → 每个文件：glob 过滤 → 再次 resolve → 累计字节 → read_text（非 UTF-8 跳过）
+      → 逐行匹配，按 output_mode 收集
+```
+
+三个值得留意的细节：
+
+- **每个文件都重新 `resolve`。** 遍历器自己会跳过符号链接，但起点本身可能就是一个链接。再检查一次，保证读取的文件一定在工作区内。
+- **`full` 标志。** 达到 `max_results` 后不立即停止，而是继续找到下一个匹配才置 `truncated`。否则“恰好等于上限”和“还有更多”无法区分。
+- **上下文行**带 `match: false`，相邻匹配的上下文合并，同一行不会出现两次。
+
+### 7.3 `glob` 的流程
+
+`matcher` 判断模式里有没有 `/`：没有就只匹配文件名，所以 `*.rs` 能找到任意深度的文件，符合多数人的直觉；有 `/` 则匹配完整相对路径。
+
+收集完再排序，先按修改时间从新到旧，时间相同按路径。最近改过的文件通常最相关。**先排序后截断**，保证留下的确实是最新的那些；`total_matched` 告诉模型总共有多少。
+
+## 8. 测试
+
+测试名就是需求清单，可以对照源码阅读：
+
+| 测试 | 覆盖 |
+|---|---|
+| `grep_matches_regex_and_respects_ignore_rules` | 正则匹配；`.gitignore`、隐藏文件、`target` 不出现 |
+| `grep_literal_case_and_glob_filter` | 字面量、大小写、文件过滤 |
+| `grep_output_modes` | 三种输出方式 |
+| `grep_context_lines_are_marked_and_not_repeated` | 上下文行有标记且不重复 |
+| `grep_limits_and_truncation` | 上限和 `truncated` |
+| `grep_rejects_bad_input` | 无效正则、越界路径返回错误 |
+| `glob_finds_files_newest_first` | 匹配规则与排序 |
+| `symlinks_are_never_followed` | 符号链接不会被跟随 |
+| `subagent_tool_aliases_map_to_grep_and_glob` | 子代理别名（`mako-runtime`） |
+
+**覆盖要点**
 
 - grep：正则匹配；`literal` 下正则元字符按字面处理；忽略大小写；`glob` 过滤；三种输出模式；上下文行与匹配行区分且相邻片段不重复；结果上限与 `truncated`；无效正则和超大正则返回错误；尊重 `.gitignore`、隐藏文件和 `target`；非 UTF-8 文件跳过；单文件路径；越出工作区的路径被拒绝。
 - glob：`**/*.rs` 跨目录；无 `/` 的模式按文件名匹配；按修改时间排序；结果上限；无效模式报错；尊重 `.gitignore`。

@@ -8,7 +8,7 @@ mako run "总结 src/ 下各模块的职责"
 
 ## 权限要提前给
 
-非交互模式没有审批窗口。不加参数时，Mako 只能读工作区里的文件。需要什么就加什么：
+非交互模式没有审批窗口，没人能回答“是否允许”，所以要在启动时说清楚。不加参数时，Mako 只能读工作区里的文件。需要什么就加什么：
 
 | 参数 | 允许 |
 |---|---|
@@ -67,6 +67,75 @@ mako run "写一份发布说明" > notes.md
 | 130 | 被 Ctrl+C 中断 |
 
 退出码 0 只表示 Mako 正常结束。代码改得对不对，请在后面接上你自己的测试命令。
+
+`--json` 各字段的含义：
+
+| 字段 | 含义 |
+|---|---|
+| `text` | 最终回答 |
+| `steps` | 调用模型的轮数 |
+| `paused` | 是否因为达到轮数上限而暂停 |
+| `goal` | 目标模式的状态，未使用时为 `null` |
+| `usage` | 每一轮的 token 用量，格式由厂商决定 |
+
+用 `jq` 取回答：
+
+```sh
+mako run --json "用一句话说明这个项目" | jq -r .text
+```
+
+## 完整例子
+
+### 提交前审查
+
+保存为 `scripts/ai-review.sh`。它只读，不会改动任何东西：
+
+```sh
+#!/bin/sh
+set -eu
+git diff --cached --quiet && { echo "没有暂存的改动"; exit 0; }
+{
+  echo "审查下面的改动。只列出会导致错误、数据丢失或安全问题的地方，"
+  echo "每条写明文件、行号和原因。没有问题就只回复：无。"
+  git diff --cached
+} | mako run -
+```
+
+标准输入最多 1 MB，改动太大时请分批审查。
+
+### 自动修复，再独立验证
+
+```sh
+#!/bin/sh
+set -eu
+git switch -c "fix/auto-$(date +%Y%m%d%H%M)"
+mako run --allow-write --allow-shell \
+  "运行 npm test，修复失败的测试。不要删除或跳过测试，不要改 package.json"
+npm test                    # 不依赖 Mako 的说法，自己再跑一遍
+git diff --stat
+```
+
+先建分支，不满意时直接丢弃。最后由脚本自己跑测试，是因为模型说“已通过”只是一段文字。
+
+### GitHub Actions
+
+```yaml
+jobs:
+  review:
+    runs-on: macos-14       # 目前只提供 Apple 芯片的安装包
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: |
+          curl --proto '=https' --tlsv1.2 -fsSL https://biubiuhu.github.io/mako/install-mako.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+        run: |
+          { echo "审查下面的改动，只列出会导致错误的问题："; git diff origin/main...HEAD; } | mako run -
+```
+
+这个例子没有给任何写入或命令权限。审查外部提交的代码时请保持这样：代码里可能写着诱导模型的文字，而命令能读到环境变量里的 Key。
 
 ## 让它自己推进到完成
 

@@ -2,6 +2,42 @@
 
 Hooks 是在 Agent 工作的固定时机自动运行的 shell 命令：工具调用前后、提交消息时、准备结束时等。命令的退出码和输出可以拦截操作、改写参数、给模型反馈或补充上下文。格式与 Claude Code 的 hooks 相同。设计取舍见[技术方案](hooks/04-engineering/technical-design.md)。
 
+## 工作原理
+
+写在 `AGENTS.md` 里的要求靠模型自觉，它可能会忘。Hooks 由 Mako 在固定时机执行，**不管模型怎么想都会发生**：
+
+```mermaid
+flowchart TD
+  S[SessionStart<br/>会话开始] --> U[UserPromptSubmit<br/>你发送消息]
+  U --> M[模型思考]
+  M -- 要用工具 --> P[PreToolUse<br/>可以拦截、改参数]
+  P --> A[审批] --> R[执行工具] --> Q[PostToolUse<br/>可以格式化、给反馈]
+  Q --> M
+  M -- 准备结束 --> T[Stop<br/>可以要求继续]
+  T -- 阻止 --> M
+  T -- 放行 --> E[结束]
+```
+
+每个 hook 就是一条普通命令。Mako 通过标准输入告诉它发生了什么，它通过退出码回答：
+
+```text
+Mako ──stdin: {"tool_name":"run_command","tool_input":{"command":"rm -rf build"}}──→ 你的命令
+Mako ←──退出码 2，stderr: "禁止 rm -rf"────────────────────────────────────── 你的命令
+  └─→ 不执行，并把“禁止 rm -rf”告诉模型，模型换一种做法
+```
+
+最后一步很关键：**原因会交给模型**。所以错误信息要写明该怎么办，而不只是“不允许”。
+
+| 想做的事 | 用哪个事件 |
+|---|---|
+| 禁止某些命令或文件 | `PreToolUse` |
+| 改完自动格式化、检查 | `PostToolUse` |
+| 测试不通过就不让结束 | `Stop` |
+| 每次开始时补充信息，如当前分支 | `SessionStart` |
+| 检查你自己发出的内容，如误贴的密钥 | `UserPromptSubmit` |
+
+Hooks 以你的身份直接运行，**不经过审批**。请像对待自己写的脚本一样检查它们。
+
 ## 配置
 
 ### 用户配置（总是生效）
@@ -106,6 +142,67 @@ if jq -r '.tool_input.command' | grep -Eq 'rm +-[a-z]*r[a-z]*f|rm +-[a-z]*f[a-z]
   exit 2
 fi
 ```
+
+把脚本设为可执行：`chmod +x ~/.mako/hooks/no-rm.sh`。脚本用到 [`jq`](https://jqlang.org)，需要先安装。
+
+这只能防住常见的写法，防不住刻意绕过，比如换成 `find -delete`。它的作用是减少失误，不是安全边界。
+
+## 例子：保护指定的文件
+
+```sh
+#!/bin/sh
+# ~/.mako/hooks/protect.sh，matcher 写 "Edit|Write"
+path=$(jq -r '.tool_input.path // empty')
+case "$path" in
+  *.lock|*.env|*migrations/*)
+    echo "$path 不能直接修改。锁文件请用包管理器更新，迁移请新建文件" >&2
+    exit 2 ;;
+esac
+```
+
+模型仍然可以用命令改这些文件，想一并拦住，要再给 `Bash` 加一条检查。
+
+## 例子：测试不通过就不许结束
+
+```sh
+#!/bin/sh
+# scripts/check-tests.sh，用于 Stop
+[ -z "$(git status --porcelain -- src tests)" ] && exit 0   # 没有改动代码，不用检查
+if ! out=$(pytest -q 2>&1); then
+  { echo "测试没有通过，请修复后再结束："; echo "$out" | tail -n 30; } >&2
+  exit 2
+fi
+```
+
+模型准备结束时，测试失败的输出会交给它，让它接着修。每次任务最多阻止 5 次，不会无限循环。测试较慢时，把 `timeout` 调大，默认 60 秒，最大 600 秒。
+
+## 例子：告诉模型当前分支
+
+```toml
+[[hooks.SessionStart]]
+hooks = [{ type = "command", command = "echo \"当前分支：$(git branch --show-current)\"" }]
+```
+
+`SessionStart` 的标准输出会作为补充信息交给模型。
+
+## 编写和调试
+
+先不经过 Mako，直接给脚本喂一段 JSON，看退出码：
+
+```sh
+echo '{"tool_input":{"command":"rm -rf build"}}' | ~/.mako/hooks/no-rm.sh; echo "退出码 $?"
+```
+
+常见的错误：
+
+| 现象 | 原因 |
+|---|---|
+| 从来不触发 | matcher 不匹配，或者项目 hooks 没有 `/hooks trust` |
+| 触发了却没有拦住 | 用了退出码 1。只有 **2** 才是阻止，其他非零值按“hook 自己出错”处理 |
+| 参数总是空的 | 用了 Claude Code 的字段名，如 `file_path`。Mako 的是 `path` |
+| 每次改文件都卡很久 | 在 `PostToolUse` 里做了整个项目的检查，请只处理刚改的文件，或移到 `Stop` |
+
+出错时不阻止，是为了不让一个写坏的脚本把所有工作卡死。因此重要的拦截脚本要自己处理好异常。
 
 ## 查看与排错
 

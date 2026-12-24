@@ -2,6 +2,58 @@
 
 Mako 可以连接 [MCP](https://modelcontextprotocol.io) 服务器，把服务器提供的工具交给模型使用，例如查 issue、读数据库、调内部 API。工具在模型那里的名字是 `mcp__服务器名__工具名`。设计取舍见[技术方案](mcp/04-engineering/technical-design.md)。
 
+## 工作原理
+
+MCP 服务器是一个独立的程序，它告诉 Mako“我提供哪些工具”，并负责执行。Mako 在模型和服务器之间传话：
+
+```mermaid
+sequenceDiagram
+  participant M as 模型
+  participant K as Mako
+  participant S as MCP 服务器
+  K->>S: 启动或连接
+  K->>S: 有哪些工具？
+  S-->>K: search_issues(query)、create_issue(title) …
+  K->>M: 工具清单里加上 mcp__github__search_issues …
+  M->>K: 调用 mcp__github__search_issues
+  K->>K: 你审批
+  K->>S: 执行 search_issues
+  S-->>K: 结果
+  K->>M: 结果写入对话
+```
+
+两种连接方式：
+
+| | 本地（stdio） | 远程（HTTP） |
+|---|---|---|
+| 服务器在哪 | Mako 启动的子进程 | 已经在运行的网络服务 |
+| 配置 | `command`、`args` | `url`、`headers` |
+| 权限 | **和你的用户相同**，可以访问整台电脑 | 取决于令牌 |
+| 退出 Mako 时 | 一起结束 | 不受影响 |
+
+理解了这个过程，就能明白下面几点：
+
+- **MCP 服务器不受工作区限制。** Mako 只能让你看到参数，管不了服务器内部做什么。请只添加信得过的服务器，令牌也只给必要的权限。
+- **工具越多，每次请求越贵。** 每个工具的说明都会随每次请求发送。用 `disabled_tools` 去掉不需要的，或者开启 [Code Mode](concepts/long-tasks.md#code-mode)，每个工具就只占一行。
+- **先看有没有命令行工具。** 已经装了 `gh`、`psql` 的话，在 `AGENTS.md` 里写明用法往往更省事。
+
+## 第一次接入
+
+以官方的文件系统服务器为例，它需要 Node.js：
+
+1. 在 `~/.mako/config.toml` 里加上：
+
+   ```toml
+   [mcp_servers.fs]
+   command = "npx"
+   args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+   ```
+
+2. 重新启动 `mako`，输入 `/mcp`。状态变为已连接，并列出工具，就说明成功了。首次运行要下载，可能需要几十秒。
+3. 让模型使用它：“用 fs 服务器列出当前目录”。审批窗口里会显示工具名和参数。
+
+没有连上时，`/mcp` 会显示原因。最有效的排查办法，是把 `command` 和 `args` 拼成一条命令，直接在终端里运行，看它报什么错。
+
 ## 配置
 
 ### 用户配置（自动启动）
@@ -74,6 +126,10 @@ mako --config ~/mako.toml run --allow-mcp "列出 github 上我最近的 issue"
 ## 排错
 
 - 连接失败时，`/mcp` 会显示原因和服务器最近的 stderr 输出。
+- 找不到命令：Mako 用的是启动它的终端的 `PATH`。用 nvm 等工具安装的 Node，请确认同一个终端里能运行 `npx`，或者写完整路径。
+- 环境变量未设置：`${VAR}` 取的是启动 Mako 时的环境，设置后要重新启动。
+- 已连接，但模型不用它：先看 `/mcp` 里有没有这个工具，再在要求里写明服务器名。非交互模式检查有没有加 `--allow-mcp`。
+- 计划模式下看不到 MCP 工具：这是有意的，Mako 无法判断外部工具是否只读。
 - `HTTP 401/403`：检查 `headers` 里的令牌和对应环境变量。
 - `N 秒内未完成连接`：首次 `npx -y` 需要下载，可调大 `startup_timeout_secs`。
 - 服务器进程意外退出后，下一次调用会自动重启一次。

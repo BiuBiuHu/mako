@@ -1,6 +1,6 @@
 # 配置模型：地址、模型和密钥
 
-接入一个模型要三样东西：
+接入一个模型要三样东西。它们各自的作用和背后的规则，见[模型、协议和密钥](../concepts/models-and-protocols.md)。
 
 | 要填什么 | 在哪里填 |
 |---|---|
@@ -148,6 +148,33 @@ api_key_env = "LOCAL_API_KEY"
 
 只有 `localhost`、`127.0.0.1` 和 `[::1]` 可以用 `http://`。局域网里的其他机器也必须用 HTTPS。
 
+## 完整例子：公司网关加个人备用
+
+平时用公司网关，偶尔切到自己的 DeepSeek，另外配一个本机模型处理敏感代码：
+
+```toml
+default_provider = "corp"
+
+[providers.corp]
+base_url = "https://llm.corp.example.com/v1"
+model = "corp-large"
+models = ["corp-large", "corp-small"]
+api_key_env = "CORP_LLM_KEY"
+auth_header = "api-key"            # 这个网关不用 Authorization
+context_window = 200000            # 网关文档写明的窗口
+
+[providers.deepseek]
+model = "deepseek-v4-pro"          # 内置厂商，只改默认模型
+
+[providers.local]
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen3:32b"
+api_key_env = "LOCAL_API_KEY"
+context_window = 32000
+```
+
+建议给自定义服务写上 `context_window`。Mako 不知道网关后面是什么模型，不写就按 128,000 处理：实际更大时会过早压缩对话，实际更小时会在对话变长后报错。本机模型尤其要留意，它们的实际窗口往往由启动参数决定。
+
 ## 使用 magpie
 
 [magpie](https://github.com/yetone/magpie) 是一个本机模型网关。它在运行时，不用写配置，也不用填 Key：
@@ -180,6 +207,17 @@ mako run --base-url https://other.example.com/v1 "你好"
 4. 内置默认：`qwen` 的 `qwen4-max`
 
 所以改了 `default_provider` 之后，**以前打开过的项目仍会用上次的模型**，按 F2 切换一次即可。`mako run` 等命令不看第 2 条。
+
+## 怎么选模型
+
+| 任务 | 建议 |
+|---|---|
+| 跨多个文件的修改、排查疑难问题 | 能力最强的模型。它走的弯路少，总费用不一定更高 |
+| 解释代码、写注释、小改动 | 便宜快速的模型 |
+| 看截图、设计稿 | 支持图片的模型 |
+| 很长的任务 | 上下文窗口大的模型，压缩次数少 |
+
+编码任务要求模型会使用工具。有些小模型只会聊天，表现为只说“我将修改文件”，却没有真正动手。遇到这种情况请换模型，改配置解决不了。
 
 ## 更多选项
 
