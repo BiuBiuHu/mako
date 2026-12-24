@@ -38,7 +38,7 @@ mako run --allow-web "tokio 最新版本的 JoinSet 有什么新方法？"
 
 ## 配置
 
-都是可选项，写在 `--config` 指定的 TOML 里：
+都是可选项，写在 `~/.mako/config.toml`（`mako init --user` 生成）或 `--config` 指定的 TOML 里：
 
 ```toml
 [web]

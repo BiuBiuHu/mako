@@ -1,5 +1,7 @@
 # Mako 技术文档索引
 
+> 只想使用 Mako？请看[使用手册](guide/README.md)。本页面向想了解实现的开发者。
+
 本目录收录 Mako 每个已实现功能的技术方案。每篇方案都按同一结构编写，方便对照学习：
 
 1. **一句话结论**：这个功能是什么、核心思路是什么
@@ -118,6 +120,7 @@
 
 | 文档 | 内容 |
 |---|---|
+| [guide/](guide/README.md) | 使用手册：快速上手、配置模型、日常使用、工作模式、自动化、配置参考、常见问题 |
 | [architecture.md](architecture.md) | 多包架构、依赖边界、MyGo GUI 接入方向 |
 | [runtime-protocol.md](runtime-protocol.md) | `mako serve` JSONL 协议使用手册 |
 | [project-customization.md](project-customization.md) | 项目定制使用手册 |

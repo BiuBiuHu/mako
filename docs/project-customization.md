@@ -84,7 +84,7 @@ skills/rules/agents 从顶层目录、`.claude/`、`.agents/`、旧版 `.han-age
 
 ## 本地偏好与会话
 
-`.mako/ui.json` 仅记住 provider/model 和相对会话路径，TUI 默认在 `.mako/sessions/` 创建会话并在下次启动恢复。显式 CLI 参数优先；偏好里的路径同样经过工作区路径校验。`/new` 保留旧文件并新建会话。偏好与会话均不包含宿主 API Key 或持久权限，建议把 `.mako/ui.json`、`*.session.json` 加入项目 `.gitignore`。
+`.mako/ui.json` 仅记住 provider/model 和相对会话路径，TUI 默认在 `.mako/sessions/` 创建会话；每次启动都是新会话，用 `/resume` 恢复之前的。显式 CLI 参数优先；偏好里的路径同样经过工作区路径校验。`/new` 保留旧文件并新建会话。偏好与会话均不包含宿主 API Key 或持久权限，建议把 `.mako/ui.json`、`*.session.json` 加入项目 `.gitignore`。
 
 参考方案：[Codex 项目指令](https://developers.openai.com/codex/guides/agents-md)、[Codex skills](https://developers.openai.com/codex/skills)、[Claude Code 项目记忆与规则](https://code.claude.com/docs/en/memory)、[Claude Code subagents](https://code.claude.com/docs/en/sub-agents)。本实现支持上文列出的约定和限制。
 

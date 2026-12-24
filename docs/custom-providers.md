@@ -1,5 +1,7 @@
 # 自定义模型供应商
 
+> 第一次配置？[配置模型](guide/models.md)有分步说明，包括怎么填密钥。本文是完整参考。
+
 Mako 内置了通义千问、千问 Token Plan、DeepSeek、智谱 GLM、Kimi、MiniMax。要接入其他服务（公司网关、OpenRouter 之类的聚合平台、各家的 Anthropic 兼容端点、本机的 Ollama/vLLM），在用户配置里加一个供应商即可，不用改代码。技术细节见[技术方案](custom-providers/04-engineering/technical-design.md)。
 
 ## 1. 生成用户配置

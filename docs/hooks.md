@@ -6,7 +6,7 @@ Hooks 是在 Agent 工作的固定时机自动运行的 shell 命令：工具调
 
 ### 用户配置（总是生效）
 
-写在 `--config` 指定的 TOML 里：
+写在 `~/.mako/config.toml`（`mako init --user` 生成）或 `--config` 指定的 TOML 里：
 
 ```toml
 # 禁止 rm -rf：退出码 2 = 阻止，stderr 是给模型的原因

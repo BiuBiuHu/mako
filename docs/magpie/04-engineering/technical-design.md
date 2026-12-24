@@ -11,7 +11,7 @@
 [magpie](https://github.com/yetone/magpie) 是一个开源工具，在本机 `127.0.0.1:3425` 开一个模型网关，把用户在 magpie 里加的所有模型（API Key、订阅账号、本地模型、路由组）都放到这一个 OpenAI 兼容端点后面。Mako 现在内置一个名为 `magpie` 的供应商：**不用配置文件、不用填 Key**，启动时向网关要模型目录，用目录里的模型 ID、上下文窗口和图片能力填好这个供应商，之后的对话请求和其他 OpenAI 兼容厂商走完全相同的代码。
 
 ```bash
-mako --provider magpie                       # TUI，用 magpie 目录里的第一个模型
+mako tui --provider magpie                   # TUI，用 magpie 目录里的第一个模型
 mako run --provider magpie --model claude/claude-opus-5-5 "解释这个仓库"
 ```
 
@@ -129,7 +129,7 @@ api_key_env = "MAGPIE_API_KEY"
 
 ### 5.1 为什么做成内置供应商，而不是只写文档教用户配
 
-内置后，装了 magpie 的用户 `mako --provider magpie` 就能用，F2 面板里也直接出现 magpie 的模型。代价只是 `mako providers` 和 `mako init` 生成的模板里多一行。另一个方案“检测到 magpie 在运行就自动切过去”会悄悄改变用户的默认厂商，magpie 自己的接入指南也建议“作为一个额外供应商放在用户已有的供应商旁边，而不是替换它们”，所以没有这样做。
+内置后，装了 magpie 的用户 `mako tui --provider magpie` 就能用，F2 面板里也直接出现 magpie 的模型。代价只是 `mako providers` 和 `mako init` 生成的模板里多一行。另一个方案“检测到 magpie 在运行就自动切过去”会悄悄改变用户的默认厂商，magpie 自己的接入指南也建议“作为一个额外供应商放在用户已有的供应商旁边，而不是替换它们”，所以没有这样做。
 
 ### 5.2 为什么模型列表在运行时向网关要，而不是像其他厂商那样内置
 

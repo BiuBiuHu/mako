@@ -6,8 +6,8 @@
 
 ```bash
 export QIANWEN_TOKEN_PLAN_API_KEY=sk-sp-...   # 团队版放团队 Key，地址相同
-mako --provider qwen-token-plan
-mako --provider qwen-token-plan --model glm-5.4 run "..."
+mako tui --provider qwen-token-plan
+mako run --provider qwen-token-plan --model glm-5.4 "..."
 ```
 
 ## 2. 要解决的问题

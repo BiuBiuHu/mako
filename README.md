@@ -13,15 +13,17 @@ cd /path/to/project
 mako
 ```
 
-首次启动时，按提示配置模型和 API Key。进入后可用 `/help` 查看命令，或用 `/model` 切换模型。
+首次启动时，按提示填写 API Key。进入后可用 `/help` 查看命令，或用 `/model` 切换模型。
+
+**[使用手册](docs/guide/README.md)**：[快速上手](docs/guide/getting-started.md) · [配置模型、API 地址和密钥](docs/guide/models.md) · [日常使用](docs/guide/daily-use.md) · [工作模式](docs/guide/modes.md) · [脚本与自动化](docs/guide/automation.md) · [常见问题](docs/guide/troubleshooting.md)
 
 ## 自定义模型供应商
 
-除了内置的千问、DeepSeek、GLM、Kimi、MiniMax，还可以接入任意 OpenAI 兼容或 Anthropic 兼容的服务。运行 `mako init --user` 生成 `~/.mako/config.toml`，按示例加一个 `[providers.名字]`（`base_url`、`protocol`、`api_key_env`、`model`），之后每次启动自动加载，F2 里就能选。`mako providers` 查看结果。详见[使用手册](docs/custom-providers.md)。
+除了内置的千问、DeepSeek、GLM、Kimi、MiniMax，还可以接入任意 OpenAI 兼容或 Anthropic 兼容的服务。运行 `mako init --user` 生成 `~/.mako/config.toml`，按示例加一个 `[providers.名字]`（`base_url`、`protocol`、`api_key_env`、`model`），之后每次启动自动加载，F2 里就能选。`mako providers` 查看结果。分步说明见[配置模型](docs/guide/models.md)，全部字段见[自定义模型供应商](docs/custom-providers.md)。
 
 ## 通过 magpie 使用模型
 
-已安装并运行 [magpie](https://github.com/yetone/magpie) 时，`mako --provider magpie` 直接使用 magpie 里的模型，不用写配置、不用填 Key：模型列表和上下文窗口从本机网关读取，F2 可以切换。详见[技术方案](docs/magpie/04-engineering/technical-design.md)。
+已安装并运行 [magpie](https://github.com/yetone/magpie) 时，`mako tui --provider magpie` 直接使用 magpie 里的模型，不用写配置、不用填 Key：模型列表和上下文窗口从本机网关读取，F2 可以切换。详见[技术方案](docs/magpie/04-engineering/technical-design.md)。
 
 ## 工作区会话
 
@@ -52,6 +54,7 @@ mako
 
 ## 文档
 
+- [使用手册](docs/guide/README.md)：安装、配置模型、日常使用、常见问题
 - [技术文档索引与学习路线](docs/README.md)：每个功能的详细技术方案
 - [项目指令、Skills、Rules 和 Subagents](docs/project-customization.md)
 - [自定义模型供应商](docs/custom-providers.md)
