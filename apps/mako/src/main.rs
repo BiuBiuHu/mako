@@ -14,6 +14,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 mod bridge;
 #[cfg(feature = "tui")]
 mod preferences;
+mod providers;
 mod secrets;
 #[cfg(feature = "tui")]
 mod ui;
@@ -42,8 +43,11 @@ enum Commands {
         #[arg(long)]
         user: bool,
     },
-    /// 列出 provider、协议、模型及所需环境变量（不会显示密钥）
-    Providers,
+    /// 列出 provider、协议、模型及所需环境变量（不会显示密钥）；用 add 添加自己的
+    Providers {
+        #[command(subcommand)]
+        action: Option<providers::Action>,
+    },
     /// 执行一次编码任务；prompt 使用 - 时从 stdin 读取
     Run {
         #[command(flatten)]
@@ -393,11 +397,14 @@ async fn execute(cli: Cli, shutdown: &CancellationToken) -> Result<()> {
             file.write_all(CONFIG_TEMPLATE.as_bytes())?;
             println!("配置已生成：{}", path.display());
         }
-        Commands::Providers => {
+        Commands::Providers {
+            action: Some(action),
+        } => providers::run(action, cli.config.as_deref(), shutdown).await?,
+        Commands::Providers { action: None } => {
             let (config, source) = Config::resolve(cli.config.as_deref())?;
             match &source {
                 Some(path) => println!("配置：{}（已合并内置厂商）", path.display()),
-                None => println!("配置：内置（可用 mako init --user 生成用户配置）"),
+                None => println!("配置：内置（可用 mako providers add 添加供应商）"),
             }
             let defaults = Config::default();
             for (name, p) in &config.providers {

@@ -5,7 +5,7 @@
 Mako 只读取一个配置文件，按顺序找到第一个为止：
 
 1. `--config 文件` 指定的文件
-2. `~/.mako/config.toml`，用 `mako init --user` 生成
+2. `~/.mako/config.toml`，用 `mako init --user` 生成，或由 `mako providers add` 写入
 3. 都没有时，使用内置配置
 
 文件里只写要改的部分，其余沿用内置值，合并的规则见[配置是怎么合并的](../concepts/models-and-protocols.md#配置是怎么合并的)。修改后重新启动 Mako 生效。文件有错时 Mako 会报错退出，不会忽略它继续运行。

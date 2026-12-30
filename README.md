@@ -19,7 +19,7 @@ mako
 
 ## 自定义模型供应商
 
-除了内置的千问、DeepSeek、GLM、Kimi、MiniMax，还可以接入任意 OpenAI 兼容或 Anthropic 兼容的服务。运行 `mako init --user` 生成 `~/.mako/config.toml`，按示例加一个 `[providers.名字]`（`base_url`、`protocol`、`api_key_env`、`model`），之后每次启动自动加载，F2 里就能选。`mako providers` 查看结果。分步说明见[配置模型](docs/guide/models.md)，全部字段见[自定义模型供应商](docs/custom-providers.md)。
+除了内置的千问、DeepSeek、GLM、Kimi、MiniMax，还可以接入任意 OpenAI 兼容或 Anthropic 兼容的服务。运行 `mako providers add 名字 --base-url 地址 --model 模型`，按提示粘贴 Key，之后每次启动自动加载，F2 里就能选。Anthropic 兼容的服务再加 `--protocol anthropic`。`mako providers` 查看结果。分步说明见[配置模型](docs/guide/models.md)，全部字段见[自定义模型供应商](docs/custom-providers.md)。
 
 ## 通过 magpie 使用模型
 
