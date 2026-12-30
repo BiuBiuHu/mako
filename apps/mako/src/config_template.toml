@@ -4,7 +4,7 @@
 # 文件只写你要改的部分，其余沿用内置值；内置厂商（qwen、qwen-token-plan、deepseek、
 # glm、kimi、minimax）始终可用。工作区里的文件从不自动加载。
 # API Key 不写在这里：用 api_key_env 指定环境变量，或在 TUI 里输入后存进系统凭证库。
-# `mako providers` 查看合并后的结果。
+# `mako providers` 查看合并后的结果；`mako providers add` 用一条命令添加厂商并保存 Key。
 
 # default_provider = "qwen"
 # max_steps = 100

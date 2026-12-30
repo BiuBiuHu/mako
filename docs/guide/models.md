@@ -4,9 +4,9 @@
 
 | 要填什么 | 在哪里填 |
 |---|---|
-| API 地址（endpoint） | 配置文件 `~/.mako/config.toml` 里的 `base_url` |
-| 模型 ID | 配置文件里的 `model`、`models`，或在界面里按 F2 输入 |
-| 密钥（API Key） | 在界面里填，或设置环境变量。**不写进配置文件** |
+| API 地址（endpoint） | `mako providers add` 的 `--base-url`，或配置文件 `~/.mako/config.toml` 里的 `base_url` |
+| 模型 ID | `mako providers add` 的 `--model`，或配置文件里的 `model`、`models`，或在界面里按 F2 输入 |
+| 密钥（API Key） | 添加时按提示粘贴、在界面里填，或设置环境变量。**不写进配置文件** |
 
 ## 先判断你属于哪种情况
 
@@ -37,7 +37,51 @@
 
 ## 添加自己的模型服务
 
-### 第 1 步：生成配置文件
+### 用一条命令添加（推荐）
+
+```sh
+mako providers add my-gateway --base-url https://gateway.example.com/v1 --model my-model
+```
+
+出现 `API Key:` 时粘贴 Key 并按 Enter。Key 不会显示出来，只显示字符数，保存在系统凭证库里。直接按 Enter 可以跳过，按 Esc 则取消，不做任何改动。
+
+然后启动，发一句“你好”确认能用：
+
+```sh
+mako tui --provider my-gateway
+```
+
+常见的变化：
+
+```sh
+# Anthropic 兼容的服务
+mako providers add claude-gw --protocol anthropic --base-url https://api.example.com/anthropic --model some-model
+
+# 设为默认，并写明 F2 里的模型和上下文窗口
+mako providers add corp --base-url https://llm.corp.example.com/v1 --model corp-large --models corp-large,corp-small --context-window 200000 --default
+
+# 以后换模型：只改给出的字段，Key 不用重填
+mako providers add my-gateway --update --model new-model
+
+# 只换 Key
+mako providers add my-gateway --update
+```
+
+脚本里用 `--key-stdin` 从管道传入 Key，例如在 PowerShell 里：
+
+```powershell
+Get-Content key.txt | mako providers add my-gateway --base-url https://gateway.example.com/v1 --model my-model --key-stdin
+```
+
+不要把 Key 直接写在命令里，它会留在 shell 历史中。
+
+需要自定义请求头、附加请求参数时，按下面的步骤编辑配置文件。两种方式写的是同一个文件，可以混用。
+
+### 手写配置文件
+
+下面分四步。
+
+#### 第 1 步：生成配置文件
 
 ```sh
 mako init --user
@@ -45,7 +89,7 @@ mako init --user
 
 这会创建 `~/.mako/config.toml`，里面是注释掉的示例。文件已经存在时命令会报错，不会覆盖，直接编辑原文件即可。
 
-### 第 2 步：填地址和模型
+#### 第 2 步：填地址和模型
 
 先看服务的文档，确认它兼容哪种接口。
 
@@ -84,7 +128,7 @@ api_key_env = "CLAUDE_GW_KEY"
 
 `default_provider` 必须放在所有 `[...]` 小节之前，否则会被当成小节里的字段。
 
-### 第 3 步：检查配置
+#### 第 3 步：检查配置
 
 ```sh
 mako providers
@@ -92,7 +136,7 @@ mako providers
 
 列表里应当出现你的服务，行尾标着“自定义”。配置写错时，这条命令会指出是哪个文件、哪个字段。
 
-### 第 4 步：填 Key 并试一下
+#### 第 4 步：填 Key 并试一下
 
 重新启动 `mako`（配置只在启动时读取）。没有 Key 时会自动出现填写页面。如果进入后不是新加的服务，按 F2 选中它。
 

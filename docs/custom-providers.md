@@ -4,6 +4,31 @@
 
 Mako 内置了通义千问、千问 Token Plan、DeepSeek、智谱 GLM、Kimi、MiniMax。要接入其他服务（公司网关、OpenRouter 之类的聚合平台、各家的 Anthropic 兼容端点、本机的 Ollama/vLLM），在用户配置里加一个供应商即可，不用改代码。技术细节见[技术方案](custom-providers/04-engineering/technical-design.md)。
 
+## 用命令添加
+
+常用字段可以用一条命令写好，不用编辑文件：
+
+```sh
+mako providers add my-gateway --base-url https://gateway.example.com/v1 --model my-model
+```
+
+随后按提示粘贴 Key，它会存进系统凭证库。命令只改动相关的几行，文件里的注释和其他内容保持不变。
+
+| 参数 | 说明 |
+|---|---|
+| `--base-url` | API 地址，新供应商必填。不含 `/chat/completions` 或 `/v1/messages` |
+| `--model` | 默认模型 ID，新供应商必填 |
+| `--protocol` | `openai`（默认）或 `anthropic` |
+| `--models a,b` | F2 里列出的模型 |
+| `--context-window` | 上下文窗口（token） |
+| `--api-key-env` | 读 Key 的环境变量名，默认 `MAKO_<名字>_API_KEY` |
+| `--default` | 设为默认供应商 |
+| `--update` | 修改已有供应商，只改这次给出的字段；后面什么都不写就是只换 Key |
+| `--key-stdin` | 从管道读取 Key，供脚本使用 |
+| `--no-key` | 不询问 Key |
+
+不提供直接写 Key 的参数，因为命令会留在 shell 历史里。其余字段（`extra_body`、`headers` 等）按下面的说明手写，之后用 `--update` 修改时会保留。实现见[技术方案](provider-add-command/04-engineering/technical-design.md)。
+
 ## 1. 生成用户配置
 
 ```sh

@@ -3,7 +3,6 @@ use anyhow::{Result, bail};
 
 pub trait SecretStore {
     fn load(&self, provider: &str, endpoint: &str) -> Result<Option<String>>;
-    #[cfg(any(feature = "tui", test))]
     fn save(&self, provider: &str, endpoint: &str, secret: &str) -> Result<()>;
 }
 
@@ -35,7 +34,6 @@ impl SecretStore for NativeStore {
         bail!("此平台尚未接入持久化系统凭证库：{provider} / {endpoint}")
     }
 
-    #[cfg(any(feature = "tui", test))]
     fn save(&self, provider: &str, endpoint: &str, secret: &str) -> Result<()> {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {

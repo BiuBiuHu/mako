@@ -22,6 +22,8 @@ futures-util.workspace = true
 tokio-util = { workspace = true, features = ["codec"] }
 tokio = { workspace = true, features = ["io-std", "signal"] }
 toml.workspace = true
+toml_edit.workspace = true
+crossterm.workspace = true
 
 reqwest.workspace = true
 sha2 = "0.10"

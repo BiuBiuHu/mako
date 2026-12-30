@@ -72,6 +72,7 @@
 | Agent 主循环（工具循环、取消、轮数上限、子代理调度） | [agent-loop](agent-loop/04-engineering/technical-design.md) | `crates/mako-runtime/src/agent.rs` |
 | 模型接入、SSE 流式、思考内容、重试、厂商配置 | [model-provider](model-provider/04-engineering/technical-design.md) | `crates/mako-sdk/src/provider.rs`、`provider/streaming.rs`、`config.rs` |
 | 自定义模型供应商：用户级配置、逐字段合并、Anthropic Messages 协议、鉴权头与自定义头 | [custom-providers](custom-providers/04-engineering/technical-design.md) | `crates/mako-sdk/src/config.rs`、`provider/http.rs`、`provider/anthropic.rs` |
+| 用命令行添加供应商 `mako providers add`：保留注释地修改配置、隐藏输入 Key | [provider-add-command](provider-add-command/04-engineering/technical-design.md) | `apps/mako/src/providers.rs` |
 | 千问 Token Plan 接入：订阅制端点、独立 Key 与模型目录、DashScope 思考参数复用 | [qwen-token-plan](qwen-token-plan/04-engineering/technical-design.md) | `crates/mako-sdk/src/config.rs` |
 | 接入 magpie 本机模型网关：内置供应商、免密钥、从 `/v1/models` 取模型与上下文窗口 | [magpie](magpie/04-engineering/technical-design.md) | `crates/mako-sdk/src/magpie.rs`、`apps/mako/src/main.rs`、`apps/mako/src/ui.rs` |
 | 模型输出上限：长回复的字节上限、`max_tokens`、摘要关思考与截断重试 | [model-output-limits](model-output-limits/04-engineering/technical-design.md) | `crates/mako-sdk/src/provider.rs`、`provider/streaming.rs`、`config.rs`、`crates/mako-runtime/src/agent/compaction.rs` |

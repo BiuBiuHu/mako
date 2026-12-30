@@ -288,3 +288,66 @@ async fn providers_command_lists_merged_configuration_and_init_writes_user_templ
     assert!(!listed.status.success());
     assert!(String::from_utf8_lossy(&listed.stderr).contains("config.toml"));
 }
+
+/// `mako providers add` with the key in the environment, so the test never
+/// touches the credential store of the machine it runs on.
+#[tokio::test]
+async fn provider_added_from_the_command_line_is_used_by_the_next_run() {
+    let reply = json!({"choices":[{"message":{"role":"assistant","content":"已接通"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}});
+    let (url, task) = server(vec![("application/json", reply.to_string())]).await;
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    // The directory does not exist yet either.
+    let mako_home = home.path().join("new");
+    let mako = |args: &[&str]| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_mako"));
+        command
+            .args(args)
+            .current_dir(workspace.path())
+            .stdin(std::process::Stdio::null())
+            .env("MAKO_HOME", &mako_home)
+            .env("MAKO_MINE_API_KEY", "cli-secret");
+        command
+    };
+    let base_url = format!("{url}/v1");
+    let add = ["providers", "add", "mine", "--base-url", &base_url];
+    // Incomplete: nothing is created.
+    let failed = mako(&add).output().await.unwrap();
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("--model"));
+    assert!(!mako_home.exists());
+
+    let mut full = add.to_vec();
+    full.extend(["--model", "m1", "--default"]);
+    let added = mako(&full).output().await.unwrap();
+    let text = String::from_utf8_lossy(&added.stdout);
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    assert!(text.contains("MAKO_MINE_API_KEY") && !text.contains("cli-secret"));
+    let saved = std::fs::read_to_string(mako_home.join("config.toml")).unwrap();
+    assert!(!saved.contains("cli-secret"), "{saved}");
+
+    let result = mako(&["run", "--json", "你好"]).output().await.unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let requests = captured(task).await;
+    assert!(
+        requests[0]
+            .head
+            .contains("authorization: bearer cli-secret")
+    );
+    assert_eq!(requests[0].body["model"], "m1");
+
+    // A second add does not overwrite; the file is untouched.
+    assert!(!mako(&full).output().await.unwrap().status.success());
+    assert_eq!(
+        std::fs::read_to_string(mako_home.join("config.toml")).unwrap(),
+        saved
+    );
+}
