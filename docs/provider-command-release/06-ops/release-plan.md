@@ -9,3 +9,5 @@
 独立 clone、日志、测试与产物在 work/release-0.12.0，没有新增 Git worktree。保留原有 jackal/ 和三个未跟踪 HTML，按摘要核验。公开包验证后同步本机 mako 和 ./mako。
 
 候选 a537772af4201281f15241a07dd3d76ed1985a82，官网 18ab36f48769cf0831bb21340cf50f7bc1a2522b。
+
+公开发布、官网上线、下载升级回退及观察完成，见 artifact-evidence.json 和 observation.json。
